@@ -1,0 +1,31 @@
+# Build outputs
+bin/
+obj/
+publish/
+out/
+
+# IDE & user-specific files
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Local & sensitive configuration files
+appsettings.Development.json
+appsettings.*.local.json
+secrets.json
+*.secrets.json
+.env
+.env.local
+
+# Temporary & test artifacts
+*.tmp
+*.temp
+*.cache
+*.log
+*.trx
+TestResults/
+.DS_Store
+Thumbs.db
