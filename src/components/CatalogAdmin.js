@@ -1,0 +1,1166 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  categoriesApi,
+  genderCategoriesApi,
+  gendersApi,
+  metalTypesApi,
+  productImagesApi,
+  productsApi,
+  resolveImageUrl,
+} from '../services/api';
+
+const TABS = [
+  { id: 'products', label: 'Products & Images' },
+  { id: 'genders', label: 'Genders' },
+  { id: 'categories', label: 'Categories' },
+  { id: 'mappings', label: 'Gender-Category Mappings' },
+  { id: 'metals', label: 'Metal Types' },
+];
+
+export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
+  const [activeTab, setActiveTab] = useState('products');
+  const [banner, setBanner] = useState(null); // { type: 'success' | 'error', text }
+  const [busy, setBusy] = useState(false);
+
+  // Reference datasets
+  const [genders, setGenders] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [genderCategories, setGenderCategories] = useState([]);
+  const [metalTypes, setMetalTypes] = useState([]);
+
+  // Products state
+  const [products, setProducts] = useState([]);
+  const [pagination, setPagination] = useState({
+    pageNumber: 1,
+    pageSize: 8,
+    totalRecords: 0,
+    totalPages: 1,
+  });
+  const [productFilters, setProductFilters] = useState({
+    search: '',
+    genderId: '',
+    categoryId: '',
+    pageNumber: 1,
+  });
+  const [editingProductId, setEditingProductId] = useState(null);
+  const [productForm, setProductForm] = useState({
+    genderCategoryId: '',
+    productName: '',
+    itemCode: '',
+    metalType: '',
+    description: '',
+  });
+
+  // ProductImages drawer/panel state
+  const [imageManagerProduct, setImageManagerProduct] = useState(null);
+  const [productImages, setProductImages] = useState([]);
+  const [selectedFiles, setSelectedFiles] = useState([]);
+
+  // Genders form & preview categories
+  const [editingGenderId, setEditingGenderId] = useState(null);
+  const [genderName, setGenderName] = useState('');
+  const [genderMappedCategories, setGenderMappedCategories] = useState(null);
+
+  // Categories form
+  const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const [categoryForm, setCategoryForm] = useState({
+    categoryName: '',
+    description: '',
+  });
+
+  // GenderCategory mapping form
+  const [mappingForm, setMappingForm] = useState({
+    genderId: '',
+    categoryId: '',
+  });
+
+  // MetalTypes form
+  const [editingMetalId, setEditingMetalId] = useState(null);
+  const [metalName, setMetalName] = useState('');
+
+  const showSuccess = (text) => setBanner({ type: 'success', text });
+  const showError = (err) =>
+    setBanner({
+      type: 'error',
+      text: err?.message || 'Operation failed. Verify TryonBackend is running.',
+    });
+
+  const loadReferenceData = useCallback(async () => {
+    try {
+      const [gList, cList, gcList, mList] = await Promise.all([
+        gendersApi.getAll(),
+        categoriesApi.getAll(),
+        genderCategoriesApi.getAll(),
+        metalTypesApi.getAll(),
+      ]);
+      setGenders(gList || []);
+      setCategories(cList || []);
+      setGenderCategories(gcList || []);
+      setMetalTypes(mList || []);
+    } catch (err) {
+      showError(err);
+    }
+  }, []);
+
+  const loadProducts = useCallback(async () => {
+    try {
+      const res = await productsApi.getAll({
+        search: productFilters.search,
+        genderId: productFilters.genderId ? Number(productFilters.genderId) : undefined,
+        categoryId: productFilters.categoryId ? Number(productFilters.categoryId) : undefined,
+        pageNumber: productFilters.pageNumber,
+        pageSize: 8,
+      });
+      setProducts(res?.data || []);
+      if (res?.pagination) {
+        setPagination(res.pagination);
+      }
+    } catch (err) {
+      showError(err);
+    }
+  }, [productFilters]);
+
+  useEffect(() => {
+    loadReferenceData();
+  }, [loadReferenceData]);
+
+  useEffect(() => {
+    loadProducts();
+  }, [loadProducts]);
+
+  const refreshAll = async () => {
+    await Promise.all([loadReferenceData(), loadProducts()]);
+    onCatalogMutated?.();
+  };
+
+  // --- Product handlers ---
+  const handleProductSubmit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const payload = {
+        genderCategoryId: Number(productForm.genderCategoryId),
+        productName: productForm.productName.trim(),
+        itemCode: productForm.itemCode.trim(),
+        metalType: productForm.metalType.trim(),
+        description: productForm.description.trim() || null,
+      };
+      if (editingProductId) {
+        await productsApi.update(editingProductId, payload);
+        showSuccess('Product updated successfully.');
+      } else {
+        await productsApi.create(payload);
+        showSuccess('Product created successfully.');
+      }
+      setEditingProductId(null);
+      setProductForm({
+        genderCategoryId: '',
+        productName: '',
+        itemCode: '',
+        metalType: '',
+        description: '',
+      });
+      await refreshAll();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeactivateProduct = async (productId) => {
+    setBusy(true);
+    try {
+      await productsApi.remove(productId);
+      showSuccess('Product deactivated.');
+      if (imageManagerProduct?.productId === productId) {
+        setImageManagerProduct(null);
+      }
+      await refreshAll();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // --- ProductImages handlers ---
+  const openImageManager = async (product) => {
+    setImageManagerProduct(product);
+    setSelectedFiles([]);
+    try {
+      const imgs = await productImagesApi.getByProduct(product.productId);
+      setProductImages(imgs || []);
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleUploadImages = async (e) => {
+    e.preventDefault();
+    if (!imageManagerProduct || selectedFiles.length === 0) return;
+    setBusy(true);
+    try {
+      await productImagesApi.upload(imageManagerProduct.productId, selectedFiles);
+      setSelectedFiles([]);
+      const imgs = await productImagesApi.getByProduct(imageManagerProduct.productId);
+      setProductImages(imgs || []);
+      showSuccess('Product images uploaded.');
+      await refreshAll();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSetPrimaryImage = async (imageId) => {
+    if (!imageManagerProduct) return;
+    setBusy(true);
+    try {
+      await productImagesApi.setPrimary(imageManagerProduct.productId, imageId);
+      const imgs = await productImagesApi.getByProduct(imageManagerProduct.productId);
+      setProductImages(imgs || []);
+      showSuccess('Primary product image updated.');
+      await refreshAll();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteImage = async (imageId) => {
+    if (!imageManagerProduct) return;
+    setBusy(true);
+    try {
+      await productImagesApi.remove(imageManagerProduct.productId, imageId);
+      const imgs = await productImagesApi.getByProduct(imageManagerProduct.productId);
+      setProductImages(imgs || []);
+      showSuccess('Product image removed.');
+      await refreshAll();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // --- Genders handlers ---
+  const handleGenderSubmit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      if (editingGenderId) {
+        await gendersApi.update(editingGenderId, { genderName });
+        showSuccess('Gender updated.');
+      } else {
+        await gendersApi.create({ genderName });
+        showSuccess('Gender created.');
+      }
+      setEditingGenderId(null);
+      setGenderName('');
+      await refreshAll();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleViewGenderCategories = async (gender) => {
+    try {
+      const list = await gendersApi.getCategories(gender.genderId);
+      setGenderMappedCategories({ genderName: gender.genderName, items: list || [] });
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  // --- Categories handlers ---
+  const handleCategorySubmit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const payload = {
+        categoryName: categoryForm.categoryName.trim(),
+        description: categoryForm.description.trim() || null,
+      };
+      if (editingCategoryId) {
+        await categoriesApi.update(editingCategoryId, payload);
+        showSuccess('Category updated.');
+      } else {
+        await categoriesApi.create(payload);
+        showSuccess('Category created.');
+      }
+      setEditingCategoryId(null);
+      setCategoryForm({ categoryName: '', description: '' });
+      await refreshAll();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // --- GenderCategory mapping handlers ---
+  const handleMappingSubmit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await genderCategoriesApi.create({
+        genderId: Number(mappingForm.genderId),
+        categoryId: Number(mappingForm.categoryId),
+      });
+      setMappingForm({ genderId: '', categoryId: '' });
+      showSuccess('Gender-Category mapping saved.');
+      await refreshAll();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // --- MetalTypes handlers ---
+  const handleMetalSubmit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      if (editingMetalId) {
+        await metalTypesApi.update(editingMetalId, { metalName });
+        showSuccess('Metal type updated.');
+      } else {
+        await metalTypesApi.create({ metalName });
+        showSuccess('Metal type created.');
+      }
+      setEditingMetalId(null);
+      setMetalName('');
+      await refreshAll();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeGenderCategories = genderCategories.filter((gc) => gc.isActive);
+  const activeGenders = genders.filter((g) => g.isActive);
+  const activeCategories = categories.filter((c) => c.isActive);
+
+  return (
+    <section className="max-w-[1360px] mx-auto px-5 sm:px-10 py-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-gold-600 mb-1">
+            TryonBackend Integration
+          </p>
+          <h1 className="font-sans text-[26px] sm:text-[34px] font-bold tracking-[-0.02em] text-[#091933]">
+            Catalog &amp; Asset Manager
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+            Manage Genders, Categories, Gender-Category Mappings, Metal Types, Products, and Try-On Images.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={refreshAll}
+          disabled={busy}
+          className="rounded-full px-5 py-2 text-xs font-semibold bg-[#091933] text-white hover:bg-[#102A52] transition disabled:opacity-50"
+        >
+          Refresh API Data
+        </button>
+      </div>
+
+      {banner && (
+        <div
+          role="alert"
+          className={`mb-5 rounded-xl px-4 py-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 border ${
+            banner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <span>{banner.text}</span>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="text-xs font-semibold underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Module Tabs */}
+      <div className="flex flex-wrap gap-2 mb-6">
+        {TABS.map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`rounded-full px-4 py-2 text-xs sm:text-sm font-semibold transition border ${
+                isActive
+                  ? 'bg-[#091933] text-gold-300 border-[#091933] shadow'
+                  : 'bg-white text-[#091933] border-[#E2D6BE] hover:bg-ivory-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 1. PRODUCTS & PRODUCT IMAGES */}
+      {activeTab === 'products' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Product Create / Edit Form */}
+          <form
+            onSubmit={handleProductSubmit}
+            className="lg:col-span-4 rounded-2xl bg-[#091933] text-white p-5 border border-white/10 shadow-lg space-y-3.5 h-fit"
+          >
+            <h2 className="text-lg font-bold">
+              {editingProductId ? 'Edit Product' : 'Add New Product'}
+            </h2>
+
+            <div>
+              <label className="block text-xs text-[#C8B99B] mb-1">
+                Gender &amp; Category Mapping *
+              </label>
+              <select
+                required
+                value={productForm.genderCategoryId}
+                onChange={(e) =>
+                  setProductForm((prev) => ({ ...prev, genderCategoryId: e.target.value }))
+                }
+                className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+              >
+                <option value="">Select Gender - Category</option>
+                {activeGenderCategories.map((gc) => (
+                  <option key={gc.genderCategoryId} value={gc.genderCategoryId}>
+                    {gc.genderName} — {gc.categoryName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-[#C8B99B] mb-1">Product Name *</label>
+              <input
+                required
+                maxLength={200}
+                value={productForm.productName}
+                onChange={(e) =>
+                  setProductForm((prev) => ({ ...prev, productName: e.target.value }))
+                }
+                placeholder="e.g., Bridal Kundan Necklace"
+                className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-[#C8B99B] mb-1">Item Code *</label>
+                <input
+                  required
+                  maxLength={100}
+                  value={productForm.itemCode}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({ ...prev, itemCode: e.target.value }))
+                  }
+                  placeholder="e.g., WNE002"
+                  className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#C8B99B] mb-1">Metal Type *</label>
+                <select
+                  required
+                  value={productForm.metalType}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({ ...prev, metalType: e.target.value }))
+                  }
+                  className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+                >
+                  <option value="">Select Metal</option>
+                  {metalTypes
+                    .filter((m) => m.isActive)
+                    .map((m) => (
+                      <option key={m.metalTypeId} value={m.metalName}>
+                        {m.metalName}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-[#C8B99B] mb-1">Description</label>
+              <textarea
+                rows={2}
+                value={productForm.description}
+                onChange={(e) =>
+                  setProductForm((prev) => ({ ...prev, description: e.target.value }))
+                }
+                placeholder="Optional product description"
+                className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={busy}
+                className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold"
+              >
+                <span className="relative z-10">
+                  {editingProductId ? 'Update Product' : 'Create Product'}
+                </span>
+              </button>
+              {editingProductId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProductId(null);
+                    setProductForm({
+                      genderCategoryId: '',
+                      productName: '',
+                      itemCode: '',
+                      metalType: '',
+                      description: '',
+                    });
+                  }}
+                  className="rounded-full px-4 py-2 text-xs bg-white/10 hover:bg-white/20"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          {/* Products List + Pagination + Image Manager */}
+          <div className="lg:col-span-8 space-y-5">
+            <div className="rounded-2xl bg-white p-5 border border-[#E2D6BE] shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="search"
+                  value={productFilters.search}
+                  onChange={(e) =>
+                    setProductFilters((prev) => ({
+                      ...prev,
+                      search: e.target.value,
+                      pageNumber: 1,
+                    }))
+                  }
+                  placeholder="Filter by product name or item code..."
+                  className="flex-1 min-w-[200px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+                <select
+                  value={productFilters.genderId}
+                  onChange={(e) =>
+                    setProductFilters((prev) => ({
+                      ...prev,
+                      genderId: e.target.value,
+                      pageNumber: 1,
+                    }))
+                  }
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">All Genders</option>
+                  {activeGenders.map((g) => (
+                    <option key={g.genderId} value={g.genderId}>
+                      {g.genderName}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={productFilters.categoryId}
+                  onChange={(e) =>
+                    setProductFilters((prev) => ({
+                      ...prev,
+                      categoryId: e.target.value,
+                      pageNumber: 1,
+                    }))
+                  }
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">All Categories</option>
+                  {activeCategories.map((c) => (
+                    <option key={c.categoryId} value={c.categoryId}>
+                      {c.categoryName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="divide-y divide-slate-200">
+                {products.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-slate-500">
+                    No products returned for the selected filters.
+                  </p>
+                ) : (
+                  products.map((p) => (
+                    <div
+                      key={p.productId}
+                      className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-mono px-2 py-0.5 rounded bg-ivory-200 text-[#091933]">
+                            {p.itemCode}
+                          </span>
+                          <p className="font-semibold text-sm text-[#091933]">
+                            {p.productName}
+                          </p>
+                        </div>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          {p.gender} · {p.category} · {p.metalType} · {p.images?.length || 0} image(s)
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onTryProduct?.(p)}
+                          className="rounded-full px-3 py-1 text-xs font-semibold bg-[#091933] text-gold-300"
+                        >
+                          Try On
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openImageManager(p)}
+                          className="rounded-full px-3 py-1 text-xs font-medium bg-ivory-200 text-[#091933]"
+                        >
+                          Images
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingProductId(p.productId);
+                            setProductForm({
+                              genderCategoryId: String(p.genderCategoryId),
+                              productName: p.productName,
+                              itemCode: p.itemCode,
+                              metalType: p.metalType,
+                              description: p.description || '',
+                            });
+                          }}
+                          className="rounded-full px-3 py-1 text-xs font-medium border border-slate-300"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeactivateProduct(p.productId)}
+                          className="rounded-full px-3 py-1 text-xs font-medium text-rose-700 border border-rose-200 hover:bg-rose-50"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Pagination */}
+              <div className="flex items-center justify-between pt-2 text-xs text-slate-600">
+                <span>
+                  Page {pagination.pageNumber} of {Math.max(1, pagination.totalPages)} (
+                  {pagination.totalRecords} total)
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={pagination.pageNumber <= 1}
+                    onClick={() =>
+                      setProductFilters((prev) => ({
+                        ...prev,
+                        pageNumber: Math.max(1, prev.pageNumber - 1),
+                      }))
+                    }
+                    className="rounded-full px-3 py-1 border border-slate-300 disabled:opacity-40"
+                  >
+                    Prev
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pagination.pageNumber >= pagination.totalPages}
+                    onClick={() =>
+                      setProductFilters((prev) => ({
+                        ...prev,
+                        pageNumber: prev.pageNumber + 1,
+                      }))
+                    }
+                    className="rounded-full px-3 py-1 border border-slate-300 disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Product Images Manager Panel */}
+            {imageManagerProduct && (
+              <div className="rounded-2xl bg-[#091933] text-white p-5 border border-white/10 shadow-lg space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.16em] text-gold-300">
+                      ProductImages API
+                    </p>
+                    <h3 className="text-base font-bold">
+                      Images for {imageManagerProduct.productName} ({imageManagerProduct.itemCode})
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setImageManagerProduct(null)}
+                    className="rounded-full px-3 py-1 text-xs bg-white/10 hover:bg-white/20"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <form onSubmit={handleUploadImages} className="flex flex-wrap items-center gap-3">
+                  <input
+                    type="file"
+                    multiple
+                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                    onChange={(e) => setSelectedFiles(Array.from(e.target.files || []))}
+                    className="text-xs text-slate-200 file:mr-3 file:rounded-full file:border-0 file:bg-gold-400 file:px-4 file:py-1.5 file:text-xs file:font-semibold file:text-[#091933]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy || selectedFiles.length === 0}
+                    className="gold-shimmer-btn rounded-full px-5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                  >
+                    <span className="relative z-10">
+                      Upload {selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}
+                    </span>
+                  </button>
+                </form>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {productImages.map((img) => (
+                    <div
+                      key={img.imageId}
+                      className={`rounded-xl p-3 border ${
+                        img.isPrimary
+                          ? 'bg-[#102A52] border-gold-300'
+                          : 'bg-white/[0.04] border-white/10'
+                      }`}
+                    >
+                      <div className="h-24 rounded-lg bg-[#050F21] flex items-center justify-center overflow-hidden mb-2">
+                        <img
+                          src={resolveImageUrl(img.imagePath)}
+                          alt={imageManagerProduct.productName}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <p className="text-[11px] text-slate-300 truncate mb-2">
+                        {img.imagePath}
+                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        {img.isPrimary ? (
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-gold-300">
+                            Primary
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSetPrimaryImage(img.imageId)}
+                            className="text-[11px] text-gold-300 underline"
+                          >
+                            Set Primary
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteImage(img.imageId)}
+                          className="text-[11px] text-rose-300 hover:underline"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 2. GENDERS */}
+      {activeTab === 'genders' && (
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleGenderSubmit}
+            className="md:col-span-4 rounded-2xl bg-[#091933] text-white p-5 space-y-3 h-fit"
+          >
+            <h2 className="text-lg font-bold">
+              {editingGenderId ? 'Update Gender' : 'Add Gender'}
+            </h2>
+            <input
+              required
+              maxLength={50}
+              value={genderName}
+              onChange={(e) => setGenderName(e.target.value)}
+              placeholder="e.g., Female, Male, Kids"
+              className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+            />
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={busy}
+                className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold"
+              >
+                <span className="relative z-10">
+                  {editingGenderId ? 'Update' : 'Create'}
+                </span>
+              </button>
+              {editingGenderId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingGenderId(null);
+                    setGenderName('');
+                  }}
+                  className="rounded-full px-4 py-2 text-xs bg-white/10"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          <div className="md:col-span-8 space-y-4">
+            <div className="rounded-2xl bg-white p-5 border border-[#E2D6BE] divide-y divide-slate-200">
+              {genders.map((g) => (
+                <div key={g.genderId} className="py-3 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-sm text-[#091933]">{g.genderName}</p>
+                    <p className="text-xs text-slate-500">
+                      ID #{g.genderId} · {g.isActive ? 'Active' : 'Inactive'}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleViewGenderCategories(g)}
+                      className="rounded-full px-3 py-1 text-xs bg-ivory-200 text-[#091933]"
+                    >
+                      Categories
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingGenderId(g.genderId);
+                        setGenderName(g.genderName);
+                      }}
+                      className="rounded-full px-3 py-1 text-xs border border-slate-300"
+                    >
+                      Edit
+                    </button>
+                    {g.isActive && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await gendersApi.remove(g.genderId);
+                          showSuccess('Gender deactivated.');
+                          await refreshAll();
+                        }}
+                        className="rounded-full px-3 py-1 text-xs text-rose-700 border border-rose-200"
+                      >
+                        Deactivate
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {genderMappedCategories && (
+              <div className="rounded-2xl bg-[#091933] text-white p-4">
+                <p className="text-xs text-gold-300 font-semibold mb-2">
+                  Active Categories for {genderMappedCategories.genderName}:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {genderMappedCategories.items.length === 0 ? (
+                    <span className="text-xs text-slate-300">No active mapped categories.</span>
+                  ) : (
+                    genderMappedCategories.items.map((item) => (
+                      <span
+                        key={item.genderCategoryId}
+                        className="rounded-full px-3 py-1 text-xs bg-white/10 border border-white/15"
+                      >
+                        {item.categoryName}
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3. CATEGORIES */}
+      {activeTab === 'categories' && (
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleCategorySubmit}
+            className="md:col-span-4 rounded-2xl bg-[#091933] text-white p-5 space-y-3 h-fit"
+          >
+            <h2 className="text-lg font-bold">
+              {editingCategoryId ? 'Update Category' : 'Add Category'}
+            </h2>
+            <input
+              required
+              maxLength={100}
+              value={categoryForm.categoryName}
+              onChange={(e) =>
+                setCategoryForm((prev) => ({ ...prev, categoryName: e.target.value }))
+              }
+              placeholder="Category name (e.g., Haram)"
+              className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+            />
+            <input
+              maxLength={250}
+              value={categoryForm.description}
+              onChange={(e) =>
+                setCategoryForm((prev) => ({ ...prev, description: e.target.value }))
+              }
+              placeholder="Description (optional)"
+              className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+            />
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={busy}
+                className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold"
+              >
+                <span className="relative z-10">
+                  {editingCategoryId ? 'Update' : 'Create'}
+                </span>
+              </button>
+              {editingCategoryId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingCategoryId(null);
+                    setCategoryForm({ categoryName: '', description: '' });
+                  }}
+                  className="rounded-full px-4 py-2 text-xs bg-white/10"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          <div className="md:col-span-8 rounded-2xl bg-white p-5 border border-[#E2D6BE] divide-y divide-slate-200">
+            {categories.map((c) => (
+              <div key={c.categoryId} className="py-3 flex items-center justify-between gap-3">
+                <div>
+                  <p className="font-semibold text-sm text-[#091933]">{c.categoryName}</p>
+                  <p className="text-xs text-slate-500">
+                    {c.description || 'No description'}
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCategoryId(c.categoryId);
+                      setCategoryForm({
+                        categoryName: c.categoryName,
+                        description: c.description || '',
+                      });
+                    }}
+                    className="rounded-full px-3 py-1 text-xs border border-slate-300"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await categoriesApi.remove(c.categoryId);
+                      showSuccess('Category deactivated.');
+                      await refreshAll();
+                    }}
+                    className="rounded-full px-3 py-1 text-xs text-rose-700 border border-rose-200"
+                  >
+                    Deactivate
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 4. GENDER-CATEGORIES MAPPINGS */}
+      {activeTab === 'mappings' && (
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleMappingSubmit}
+            className="md:col-span-4 rounded-2xl bg-[#091933] text-white p-5 space-y-3 h-fit"
+          >
+            <h2 className="text-lg font-bold">Map Gender &amp; Category</h2>
+            <select
+              required
+              value={mappingForm.genderId}
+              onChange={(e) =>
+                setMappingForm((prev) => ({ ...prev, genderId: e.target.value }))
+              }
+              className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+            >
+              <option value="">Select Active Gender</option>
+              {activeGenders.map((g) => (
+                <option key={g.genderId} value={g.genderId}>
+                  {g.genderName}
+                </option>
+              ))}
+            </select>
+            <select
+              required
+              value={mappingForm.categoryId}
+              onChange={(e) =>
+                setMappingForm((prev) => ({ ...prev, categoryId: e.target.value }))
+              }
+              className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+            >
+              <option value="">Select Active Category</option>
+              {activeCategories.map((c) => (
+                <option key={c.categoryId} value={c.categoryId}>
+                  {c.categoryName}
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              disabled={busy}
+              className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold"
+            >
+              <span className="relative z-10">Create Mapping</span>
+            </button>
+          </form>
+
+          <div className="md:col-span-8 rounded-2xl bg-white p-5 border border-[#E2D6BE] divide-y divide-slate-200">
+            {genderCategories.map((gc) => (
+              <div
+                key={gc.genderCategoryId}
+                className="py-3 flex items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="font-semibold text-sm text-[#091933]">
+                    {gc.genderName} → {gc.categoryName}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Mapping #{gc.genderCategoryId} · {gc.isActive ? 'Active' : 'Inactive'}
+                  </p>
+                </div>
+                {gc.isActive && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await genderCategoriesApi.remove(gc.genderCategoryId);
+                      showSuccess('Mapping deactivated.');
+                      await refreshAll();
+                    }}
+                    className="rounded-full px-3 py-1 text-xs text-rose-700 border border-rose-200"
+                  >
+                    Deactivate
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 5. METAL TYPES */}
+      {activeTab === 'metals' && (
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleMetalSubmit}
+            className="md:col-span-4 rounded-2xl bg-[#091933] text-white p-5 space-y-3 h-fit"
+          >
+            <h2 className="text-lg font-bold">
+              {editingMetalId ? 'Update Metal Type' : 'Add Metal Type'}
+            </h2>
+            <input
+              required
+              maxLength={100}
+              value={metalName}
+              onChange={(e) => setMetalName(e.target.value)}
+              placeholder="e.g., Platinum, Gold, Silver"
+              className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+            />
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={busy}
+                className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold"
+              >
+                <span className="relative z-10">
+                  {editingMetalId ? 'Update' : 'Create'}
+                </span>
+              </button>
+              {editingMetalId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMetalId(null);
+                    setMetalName('');
+                  }}
+                  className="rounded-full px-4 py-2 text-xs bg-white/10"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          <div className="md:col-span-8 rounded-2xl bg-white p-5 border border-[#E2D6BE] divide-y divide-slate-200">
+            {metalTypes.map((m) => (
+              <div key={m.metalTypeId} className="py-3 flex items-center justify-between gap-3">
+                <div>
+                  <p className="font-semibold text-sm text-[#091933]">{m.metalName}</p>
+                  <p className="text-xs text-slate-500">ID #{m.metalTypeId}</p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMetalId(m.metalTypeId);
+                      setMetalName(m.metalName);
+                    }}
+                    className="rounded-full px-3 py-1 text-xs border border-slate-300"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await metalTypesApi.remove(m.metalTypeId);
+                      showSuccess('Metal type deactivated.');
+                      await refreshAll();
+                    }}
+                    className="rounded-full px-3 py-1 text-xs text-rose-700 border border-rose-200"
+                  >
+                    Deactivate
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

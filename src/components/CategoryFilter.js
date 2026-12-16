@@ -1,21 +1,39 @@
 import React from 'react';
-import { AUDIENCE_CATEGORIES } from '../data/jewellery';
+import {
+  AUDIENCE_CATEGORIES,
+  getSubcategoriesForAudience,
+} from '../data/jewellery';
 
 export default function CategoryFilter({
   selectedAudience,
   selectedSubcategory,
+  selectedMetal = 'All',
   onSelectAudience,
   onSelectSubcategory,
+  onSelectMetal,
+  audienceOptions = AUDIENCE_CATEGORIES,
+  subcategoriesByAudience = null,
+  metalOptions = [],
   compact = false,
 }) {
+  const options =
+    audienceOptions && audienceOptions.length > 0
+      ? audienceOptions
+      : AUDIENCE_CATEGORIES;
+
   const currentAudience =
-    AUDIENCE_CATEGORIES.find((a) => a.id === selectedAudience) || AUDIENCE_CATEGORIES[0];
+    options.find((a) => a.id === selectedAudience) || options[0];
+
+  const subcategories =
+    (subcategoriesByAudience && subcategoriesByAudience[currentAudience.id]) ||
+    currentAudience.subcategories ||
+    getSubcategoriesForAudience(currentAudience.id);
 
   return (
     <div className={compact ? 'space-y-2.5' : 'space-y-3'}>
       {/* Audience Tabs: Women's | Men's */}
-      <div className="inline-flex rounded-full bg-[#050F21] p-1 border border-white/10">
-        {AUDIENCE_CATEGORIES.map((aud) => {
+      <div className="inline-flex flex-wrap rounded-full bg-[#050F21] p-1 border border-white/10">
+        {options.map((aud) => {
           const isActive = aud.id === currentAudience.id;
           return (
             <button
@@ -48,7 +66,7 @@ export default function CategoryFilter({
           All
         </button>
 
-        {currentAudience.subcategories.map((sub) => {
+        {subcategories.map((sub) => {
           const isActive = selectedSubcategory === sub;
           return (
             <button
@@ -66,6 +84,32 @@ export default function CategoryFilter({
           );
         })}
       </div>
+
+      {/* Metal Type Pills (from /api/metal-types when available) */}
+      {onSelectMetal && metalOptions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <span className="text-[10px] uppercase tracking-[0.14em] text-[#C8B99B] mr-1">
+            Metal:
+          </span>
+          {['All', ...metalOptions].map((metal) => {
+            const isActive = selectedMetal === metal;
+            return (
+              <button
+                key={metal}
+                type="button"
+                onClick={() => onSelectMetal(metal)}
+                className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-medium border transition ${
+                  isActive
+                    ? 'bg-white/15 border-gold-300 text-white'
+                    : 'bg-white/[0.03] border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                }`}
+              >
+                {metal}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

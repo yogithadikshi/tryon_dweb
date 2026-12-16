@@ -1,19 +1,35 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   JEWELLERY_COLLECTION,
   filterJewelleryPieces,
+  getTryOnZoneForCategory,
 } from '../data/jewellery';
+import {
+  computeFaceAnchors,
+  computeHandAnchors,
+  getFaceLandmarker,
+  getHandLandmarker,
+  isFaceZone,
+  isHandZone,
+  smoothAnchors,
+} from '../services/mediapipeTryOn';
 import CategoryFilter from './CategoryFilter';
+import JewelleryVisual from './JewelleryVisual';
 
 export default function TryOnStudio({
   mode, // 'camera' | 'capture' | 'upload' | 'try-on'
   isFullScreen = false,
+  pieces = JEWELLERY_COLLECTION,
+  audienceOptions,
+  subcategoriesByAudience,
+  metalOptions = [],
   selectedAudience,
   selectedSubcategory,
   selectedMetal = 'All',
   searchQuery = '',
   onSelectAudience,
   onSelectSubcategory,
+  onSelectMetal,
   onResetFilters,
   selectedPiece,
   onSelectPiece,
@@ -22,15 +38,25 @@ export default function TryOnStudio({
   onClose,
 }) {
   const videoRef = useRef(null);
+  const imageRef = useRef(null);
   const streamRef = useRef(null);
   const stageRef = useRef(null);
+  const lastVideoTimeRef = useRef(-1);
+  const smoothedAnchorsRef = useRef(null);
 
   const [cameraError, setCameraError] = useState('');
   const [cameraReady, setCameraReady] = useState(false);
   const [snapshotUrl, setSnapshotUrl] = useState(null);
+  const [autoTrack, setAutoTrack] = useState(true);
+  const [trackingStatus, setTrackingStatus] = useState('Standby');
+  const [trackedAnchors, setTrackedAnchors] = useState(null);
+  const [activeImageUrl, setActiveImageUrl] = useState(null);
+
+  const [manualOffset, setManualOffset] = useState({ x: 0, y: 0 });
   const [overlayPos, setOverlayPos] = useState(
     selectedPiece?.defaultPos || { x: 50, y: 58, scale: 1 }
   );
+  const [scaleMultiplier, setScaleMultiplier] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -42,15 +68,38 @@ export default function TryOnStudio({
     ? mode
     : 'preview';
 
+  const tryOnZone = useMemo(
+    () =>
+      selectedPiece?.tryOnZone ||
+      getTryOnZoneForCategory(selectedPiece?.category || ''),
+    [selectedPiece]
+  );
+
+  // Sync defaults when selectedPiece changes
   useEffect(() => {
     if (selectedPiece?.defaultPos) {
       setOverlayPos(selectedPiece.defaultPos);
+      setManualOffset({ x: 0, y: 0 });
+      setScaleMultiplier(1);
       setRotation(0);
+      smoothedAnchorsRef.current = null;
+      setTrackedAnchors(null);
     }
+    setActiveImageUrl(selectedPiece?.primaryImageUrl || null);
   }, [selectedPiece]);
 
+  const effectivePiece = useMemo(() => {
+    if (!selectedPiece) return null;
+    if (!activeImageUrl || activeImageUrl === selectedPiece.primaryImageUrl) {
+      return selectedPiece;
+    }
+    return { ...selectedPiece, primaryImageUrl: activeImageUrl };
+  }, [selectedPiece, activeImageUrl]);
+
+  // Camera stream lifecycle
   useEffect(() => {
-    const wantsCamera = (mode === 'camera' || mode === 'capture') && !uploadedImage && !snapshotUrl;
+    const wantsCamera =
+      (mode === 'camera' || mode === 'capture') && !uploadedImage && !snapshotUrl;
     if (!wantsCamera) {
       return undefined;
     }
@@ -60,12 +109,20 @@ export default function TryOnStudio({
     setCameraReady(false);
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCameraError('Live camera is unavailable in this browser. Upload a portrait to try on jewellery.');
+      setCameraError(
+        'Live camera is unavailable in this browser. Upload a portrait to try on jewellery.'
+      );
       return undefined;
     }
 
     navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } })
+      .getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+      })
       .then((stream) => {
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -74,12 +131,18 @@ export default function TryOnStudio({
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          setCameraReady(true);
+          videoRef.current.onloadeddata = () => {
+            if (!cancelled) {
+              setCameraReady(true);
+            }
+          };
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setCameraError('Camera access was declined or no camera was detected. Upload a photo instead.');
+          setCameraError(
+            'Camera access was declined or no camera was detected. Upload a photo instead.'
+          );
         }
       });
 
@@ -91,6 +154,191 @@ export default function TryOnStudio({
       }
     };
   }, [mode, uploadedImage, snapshotUrl]);
+
+  // MediaPipe live tracking loop for webcam video
+  useEffect(() => {
+    const isLiveVideo =
+      (activeMode === 'camera' || activeMode === 'capture') &&
+      cameraReady &&
+      !cameraError;
+
+    if (!autoTrack || !isLiveVideo || tryOnZone === 'manual') {
+      if (!autoTrack) {
+        setTrackingStatus('Manual Adjust Mode');
+        setTrackedAnchors(null);
+      } else if (tryOnZone === 'manual') {
+        setTrackingStatus('Drag to Position');
+        setTrackedAnchors(null);
+      }
+      return undefined;
+    }
+
+    let cancelled = false;
+    let rafId = null;
+    lastVideoTimeRef.current = -1;
+    setTrackingStatus('Initializing MediaPipe…');
+
+    async function startTracking() {
+      try {
+        const useHand = isHandZone(tryOnZone);
+        const landmarker = useHand
+          ? await getHandLandmarker('VIDEO')
+          : await getFaceLandmarker('VIDEO');
+
+        if (cancelled) return;
+        setTrackingStatus(
+          useHand
+            ? 'Show hand in camera to auto-fit'
+            : 'Center face in camera to auto-fit'
+        );
+
+        const tick = () => {
+          if (cancelled) return;
+          const video = videoRef.current;
+          const stage = stageRef.current;
+
+          if (
+            video &&
+            stage &&
+            video.readyState >= 2 &&
+            video.videoWidth > 0 &&
+            video.currentTime !== lastVideoTimeRef.current
+          ) {
+            lastVideoTimeRef.current = video.currentTime;
+            const box = stage.getBoundingClientRect();
+            const result = landmarker.detectForVideo(video, performance.now());
+
+            let computed = null;
+            if (useHand && result?.landmarks?.[0]) {
+              computed = computeHandAnchors(result.landmarks[0], tryOnZone, {
+                mediaW: video.videoWidth,
+                mediaH: video.videoHeight,
+                boxW: box.width,
+                boxH: box.height,
+                mirrored: true,
+              });
+            } else if (!useHand && result?.faceLandmarks?.[0]) {
+              computed = computeFaceAnchors(
+                result.faceLandmarks[0],
+                tryOnZone,
+                {
+                  mediaW: video.videoWidth,
+                  mediaH: video.videoHeight,
+                  boxW: box.width,
+                  boxH: box.height,
+                  mirrored: true,
+                  category: selectedPiece?.category || '',
+                }
+              );
+            }
+
+            if (computed && computed.anchors?.length) {
+              const smoothed = smoothAnchors(
+                smoothedAnchorsRef.current,
+                computed.anchors
+              );
+              smoothedAnchorsRef.current = smoothed;
+              setTrackedAnchors(smoothed);
+              setTrackingStatus(computed.trackedLabel);
+            } else {
+              setTrackingStatus(
+                useHand
+                  ? 'Show hand in camera to auto-fit'
+                  : 'Center face in camera to auto-fit'
+              );
+            }
+          }
+
+          rafId = requestAnimationFrame(tick);
+        };
+
+        rafId = requestAnimationFrame(tick);
+      } catch {
+        if (!cancelled) {
+          setTrackingStatus('MediaPipe offline · Manual Mode');
+          setTrackedAnchors(null);
+        }
+      }
+    }
+
+    startTracking();
+
+    return () => {
+      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [activeMode, cameraReady, cameraError, autoTrack, tryOnZone, selectedPiece?.category]);
+
+  // MediaPipe static image detection for uploaded portrait or captured snapshot
+  useEffect(() => {
+    const displayImage = uploadedImage || snapshotUrl;
+    if (!autoTrack || !displayImage || tryOnZone === 'manual') {
+      return undefined;
+    }
+
+    let cancelled = false;
+    const imgEl = imageRef.current;
+    if (!imgEl) return undefined;
+
+    const runImageDetect = async () => {
+      if (!imgEl.complete || imgEl.naturalWidth === 0 || !stageRef.current) return;
+      try {
+        setTrackingStatus('Detecting landmarks…');
+        const useHand = isHandZone(tryOnZone);
+        const landmarker = useHand
+          ? await getHandLandmarker('IMAGE')
+          : await getFaceLandmarker('IMAGE');
+        if (cancelled) return;
+
+        const box = stageRef.current.getBoundingClientRect();
+        const result = landmarker.detect(imgEl);
+        let computed = null;
+        if (useHand && result?.landmarks?.[0]) {
+          computed = computeHandAnchors(result.landmarks[0], tryOnZone, {
+            mediaW: imgEl.naturalWidth,
+            mediaH: imgEl.naturalHeight,
+            boxW: box.width,
+            boxH: box.height,
+            mirrored: false,
+          });
+        } else if (!useHand && result?.faceLandmarks?.[0]) {
+          computed = computeFaceAnchors(result.faceLandmarks[0], tryOnZone, {
+            mediaW: imgEl.naturalWidth,
+            mediaH: imgEl.naturalHeight,
+            boxW: box.width,
+            boxH: box.height,
+            mirrored: false,
+            category: selectedPiece?.category || '',
+          });
+        }
+
+        if (!cancelled) {
+          if (computed && computed.anchors?.length) {
+            setTrackedAnchors(computed.anchors);
+            setTrackingStatus(computed.trackedLabel);
+          } else {
+            setTrackedAnchors(null);
+            setTrackingStatus('No landmark found · Drag manually');
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setTrackingStatus('MediaPipe offline · Drag manually');
+          setTrackedAnchors(null);
+        }
+      }
+    };
+
+    if (imgEl.complete && imgEl.naturalWidth > 0) {
+      runImageDetect();
+    } else {
+      imgEl.onload = runImageDetect;
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [uploadedImage, snapshotUrl, autoTrack, tryOnZone, selectedPiece?.category]);
 
   const handleCaptureFrame = () => {
     const video = videoRef.current;
@@ -108,9 +356,18 @@ export default function TryOnStudio({
   const handlePointerMove = (e) => {
     if (!isDragging || !stageRef.current) return;
     const rect = stageRef.current.getBoundingClientRect();
-    const x = Math.min(92, Math.max(8, ((e.clientX - rect.left) / rect.width) * 100));
-    const y = Math.min(92, Math.max(8, ((e.clientY - rect.top) / rect.height) * 100));
-    setOverlayPos((prev) => ({ ...prev, x, y }));
+    const pointerX = Math.min(94, Math.max(6, ((e.clientX - rect.left) / rect.width) * 100));
+    const pointerY = Math.min(94, Math.max(6, ((e.clientY - rect.top) / rect.height) * 100));
+
+    if (autoTrack && trackedAnchors?.length) {
+      const primary = trackedAnchors[0];
+      setManualOffset({
+        x: pointerX - primary.x,
+        y: pointerY - primary.y,
+      });
+    } else {
+      setOverlayPos((prev) => ({ ...prev, x: pointerX, y: pointerY }));
+    }
   };
 
   const wrapperClass = isFullScreen
@@ -118,12 +375,34 @@ export default function TryOnStudio({
     : 'max-w-[1360px] mx-auto px-5 sm:px-10 pt-4 sm:pt-5 pb-8';
 
   const displayImage = uploadedImage || snapshotUrl;
-  const filteredPieces = filterJewelleryPieces(JEWELLERY_COLLECTION, {
+  const filteredPieces = filterJewelleryPieces(pieces, {
     audience: selectedAudience,
     category: selectedSubcategory,
     metal: selectedMetal,
     search: searchQuery,
   });
+
+  // Render either live MediaPipe anchors (1 or 2 ears) or manual position fallback
+  const activeOverlays =
+    autoTrack && trackedAnchors?.length
+      ? trackedAnchors.map((anchor) => ({
+          key: anchor.key,
+          x: anchor.x + manualOffset.x,
+          y: anchor.y + manualOffset.y,
+          scale: anchor.scale * scaleMultiplier,
+          rotation: anchor.rotation + rotation,
+          singleEarring: tryOnZone === 'earrings',
+        }))
+      : [
+          {
+            key: 'manual',
+            x: overlayPos.x,
+            y: overlayPos.y,
+            scale: overlayPos.scale * scaleMultiplier,
+            rotation,
+            singleEarring: false,
+          },
+        ];
 
   return (
     <div className={wrapperClass}>
@@ -145,11 +424,27 @@ export default function TryOnStudio({
             </span>
           </h1>
           <p className={`text-xs sm:text-sm mt-1 ${isFullScreen ? 'text-slate-300' : 'text-slate-600'}`}>
-            Drag the selected piece onto your portrait or live mirror, then fine-tune scale and angle.
+            MediaPipe AI tracks your face, ears, nose, neck, and hand landmarks automatically—or drag to fine-tune.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {(isFaceZone(tryOnZone) || isHandZone(tryOnZone)) && (
+            <button
+              type="button"
+              onClick={() => setAutoTrack((prev) => !prev)}
+              className={`rounded-full px-4 py-2 text-xs font-semibold border transition ${
+                autoTrack
+                  ? 'bg-[#091933] text-gold-300 border-gold-400/60'
+                  : isFullScreen
+                  ? 'bg-white/10 text-white border-white/20'
+                  : 'bg-white text-[#091933] border-[#091933]/20'
+              }`}
+            >
+              {autoTrack ? 'MediaPipe AI: ON' : 'MediaPipe AI: OFF'}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onRequestUpload}
@@ -161,6 +456,7 @@ export default function TryOnStudio({
           >
             Upload Portrait
           </button>
+
           {isFullScreen && (
             <button
               type="button"
@@ -191,6 +487,7 @@ export default function TryOnStudio({
             {/* Background Portrait / Camera Stream / Silhouette */}
             {displayImage ? (
               <img
+                ref={imageRef}
                 src={displayImage}
                 alt="Uploaded portrait for jewellery try-on"
                 className="w-full h-full object-cover"
@@ -230,32 +527,51 @@ export default function TryOnStudio({
               </div>
             )}
 
-            {/* Draggable Jewellery Overlay */}
-            {selectedPiece && (
-              <div
-                role="presentation"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                style={{
-                  left: `${overlayPos.x}%`,
-                  top: `${overlayPos.y}%`,
-                  transform: `translate(-50%, -50%) scale(${overlayPos.scale}) rotate(${rotation}deg)`,
-                }}
-                className="absolute cursor-grab active:cursor-grabbing drop-shadow-[0_10px_24px_rgba(0,0,0,0.45)] touch-none"
-                title="Drag to position"
-              >
-                {selectedPiece.renderSvg('w-36 h-36 sm:w-44 sm:h-44 pointer-events-none')}
-              </div>
-            )}
+            {/* Tracked / Draggable Jewellery Overlay(s) */}
+            {effectivePiece &&
+              activeOverlays.map((ov) => (
+                <div
+                  key={ov.key}
+                  role="presentation"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    setIsDragging(true);
+                  }}
+                  style={{
+                    left: `${ov.x}%`,
+                    top: `${ov.y}%`,
+                    transform: `translate(-50%, -50%) scale(${ov.scale}) rotate(${ov.rotation}deg)`,
+                  }}
+                  className="absolute cursor-grab active:cursor-grabbing drop-shadow-[0_10px_24px_rgba(0,0,0,0.45)] touch-none"
+                  title="Drag to fine-tune position"
+                >
+                  <JewelleryVisual
+                    piece={effectivePiece}
+                    singleEarring={ov.singleEarring}
+                    className={
+                      ov.singleEarring
+                        ? 'w-16 h-24 sm:w-20 sm:h-28 pointer-events-none'
+                        : 'w-36 h-36 sm:w-44 sm:h-44 pointer-events-none'
+                    }
+                  />
+                </div>
+              ))}
 
-            {/* Top Overlay Badge */}
-            <div className="absolute top-4 left-4 right-4 flex items-center justify-between pointer-events-none">
-              <span className="inline-flex items-center gap-2 rounded-full bg-[#091933]/85 backdrop-blur px-3.5 py-1.5 text-[11px] font-semibold tracking-[0.14em] uppercase text-gold-300 border border-white/10">
-                <span className="w-2 h-2 rounded-full bg-gold-300 animate-pulse" />
-                {selectedPiece?.name}
-              </span>
+            {/* Top Overlay Badges */}
+            <div className="absolute top-4 left-4 right-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-2 rounded-full bg-[#091933]/85 backdrop-blur px-3.5 py-1.5 text-[11px] font-semibold tracking-[0.14em] uppercase text-gold-300 border border-white/10">
+                  <span className="w-2 h-2 rounded-full bg-gold-300 animate-pulse" />
+                  {selectedPiece?.name}
+                </span>
+
+                {(cameraReady || displayImage) && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#050F21]/80 backdrop-blur px-3 py-1.5 text-[10.5px] font-medium text-emerald-300 border border-emerald-400/25">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    {trackingStatus}
+                  </span>
+                )}
+              </div>
 
               {(cameraReady || snapshotUrl) && (
                 <div className="pointer-events-auto flex items-center gap-2">
@@ -281,6 +597,34 @@ export default function TryOnStudio({
             </div>
           </div>
 
+          {/* Product Gallery Strip (when backend product has multiple images) */}
+          {selectedPiece?.images?.length > 1 && (
+            <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 mr-1 shrink-0">
+                Angles:
+              </span>
+              {selectedPiece.images.map((img) => {
+                const active = (activeImageUrl || selectedPiece.primaryImageUrl) === img.url;
+                return (
+                  <button
+                    key={img.imageId}
+                    type="button"
+                    onClick={() => setActiveImageUrl(img.url)}
+                    className={`w-12 h-12 rounded-lg overflow-hidden border transition shrink-0 bg-[#091933] ${
+                      active ? 'border-gold-400 ring-2 ring-gold-300/40' : 'border-slate-300/50 opacity-80 hover:opacity-100'
+                    }`}
+                  >
+                    <img
+                      src={img.url}
+                      alt={selectedPiece.name}
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Fit Controls */}
           <div className="mt-4 rounded-2xl bg-[#091933] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-4 border border-white/10">
             <label className="flex items-center gap-3 text-xs sm:text-sm text-slate-200">
@@ -290,10 +634,8 @@ export default function TryOnStudio({
                 min="0.5"
                 max="1.8"
                 step="0.05"
-                value={overlayPos.scale}
-                onChange={(e) =>
-                  setOverlayPos((prev) => ({ ...prev, scale: parseFloat(e.target.value) }))
-                }
+                value={scaleMultiplier}
+                onChange={(e) => setScaleMultiplier(parseFloat(e.target.value))}
                 className="accent-[#D4AF63]"
               />
             </label>
@@ -315,6 +657,8 @@ export default function TryOnStudio({
               type="button"
               onClick={() => {
                 setOverlayPos(selectedPiece?.defaultPos || { x: 50, y: 58, scale: 1 });
+                setManualOffset({ x: 0, y: 0 });
+                setScaleMultiplier(1);
                 setRotation(0);
               }}
               className="text-xs font-medium text-gold-300 hover:text-gold-400 transition"
@@ -338,8 +682,13 @@ export default function TryOnStudio({
               compact
               selectedAudience={selectedAudience}
               selectedSubcategory={selectedSubcategory}
+              selectedMetal={selectedMetal}
               onSelectAudience={onSelectAudience}
               onSelectSubcategory={onSelectSubcategory}
+              onSelectMetal={onSelectMetal}
+              audienceOptions={audienceOptions}
+              subcategoriesByAudience={subcategoriesByAudience}
+              metalOptions={metalOptions}
             />
           </div>
 
@@ -350,7 +699,7 @@ export default function TryOnStudio({
                   No matching jewellery found
                 </p>
                 <p className="text-xs text-[#B7C3D7] mb-3">
-                  Try clearing your search or adjusting Gender, Category, or Metal filters.
+                  Try clearing your search or adjusting category or metal filters.
                 </p>
                 {onResetFilters && (
                   <button
@@ -376,8 +725,8 @@ export default function TryOnStudio({
                         : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
                     }`}
                   >
-                    <div className="w-14 h-14 rounded-lg bg-[#050F21] border border-white/10 flex items-center justify-center shrink-0">
-                      {piece.renderSvg('w-12 h-12')}
+                    <div className="w-14 h-14 rounded-lg bg-[#050F21] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+                      <JewelleryVisual piece={piece} className="w-12 h-12" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <span className="text-[10px] uppercase tracking-[0.14em] text-gold-300">
@@ -385,7 +734,9 @@ export default function TryOnStudio({
                       </span>
                       <p className="text-sm font-semibold text-white truncate">{piece.name}</p>
                       <p className="text-xs text-[#B7C3D7] truncate">{piece.karat}</p>
-                      <p className="text-xs font-medium text-gold-300 mt-1">{piece.price}</p>
+                      {piece.price && (
+                        <p className="text-xs font-medium text-gold-300 mt-1">{piece.price}</p>
+                      )}
                     </div>
                   </button>
                 );

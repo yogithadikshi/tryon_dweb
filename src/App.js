@@ -1,34 +1,132 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Header from './components/Header';
 import LiveStudioMirror from './components/LiveStudioMirror';
 import TryOnStudio from './components/TryOnStudio';
 import CollectionModal from './components/CollectionModal';
+import CatalogAdmin from './components/CatalogAdmin';
 import {
+  AUDIENCE_CATEGORIES,
   JEWELLERY_COLLECTION,
   filterJewelleryPieces,
+  normalizeAudienceKey,
+  normalizeBackendProduct,
 } from './data/jewellery';
+import {
+  genderCategoriesApi,
+  gendersApi,
+  metalTypesApi,
+  productsApi,
+} from './services/api';
+
+function formatAudienceLabel(genderName) {
+  const key = normalizeAudienceKey(genderName);
+  if (key === 'womens') return "Women's";
+  if (key === 'mens') return "Men's";
+  return genderName;
+}
 
 export default function App() {
-  const [activePage, setActivePage] = useState('live-studio');
+  const [activePage, setActivePage] = useState('live-studio'); // 'live-studio' | 'try-on' | 'catalog-admin'
   const [selectedAudience, setSelectedAudience] = useState('womens');
   const [selectedSubcategory, setSelectedSubcategory] = useState('All');
+  const [selectedMetal, setSelectedMetal] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Live backend catalog state (falls back cleanly to static collection when offline)
+  const [catalogPieces, setCatalogPieces] = useState(JEWELLERY_COLLECTION);
+  const [audienceOptions, setAudienceOptions] = useState(AUDIENCE_CATEGORIES);
+  const [subcategoriesByAudience, setSubcategoriesByAudience] = useState(null);
+  const [metalOptions, setMetalOptions] = useState([]);
+  const [apiConnected, setApiConnected] = useState(false);
+
   const [selectedPiece, setSelectedPiece] = useState(
-    () => JEWELLERY_COLLECTION.find((item) => item.id === 'w-ring-solitaire') || JEWELLERY_COLLECTION[0]
+    () =>
+      JEWELLERY_COLLECTION.find((item) => item.id === 'w-ring-solitaire') ||
+      JEWELLERY_COLLECTION[0]
   );
   const [mirrorModalMode, setMirrorModalMode] = useState(null); // null | 'camera' | 'capture' | 'upload'
   const [uploadedImage, setUploadedImage] = useState(null);
   const [collectionOpen, setCollectionOpen] = useState(false);
   const fileInputRef = useRef(null);
 
+  const fetchBackendCatalog = useCallback(async () => {
+    try {
+      const [genders, genderCategories, metalTypes, productsRes] = await Promise.all([
+        gendersApi.getAll(),
+        genderCategoriesApi.getAll(),
+        metalTypesApi.getAll(),
+        productsApi.getAll({ pageNumber: 1, pageSize: 100 }),
+      ]);
+
+      const activeGc = (genderCategories || []).filter((gc) => gc.isActive);
+      const subMap = {};
+      activeGc.forEach((gc) => {
+        const key = normalizeAudienceKey(gc.genderName);
+        if (!subMap[key]) subMap[key] = [];
+        if (!subMap[key].includes(gc.categoryName)) {
+          subMap[key].push(gc.categoryName);
+        }
+      });
+
+      const activeGenders = (genders || []).filter((g) => g.isActive);
+      const nextAudiences = activeGenders
+        .map((g) => {
+          const id = normalizeAudienceKey(g.genderName);
+          return {
+            id,
+            genderId: g.genderId,
+            label: formatAudienceLabel(g.genderName),
+            subcategories: subMap[id] || [],
+          };
+        })
+        // Put Women's before Men's to match existing navigation order
+        .sort((a, b) => {
+          if (a.id === 'womens') return -1;
+          if (b.id === 'womens') return 1;
+          return 0;
+        });
+
+      const normalizedProducts = (productsRes?.data || []).map((p) =>
+        normalizeBackendProduct(p, activeGc)
+      );
+
+      if (normalizedProducts.length > 0) {
+        setCatalogPieces(normalizedProducts);
+        setSelectedPiece((prev) => {
+          const match = normalizedProducts.find((item) => item.id === prev?.id);
+          return match || normalizedProducts[0];
+        });
+      }
+
+      if (nextAudiences.length > 0) {
+        setAudienceOptions(nextAudiences);
+        setSubcategoriesByAudience(subMap);
+      }
+
+      const activeMetals = (metalTypes || [])
+        .filter((m) => m.isActive)
+        .map((m) => m.metalName);
+      setMetalOptions(activeMetals);
+      setApiConnected(true);
+    } catch {
+      // Backend offline/unavailable in unit tests: keep local sample catalog
+      setApiConnected(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchBackendCatalog();
+  }, [fetchBackendCatalog]);
+
   const filteredPieces = useMemo(
     () =>
-      filterJewelleryPieces(JEWELLERY_COLLECTION, {
+      filterJewelleryPieces(catalogPieces, {
         audience: selectedAudience,
         category: selectedSubcategory,
+        metal: selectedMetal,
         search: searchQuery,
       }),
-    [selectedAudience, selectedSubcategory, searchQuery]
+    [catalogPieces, selectedAudience, selectedSubcategory, selectedMetal, searchQuery]
   );
 
   useEffect(() => {
@@ -47,13 +145,19 @@ export default function App() {
 
   const handleSearchChange = (value) => {
     setSearchQuery(value);
-    if (value.trim().length > 0 && activePage === 'live-studio' && !collectionOpen && !mirrorModalMode) {
+    if (
+      value.trim().length > 0 &&
+      activePage === 'live-studio' &&
+      !collectionOpen &&
+      !mirrorModalMode
+    ) {
       setActivePage('try-on');
     }
   };
 
   const handleResetFilters = () => {
     setSelectedSubcategory('All');
+    setSelectedMetal('All');
     setSearchQuery('');
   };
 
@@ -62,6 +166,17 @@ export default function App() {
     if (piece?.audience) {
       setSelectedAudience(piece.audience);
     }
+  };
+
+  const handleTryProductFromAdmin = (rawProduct) => {
+    const existing = catalogPieces.find(
+      (item) => item.productId === rawProduct.productId
+    );
+    if (existing) {
+      handleSelectPiece(existing);
+    }
+    setActivePage('try-on');
+    setMirrorModalMode('camera');
   };
 
   useEffect(() => {
@@ -101,15 +216,18 @@ export default function App() {
   };
 
   const handleHeaderTabSelect = (tabId) => {
-    if (tabId === 'live-studio') {
-      setActivePage('live-studio');
+    if (tabId === 'live-studio' || tabId === 'catalog-admin') {
+      setActivePage(tabId);
       return;
     }
     handleSelectAudience(tabId);
     setActivePage('try-on');
   };
 
-  const activeHeaderTab = activePage === 'live-studio' ? 'live-studio' : selectedAudience;
+  const activeHeaderTab =
+    activePage === 'live-studio' || activePage === 'catalog-admin'
+      ? activePage
+      : selectedAudience;
 
   return (
     <div className="min-h-screen bg-[#F6F2EA] text-[#091933]">
@@ -122,22 +240,30 @@ export default function App() {
       />
 
       <main>
-        {activePage === 'live-studio' ? (
+        {activePage === 'live-studio' && (
           <LiveStudioMirror
             onOpenCamera={() => handleOpenMirror('camera')}
             onCapturePhoto={() => handleOpenMirror('capture')}
             onUploadClick={handleUploadClick}
             onBrowseCollection={() => setCollectionOpen(true)}
           />
-        ) : (
+        )}
+
+        {activePage === 'try-on' && (
           <TryOnStudio
             mode="try-on"
             isFullScreen={false}
+            pieces={catalogPieces}
+            audienceOptions={audienceOptions}
+            subcategoriesByAudience={subcategoriesByAudience}
+            metalOptions={metalOptions}
             selectedAudience={selectedAudience}
             selectedSubcategory={selectedSubcategory}
+            selectedMetal={selectedMetal}
             searchQuery={searchQuery}
             onSelectAudience={handleSelectAudience}
             onSelectSubcategory={setSelectedSubcategory}
+            onSelectMetal={setSelectedMetal}
             onResetFilters={handleResetFilters}
             selectedPiece={selectedPiece}
             onSelectPiece={handleSelectPiece}
@@ -145,7 +271,24 @@ export default function App() {
             onRequestUpload={handleUploadClick}
           />
         )}
+
+        {activePage === 'catalog-admin' && (
+          <CatalogAdmin
+            onCatalogMutated={fetchBackendCatalog}
+            onTryProduct={handleTryProductFromAdmin}
+          />
+        )}
       </main>
+
+      <footer className="max-w-[1360px] mx-auto px-5 sm:px-10 py-4 text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
+        <span>DIKSHI Virtual Try-On Studio · MediaPipe Vision</span>
+        <span>
+          Backend API:{' '}
+          <strong className={apiConnected ? 'text-emerald-700' : 'text-amber-700'}>
+            {apiConnected ? 'Connected (Live SQL Catalog)' : 'Offline Preview Mode'}
+          </strong>
+        </span>
+      </footer>
 
       <input
         ref={fileInputRef}
@@ -160,11 +303,17 @@ export default function App() {
         <TryOnStudio
           mode={mirrorModalMode}
           isFullScreen
+          pieces={catalogPieces}
+          audienceOptions={audienceOptions}
+          subcategoriesByAudience={subcategoriesByAudience}
+          metalOptions={metalOptions}
           selectedAudience={selectedAudience}
           selectedSubcategory={selectedSubcategory}
+          selectedMetal={selectedMetal}
           searchQuery={searchQuery}
           onSelectAudience={handleSelectAudience}
           onSelectSubcategory={setSelectedSubcategory}
+          onSelectMetal={setSelectedMetal}
           onResetFilters={handleResetFilters}
           selectedPiece={selectedPiece}
           onSelectPiece={handleSelectPiece}
@@ -176,11 +325,17 @@ export default function App() {
 
       <CollectionModal
         isOpen={collectionOpen}
+        pieces={catalogPieces}
+        audienceOptions={audienceOptions}
+        subcategoriesByAudience={subcategoriesByAudience}
+        metalOptions={metalOptions}
         selectedAudience={selectedAudience}
         selectedSubcategory={selectedSubcategory}
+        selectedMetal={selectedMetal}
         searchQuery={searchQuery}
         onSelectAudience={handleSelectAudience}
         onSelectSubcategory={setSelectedSubcategory}
+        onSelectMetal={setSelectedMetal}
         onResetFilters={handleResetFilters}
         selectedPiece={selectedPiece}
         onSelectPiece={handleSelectPiece}

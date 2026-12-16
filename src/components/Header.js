@@ -52,6 +52,7 @@ export default function Header({
     { id: 'live-studio', label: 'Live Studio' },
     { id: 'womens', label: "Women's" },
     { id: 'mens', label: "Men's" },
+    { id: 'catalog-admin', label: 'Catalog' },
   ];
 
   return (

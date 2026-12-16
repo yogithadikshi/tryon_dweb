@@ -1,4 +1,5 @@
 import React from 'react';
+import { resolveImageUrl } from '../services/api';
 
 export const AUDIENCE_CATEGORIES = [
   {
@@ -35,6 +36,81 @@ export const ALL_SUBCATEGORIES = Array.from(
 
 export const METAL_OPTIONS = ['All', 'Yellow Gold', 'White Gold', 'Antique Gold'];
 
+const FINISH_PALETTES = {
+  yellow: { primary: '#D4AF63', highlight: '#F6E5B5', shadow: '#A67D30', gem: '#E8F2FF' },
+  white: { primary: '#B9CBE8', highlight: '#F4F8FF', shadow: '#6E88B5', gem: '#85B6FF' },
+  rose: { primary: '#DDA08A', highlight: '#FADCD1', shadow: '#A96B56', gem: '#FFF0EC' },
+  antique: { primary: '#C99846', highlight: '#EBD197', shadow: '#8C6322', gem: '#D94F6D' },
+};
+
+export function mapMetalToFinish(metalType = '') {
+  const m = metalType.toLowerCase();
+  if (m.includes('rose')) return 'rose';
+  if (m.includes('silver') || m.includes('white') || m.includes('platinum') || m.includes('diamond')) {
+    return 'white';
+  }
+  if (m.includes('antique') || m.includes('temple')) return 'antique';
+  return 'yellow';
+}
+
+export function mapCategoryToSvgType(category = '') {
+  const c = category.toLowerCase();
+  if (c.includes('haram')) return 'haram';
+  if (c.includes('dollar')) return 'dollar-chain';
+  if (c.includes('waist')) return 'waist-chain';
+  if (c.includes('maang') || c.includes('tikka')) return 'maang-tikka';
+  if (c.includes('necklace')) return 'necklace';
+  if (c.includes('chain')) return 'chain';
+  if (c.includes('ear') || c.includes('stud')) return 'earring';
+  if (c.includes('nose')) return 'nosepin';
+  if (c.includes('ring')) return 'ring';
+  if (c.includes('anklet') || c.includes('payal')) return 'anklet';
+  if (c.includes('bangle')) return 'bangle';
+  if (c.includes('bracelet')) return 'bracelet';
+  return 'necklace';
+}
+
+export function getTryOnZoneForCategory(category = '') {
+  const c = category.toLowerCase();
+  if (c.includes('ear') || c.includes('stud')) return 'earrings';
+  if (c.includes('nose')) return 'nosepin';
+  if (c.includes('maang') || c.includes('tikka')) return 'maang-tikka';
+  if (c.includes('necklace') || c.includes('chain') || c.includes('haram') || c.includes('dollar')) {
+    if (c.includes('waist')) return 'manual';
+    return 'necklace';
+  }
+  if (c.includes('ring')) return 'ring';
+  if (c.includes('bracelet') || c.includes('bangle')) return 'bracelet';
+  return 'manual';
+}
+
+export function getDefaultPosForCategory(category = '') {
+  const zone = getTryOnZoneForCategory(category);
+  switch (zone) {
+    case 'earrings':
+      return { x: 50, y: 45, scale: 0.95 };
+    case 'nosepin':
+      return { x: 53, y: 47, scale: 0.6 };
+    case 'maang-tikka':
+      return { x: 50, y: 24, scale: 0.85 };
+    case 'necklace':
+      return { x: 50, y: 63, scale: 1.1 };
+    case 'ring':
+      return { x: 50, y: 66, scale: 0.9 };
+    case 'bracelet':
+      return { x: 50, y: 72, scale: 0.95 };
+    default:
+      return { x: 50, y: 68, scale: 1 };
+  }
+}
+
+export function normalizeAudienceKey(genderName = '') {
+  const g = genderName.trim().toLowerCase();
+  if (g === 'female' || g === "women's" || g === 'womens' || g === 'women') return 'womens';
+  if (g === 'male' || g === "men's" || g === 'mens' || g === 'men') return 'mens';
+  return g || 'womens';
+}
+
 export function getSubcategoriesForAudience(audienceId) {
   if (!audienceId || audienceId === 'all') {
     return ALL_SUBCATEGORIES;
@@ -56,11 +132,14 @@ export function filterJewelleryPieces(
     if (category && category !== 'All' && piece.category !== category) {
       return false;
     }
-    if (metal && metal !== 'All' && piece.metal !== metal) {
-      return false;
+    if (metal && metal !== 'All') {
+      const pieceMetal = piece.metalType || piece.metal || '';
+      if (pieceMetal.toLowerCase() !== metal.toLowerCase()) {
+        return false;
+      }
     }
     if (query) {
-      const searchable = `${piece.name} ${piece.category} ${piece.karat} ${piece.metal} ${piece.audience}`.toLowerCase();
+      const searchable = `${piece.name} ${piece.category} ${piece.itemCode || ''} ${piece.karat || ''} ${piece.metalType || piece.metal || ''} ${piece.description || ''} ${piece.gender || piece.audience || ''}`.toLowerCase();
       if (!searchable.includes(query)) {
         return false;
       }
@@ -69,13 +148,7 @@ export function filterJewelleryPieces(
   });
 }
 
-const FINISH_PALETTES = {
-  yellow: { primary: '#D4AF63', highlight: '#F6E5B5', shadow: '#A67D30', gem: '#E8F2FF' },
-  white: { primary: '#B9CBE8', highlight: '#F4F8FF', shadow: '#6E88B5', gem: '#85B6FF' },
-  antique: { primary: '#C99846', highlight: '#EBD197', shadow: '#8C6322', gem: '#D94F6D' },
-};
-
-function renderJewellerySvg(type, finish = 'yellow', className = 'w-28 h-28') {
+export function renderJewellerySvg(type, finish = 'yellow', className = 'w-28 h-28') {
   const p = FINISH_PALETTES[finish] || FINISH_PALETTES.yellow;
 
   switch (type) {
@@ -101,6 +174,18 @@ function renderJewellerySvg(type, finish = 'yellow', className = 'w-28 h-28') {
           <polygon points="80,88 94,102 80,120 66,102" fill={p.gem} stroke={p.primary} strokeWidth="2.2" />
         </svg>
       );
+    case 'maang-tikka':
+      return (
+        <svg viewBox="0 0 120 130" fill="none" className={className} aria-hidden="true">
+          <line x1="60" y1="8" x2="60" y2="62" stroke={p.primary} strokeWidth="3" strokeDasharray="5 3" />
+          <circle cx="60" cy="36" r="4" fill={p.gem} stroke={p.primary} strokeWidth="1.5" />
+          <circle cx="60" cy="82" r="20" fill={p.shadow} fillOpacity="0.25" stroke={p.primary} strokeWidth="3" />
+          <polygon points="60,67 72,82 60,97 48,82" fill={p.gem} stroke={p.highlight} strokeWidth="1.6" />
+          <circle cx="46" cy="103" r="3" fill={p.highlight} stroke={p.primary} strokeWidth="1.2" />
+          <circle cx="60" cy="108" r="3.5" fill={p.highlight} stroke={p.primary} strokeWidth="1.2" />
+          <circle cx="74" cy="103" r="3" fill={p.highlight} stroke={p.primary} strokeWidth="1.2" />
+        </svg>
+      );
     case 'earring':
       return (
         <svg viewBox="0 0 140 120" fill="none" className={className} aria-hidden="true">
@@ -114,11 +199,30 @@ function renderJewellerySvg(type, finish = 'yellow', className = 'w-28 h-28') {
           ))}
         </svg>
       );
+    case 'single-earring':
+      return (
+        <svg viewBox="0 0 80 120" fill="none" className={className} aria-hidden="true">
+          <circle cx="40" cy="22" r="8" stroke={p.primary} strokeWidth="2.6" fill={p.highlight} />
+          <line x1="40" y1="30" x2="40" y2="52" stroke={p.primary} strokeWidth="2.2" />
+          <polygon points="40,50 49,64 40,78 31,64" fill={p.gem} stroke={p.primary} strokeWidth="1.8" />
+          <ellipse cx="40" cy="94" rx="9" ry="13" fill={p.highlight} stroke={p.primary} strokeWidth="2" />
+        </svg>
+      );
     case 'chain':
       return (
         <svg viewBox="0 0 160 120" fill="none" className={className} aria-hidden="true">
           <path d="M28 18 C48 92, 112 92, 132 18" stroke={p.primary} strokeWidth="6" strokeLinecap="round" strokeDasharray="7 4" />
           <path d="M28 18 C48 92, 112 92, 132 18" stroke={p.highlight} strokeWidth="2" strokeLinecap="round" strokeDasharray="3 8" />
+        </svg>
+      );
+    case 'waist-chain':
+      return (
+        <svg viewBox="0 0 180 90" fill="none" className={className} aria-hidden="true">
+          <path d="M16 28 C58 58, 122 58, 164 28" stroke={p.primary} strokeWidth="5" strokeLinecap="round" />
+          <path d="M24 38 C62 66, 118 66, 156 38" stroke={p.highlight} strokeWidth="2" strokeDasharray="4 4" />
+          {[50, 70, 90, 110, 130].map((x) => (
+            <circle key={x} cx={x} cy="56" r="3.5" fill={p.gem} stroke={p.primary} strokeWidth="1.3" />
+          ))}
         </svg>
       );
     case 'dollar-chain':
@@ -182,6 +286,43 @@ function renderJewellerySvg(type, finish = 'yellow', className = 'w-28 h-28') {
   }
 }
 
+export function normalizeBackendProduct(product, genderCategories = []) {
+  const matchedGc = genderCategories.find(
+    (gc) => gc.genderCategoryId === product.genderCategoryId
+  );
+  const genderName = product.gender || matchedGc?.genderName || 'Female';
+  const categoryName = product.category || matchedGc?.categoryName || 'Necklace';
+  const svgType = mapCategoryToSvgType(categoryName);
+  const finish = mapMetalToFinish(product.metalType || 'Gold');
+
+  return {
+    id: `api-${product.productId}`,
+    productId: product.productId,
+    name: product.productName,
+    itemCode: product.itemCode,
+    audience: normalizeAudienceKey(genderName),
+    gender: genderName,
+    genderId: matchedGc?.genderId || null,
+    genderCategoryId: product.genderCategoryId,
+    category: categoryName,
+    metalType: product.metalType,
+    karat: `${product.metalType}${product.itemCode ? ` · ${product.itemCode}` : ''}`,
+    description: product.description || '',
+    primaryImageUrl: resolveImageUrl(product.primaryImage),
+    images: (product.images || []).map((img) => ({
+      ...img,
+      url: resolveImageUrl(img.imagePath),
+    })),
+    tryOnZone: getTryOnZoneForCategory(categoryName),
+    defaultPos: getDefaultPosForCategory(categoryName),
+    renderSvg: (c) => renderJewellerySvg(svgType, finish, c),
+    renderSingleEarringSvg:
+      svgType === 'earring'
+        ? (c) => renderJewellerySvg('single-earring', finish, c)
+        : undefined,
+  };
+}
+
 export const JEWELLERY_COLLECTION = [
   // WOMEN'S COLLECTION (all 10 requested subcategories)
   {
@@ -189,9 +330,10 @@ export const JEWELLERY_COLLECTION = [
     name: 'Royal Heritage Necklace',
     audience: 'womens',
     category: 'Necklace',
-    metal: 'Yellow Gold',
+    metalType: 'Gold',
     karat: '22K Gold & Diamonds',
     price: '$4,890',
+    tryOnZone: 'necklace',
     defaultPos: { x: 50, y: 63, scale: 1.15 },
     renderSvg: (c) => renderJewellerySvg('necklace', 'yellow', c),
   },
@@ -200,20 +342,23 @@ export const JEWELLERY_COLLECTION = [
     name: 'Celestial Drop Earrings',
     audience: 'womens',
     category: 'Earring',
-    metal: 'Yellow Gold',
+    metalType: 'Gold',
     karat: '18K Gold & Pearl Drops',
     price: '$1,680',
+    tryOnZone: 'earrings',
     defaultPos: { x: 50, y: 46, scale: 1 },
     renderSvg: (c) => renderJewellerySvg('earring', 'yellow', c),
+    renderSingleEarringSvg: (c) => renderJewellerySvg('single-earring', 'yellow', c),
   },
   {
     id: 'w-chain-aurelia',
     name: 'Aurelia Rope Chain',
     audience: 'womens',
     category: 'Chain',
-    metal: 'Yellow Gold',
+    metalType: 'Gold',
     karat: '22K Yellow Gold',
     price: '$1,420',
+    tryOnZone: 'necklace',
     defaultPos: { x: 50, y: 60, scale: 1.05 },
     renderSvg: (c) => renderJewellerySvg('chain', 'yellow', c),
   },
@@ -222,9 +367,10 @@ export const JEWELLERY_COLLECTION = [
     name: 'Empress Medallion Dollar Chain',
     audience: 'womens',
     category: 'Dollar with Chain',
-    metal: 'Antique Gold',
+    metalType: 'Gold',
     karat: '22K Antique Gold',
     price: '$2,340',
+    tryOnZone: 'necklace',
     defaultPos: { x: 50, y: 62, scale: 1.1 },
     renderSvg: (c) => renderJewellerySvg('dollar-chain', 'antique', c),
   },
@@ -233,9 +379,10 @@ export const JEWELLERY_COLLECTION = [
     name: 'Solitaire Crown Ring',
     audience: 'womens',
     category: 'Rings',
-    metal: 'White Gold',
+    metalType: 'Diamond',
     karat: '18K White Gold & Sapphire',
     price: '$2,450',
+    tryOnZone: 'ring',
     defaultPos: { x: 50, y: 66, scale: 1 },
     renderSvg: (c) => renderJewellerySvg('ring', 'white', c),
   },
@@ -244,9 +391,10 @@ export const JEWELLERY_COLLECTION = [
     name: 'Noor Diamond Nosepin',
     audience: 'womens',
     category: 'Nosepin',
-    metal: 'Yellow Gold',
+    metalType: 'Diamond',
     karat: '18K Gold & Solitaire',
     price: '$490',
+    tryOnZone: 'nosepin',
     defaultPos: { x: 53, y: 48, scale: 0.65 },
     renderSvg: (c) => renderJewellerySvg('nosepin', 'yellow', c),
   },
@@ -255,9 +403,10 @@ export const JEWELLERY_COLLECTION = [
     name: 'Zari Charm Anklets',
     audience: 'womens',
     category: 'Anklets',
-    metal: 'Yellow Gold',
+    metalType: 'Silver',
     karat: '22K Gold & Bells',
     price: '$960',
+    tryOnZone: 'manual',
     defaultPos: { x: 50, y: 78, scale: 1 },
     renderSvg: (c) => renderJewellerySvg('anklet', 'yellow', c),
   },
@@ -266,9 +415,10 @@ export const JEWELLERY_COLLECTION = [
     name: 'Maharani Bridal Haram',
     audience: 'womens',
     category: 'Haram',
-    metal: 'Antique Gold',
+    metalType: 'Gold',
     karat: '22K Temple Gold & Ruby',
     price: '$7,250',
+    tryOnZone: 'necklace',
     defaultPos: { x: 50, y: 66, scale: 1.2 },
     renderSvg: (c) => renderJewellerySvg('haram', 'antique', c),
   },
@@ -277,9 +427,10 @@ export const JEWELLERY_COLLECTION = [
     name: 'Lumiere Tennis Bracelet',
     audience: 'womens',
     category: 'Bracelet',
-    metal: 'Yellow Gold',
+    metalType: 'Gold',
     karat: '18K Gold & Cut Diamonds',
     price: '$2,180',
+    tryOnZone: 'bracelet',
     defaultPos: { x: 50, y: 72, scale: 0.95 },
     renderSvg: (c) => renderJewellerySvg('bracelet', 'yellow', c),
   },
@@ -288,9 +439,10 @@ export const JEWELLERY_COLLECTION = [
     name: 'Royal Kangan Bangles Pair',
     audience: 'womens',
     category: 'Bangles',
-    metal: 'Yellow Gold',
+    metalType: 'Gold',
     karat: '22K Carved Gold',
     price: '$3,150',
+    tryOnZone: 'bracelet',
     defaultPos: { x: 50, y: 72, scale: 1 },
     renderSvg: (c) => renderJewellerySvg('bangle', 'yellow', c),
   },
@@ -301,9 +453,10 @@ export const JEWELLERY_COLLECTION = [
     name: 'Sovereign Link Bracelet',
     audience: 'mens',
     category: 'Bracelet',
-    metal: 'Yellow Gold',
+    metalType: 'Gold',
     karat: '18K Solid Gold',
     price: '$2,650',
+    tryOnZone: 'bracelet',
     defaultPos: { x: 50, y: 72, scale: 1 },
     renderSvg: (c) => renderJewellerySvg('bracelet', 'yellow', c),
   },
@@ -312,9 +465,10 @@ export const JEWELLERY_COLLECTION = [
     name: 'Monarch Franco Chain',
     audience: 'mens',
     category: 'Chain',
-    metal: 'Yellow Gold',
+    metalType: 'Gold',
     karat: '22K Heavy Gold Link',
     price: '$3,480',
+    tryOnZone: 'necklace',
     defaultPos: { x: 50, y: 60, scale: 1.1 },
     renderSvg: (c) => renderJewellerySvg('chain', 'yellow', c),
   },
@@ -323,20 +477,23 @@ export const JEWELLERY_COLLECTION = [
     name: 'Obsidian Crest Stud Earring',
     audience: 'mens',
     category: 'Earring',
-    metal: 'White Gold',
+    metalType: 'Diamond',
     karat: '18K White Gold & Diamond',
     price: '$820',
+    tryOnZone: 'earrings',
     defaultPos: { x: 50, y: 46, scale: 0.85 },
     renderSvg: (c) => renderJewellerySvg('earring', 'white', c),
+    renderSingleEarringSvg: (c) => renderJewellerySvg('single-earring', 'white', c),
   },
   {
     id: 'm-ring-signet',
     name: 'Regent Sapphire Ring',
     audience: 'mens',
     category: 'Rings',
-    metal: 'White Gold',
+    metalType: 'Diamond',
     karat: '18K White Gold & Signet',
     price: '$1,990',
+    tryOnZone: 'ring',
     defaultPos: { x: 50, y: 66, scale: 1 },
     renderSvg: (c) => renderJewellerySvg('ring', 'white', c),
   },

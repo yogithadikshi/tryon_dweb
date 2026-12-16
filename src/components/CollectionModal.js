@@ -4,15 +4,21 @@ import {
   filterJewelleryPieces,
 } from '../data/jewellery';
 import CategoryFilter from './CategoryFilter';
+import JewelleryVisual from './JewelleryVisual';
 
 export default function CollectionModal({
   isOpen,
+  pieces = JEWELLERY_COLLECTION,
+  audienceOptions,
+  subcategoriesByAudience,
+  metalOptions = [],
   selectedAudience,
   selectedSubcategory,
   selectedMetal = 'All',
   searchQuery = '',
   onSelectAudience,
   onSelectSubcategory,
+  onSelectMetal,
   onResetFilters,
   selectedPiece,
   onSelectPiece,
@@ -21,7 +27,7 @@ export default function CollectionModal({
 }) {
   if (!isOpen) return null;
 
-  const filteredPieces = filterJewelleryPieces(JEWELLERY_COLLECTION, {
+  const filteredPieces = filterJewelleryPieces(pieces, {
     audience: selectedAudience,
     category: selectedSubcategory,
     metal: selectedMetal,
@@ -57,13 +63,18 @@ export default function CollectionModal({
           </button>
         </div>
 
-        {/* Women's / Men's / Kids & Subcategories */}
+        {/* Women's / Men's, Subcategories & Metal Type */}
         <div className="mb-5">
           <CategoryFilter
             selectedAudience={selectedAudience}
             selectedSubcategory={selectedSubcategory}
+            selectedMetal={selectedMetal}
             onSelectAudience={onSelectAudience}
             onSelectSubcategory={onSelectSubcategory}
+            onSelectMetal={onSelectMetal}
+            audienceOptions={audienceOptions}
+            subcategoriesByAudience={subcategoriesByAudience}
+            metalOptions={metalOptions}
           />
         </div>
 
@@ -75,7 +86,7 @@ export default function CollectionModal({
                 No matching jewellery found
               </p>
               <p className="text-xs text-[#B7C3D7] mb-4">
-                Try clearing your search or adjusting Gender, Category, or Metal filters.
+                Try clearing your search or adjusting category or metal filters.
               </p>
               {onResetFilters && (
                 <button
@@ -108,8 +119,8 @@ export default function CollectionModal({
                       : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
                   }`}
                 >
-                  <div className="w-20 h-20 rounded-xl bg-[#050F21] border border-white/10 flex items-center justify-center shrink-0">
-                    {piece.renderSvg('w-16 h-16')}
+                  <div className="w-20 h-20 rounded-xl bg-[#050F21] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+                    <JewelleryVisual piece={piece} className="w-16 h-16" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <span className="text-[10px] uppercase tracking-[0.18em] text-gold-300">
@@ -119,7 +130,9 @@ export default function CollectionModal({
                       {piece.name}
                     </h3>
                     <p className="text-xs text-[#B7C3D7] truncate">{piece.karat}</p>
-                    <p className="text-sm font-semibold text-gold-400 mt-1.5">{piece.price}</p>
+                    {piece.price && (
+                      <p className="text-sm font-semibold text-gold-400 mt-1.5">{piece.price}</p>
+                    )}
                   </div>
                 </div>
               );

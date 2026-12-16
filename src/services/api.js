@@ -1,0 +1,129 @@
+export const API_BASE_URL =
+  process.env.REACT_APP_API_URL || 'http://localhost:5143';
+
+export function resolveImageUrl(imagePath) {
+  if (!imagePath) return null;
+  if (/^(https?:|data:|blob:)/i.test(imagePath)) {
+    return imagePath;
+  }
+  const normalized = imagePath.startsWith('/') ? imagePath : `/${imagePath}`;
+  return `${API_BASE_URL}${normalized}`;
+}
+
+async function request(path, options = {}) {
+  const isFormData = options.body instanceof FormData;
+  const headers = isFormData
+    ? { ...(options.headers || {}) }
+    : { 'Content-Type': 'application/json', ...(options.headers || {}) };
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (response.status === 204) {
+    return null;
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  const payload = contentType.includes('application/json')
+    ? await response.json()
+    : await response.text();
+
+  if (!response.ok) {
+    const errorMessage =
+      (payload && typeof payload === 'object' && (payload.message || payload.title)) ||
+      (typeof payload === 'string' && payload) ||
+      `Request failed (${response.status})`;
+    const error = new Error(errorMessage);
+    error.status = response.status;
+    error.payload = payload;
+    throw error;
+  }
+
+  return payload;
+}
+
+export const gendersApi = {
+  getAll: () => request('/api/genders'),
+  getById: (id) => request(`/api/genders/${id}`),
+  create: (data) =>
+    request('/api/genders', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id, data) =>
+    request(`/api/genders/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  remove: (id) => request(`/api/genders/${id}`, { method: 'DELETE' }),
+  getCategories: (id) => request(`/api/genders/${id}/categories`),
+};
+
+export const categoriesApi = {
+  getAll: () => request('/api/categories'),
+  getById: (id) => request(`/api/categories/${id}`),
+  create: (data) =>
+    request('/api/categories', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id, data) =>
+    request(`/api/categories/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  remove: (id) => request(`/api/categories/${id}`, { method: 'DELETE' }),
+};
+
+export const genderCategoriesApi = {
+  getAll: () => request('/api/gender-categories'),
+  create: (data) =>
+    request('/api/gender-categories', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  remove: (id) => request(`/api/gender-categories/${id}`, { method: 'DELETE' }),
+};
+
+export const metalTypesApi = {
+  getAll: async () => {
+    const res = await request('/api/metal-types');
+    return Array.isArray(res) ? res : res?.data || [];
+  },
+  getById: (id) => request(`/api/metal-types/${id}`),
+  create: (data) =>
+    request('/api/metal-types', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id, data) =>
+    request(`/api/metal-types/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  remove: (id) => request(`/api/metal-types/${id}`, { method: 'DELETE' }),
+};
+
+export const productsApi = {
+  getAll: ({ search, genderId, categoryId, pageNumber = 1, pageSize = 100 } = {}) => {
+    const params = new URLSearchParams();
+    if (search && search.trim()) params.set('search', search.trim());
+    if (genderId) params.set('genderId', String(genderId));
+    if (categoryId) params.set('categoryId', String(categoryId));
+    params.set('pageNumber', String(pageNumber));
+    params.set('pageSize', String(pageSize));
+    return request(`/api/products?${params.toString()}`);
+  },
+  getById: (id) => request(`/api/products/${id}`),
+  create: (data) =>
+    request('/api/products', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id, data) =>
+    request(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  remove: (id) => request(`/api/products/${id}`, { method: 'DELETE' }),
+};
+
+export const productImagesApi = {
+  getByProduct: (productId) => request(`/api/products/${productId}/images`),
+  upload: (productId, files) => {
+    const formData = new FormData();
+    Array.from(files).forEach((file) => {
+      formData.append('files', file);
+    });
+    return request(`/api/products/${productId}/images`, {
+      method: 'POST',
+      body: formData,
+    });
+  },
+  setPrimary: (productId, imageId) =>
+    request(`/api/products/${productId}/images/${imageId}/primary`, {
+      method: 'PUT',
+    }),
+  remove: (productId, imageId) =>
+    request(`/api/products/${productId}/images/${imageId}`, {
+      method: 'DELETE',
+    }),
+};
