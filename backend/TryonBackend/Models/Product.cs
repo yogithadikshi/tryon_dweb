@@ -1,0 +1,2 @@
+namespace TryonBackend.Models;
+public class Product { public int ProductId {get;set;} public int GenderCategoryId {get;set;} public string ProductName {get;set;}=""; public string ItemCode {get;set;}=""; public string MetalType {get;set;}=""; public string? Description {get;set;} public bool IsActive {get;set;}=true; public DateTime CreatedAt {get;set;} public DateTime? UpdatedAt {get;set;} public GenderCategory? GenderCategory {get;set;} public ICollection<ProductImage> Images {get;set;}=new List<ProductImage>(); }

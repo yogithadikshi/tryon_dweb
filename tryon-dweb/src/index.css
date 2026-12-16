@@ -1,0 +1,112 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    background-color: #F6F2EA;
+    color: #091933;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.mirror-radial-bg {
+  background: radial-gradient(
+    ellipse 70% 68% at 50% 46%,
+    #142E58 0%,
+    #091933 54%,
+    #050F21 100%
+  );
+}
+
+@keyframes goldShimmerSweep {
+  0% {
+    background-position: 200% 50%;
+  }
+  100% {
+    background-position: -200% 50%;
+  }
+}
+
+@keyframes goldHighlightGlide {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  55%,
+  100% {
+    transform: translateX(240%) skewX(-22deg);
+  }
+}
+
+.gold-shimmer-btn {
+  position: relative;
+  overflow: hidden;
+  background-image: linear-gradient(
+    110deg,
+    #C5983E 0%,
+    #DFBA6C 28%,
+    #F7E7B8 48%,
+    #D6AE5A 66%,
+    #C5983E 100%
+  );
+  background-size: 220% 100%;
+  animation: goldShimmerSweep 5s ease-in-out infinite;
+  color: #091933;
+}
+
+.gold-shimmer-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 250, 232, 0.55) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: goldHighlightGlide 4.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.gold-shimmer-text {
+  background-image: linear-gradient(
+    105deg,
+    #1B355E 0%,
+    #9C8552 32%,
+    #F1D794 50%,
+    #C59A45 68%,
+    #1B355E 100%
+  );
+  background-size: 220% 100%;
+  animation: goldShimmerSweep 6s ease-in-out infinite;
+}
+
+.gold-shimmer-bar {
+  background-image: linear-gradient(
+    90deg,
+    #B68934 0%,
+    #E6C77A 35%,
+    #FFF0C2 50%,
+    #D4AF63 68%,
+    #B68934 100%
+  );
+  background-size: 220% 100%;
+  animation: goldShimmerSweep 4.5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gold-shimmer-btn,
+  .gold-shimmer-btn::after,
+  .gold-shimmer-text,
+  .gold-shimmer-bar {
+    animation: none;
+  }
+}

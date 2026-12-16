@@ -1,0 +1,285 @@
+
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using TryonBackend.Data;
+using TryonBackend.DTOs;
+using TryonBackend.Models;
+
+namespace TryonBackend.Controllers;
+
+[ApiController]
+[Route("api/products")]
+public class ProductsController(ApplicationDbContext db) : ControllerBase
+{
+    private IQueryable<Product> Query() =>
+        db.Products
+            .Include(x => x.Images)
+            .Include(x => x.GenderCategory)
+                .ThenInclude(x => x!.Gender)
+            .Include(x => x.GenderCategory)
+                .ThenInclude(x => x!.Category);
+
+    // GET: api/products
+    [HttpGet]
+    public async Task<IActionResult> All(  
+        [FromQuery] string? search,
+        [FromQuery] int? genderId,
+        [FromQuery] int? categoryId,
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 10)
+    {
+        // Validate pagination
+        if (pageNumber < 1 || pageSize < 1)
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "Page number and page size must be greater than zero"
+            });
+        }
+
+        var q = Query().Where(x =>
+            x.IsActive &&
+            x.GenderCategory!.IsActive &&
+            x.GenderCategory.Gender!.IsActive &&
+            x.GenderCategory.Category!.IsActive);
+
+        // Search by product name or item code
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var searchText = search.Trim();
+
+            q = q.Where(x =>
+                x.ProductName.Contains(searchText) ||
+                x.ItemCode.Contains(searchText));
+        }
+
+        // Filter by gender
+        if (genderId.HasValue)
+        {
+            q = q.Where(x =>
+                x.GenderCategory!.GenderId == genderId.Value);
+        }
+
+        // Filter by category
+        if (categoryId.HasValue)
+        {
+            q = q.Where(x =>
+                x.GenderCategory!.CategoryId == categoryId.Value);
+        }
+
+        // Total count before pagination
+        var totalRecords = await q.CountAsync();
+
+        // Pagination
+        var data = await q
+            .OrderBy(x => x.ProductId)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .Select(x => new
+            {
+                x.ProductId,
+                x.ProductName,
+                x.ItemCode,
+                x.MetalType,
+                x.Description,
+                x.GenderCategoryId,
+
+                Gender = x.GenderCategory!.Gender!.GenderName,
+                Category = x.GenderCategory!.Category!.CategoryName,
+
+                PrimaryImage = x.Images
+                    .Where(i => i.IsPrimary)
+                    .Select(i => i.ImagePath)
+                    .FirstOrDefault(),
+
+                Images = x.Images
+                    .OrderBy(i => i.DisplayOrder)
+                    .Select(i => new
+                    {
+                        i.ImageId,
+                        i.ImagePath,
+                        i.IsPrimary,
+                        i.DisplayOrder
+                    })
+                    .ToList()
+            })
+            .AsNoTracking()
+            .ToListAsync();
+
+        return Ok(new
+        {
+            success = true,
+            message = "Products fetched successfully",
+            pagination = new
+            {
+                pageNumber,
+                pageSize,
+                totalRecords,
+                totalPages = (int)Math.Ceiling(
+                    totalRecords / (double)pageSize)
+            },
+            data
+        });
+    }
+
+    // GET: api/products/{id}
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> Get(int id)
+    {
+        var product = await db.Products
+            .Where(x => x.ProductId == id)
+            .Select(x => new
+            {
+                x.ProductId,
+                x.ProductName,
+                x.ItemCode,
+                x.MetalType,
+                x.Description,
+                x.IsActive,
+                x.GenderCategoryId,
+
+                Gender = x.GenderCategory!.Gender!.GenderName,
+                Category = x.GenderCategory!.Category!.CategoryName,
+
+                PrimaryImage = x.Images
+                    .Where(i => i.IsPrimary)
+                    .Select(i => i.ImagePath)
+                    .FirstOrDefault(),
+
+                Images = x.Images
+                    .OrderBy(i => i.DisplayOrder)
+                    .Select(i => new
+                    {
+                        i.ImageId,
+                        i.ImagePath,
+                        i.IsPrimary,
+                        i.DisplayOrder
+                    })
+                    .ToList()
+            })
+            .AsNoTracking()
+            .FirstOrDefaultAsync();
+
+        if (product == null)
+            return NotFound();
+
+        return Ok(product);
+    }
+
+    // POST: api/products
+    [HttpPost]
+    public async Task<IActionResult> Create(ProductRequest r)
+    {
+        if (!await db.GenderCategories.AnyAsync(
+            x => x.GenderCategoryId == r.GenderCategoryId && x.IsActive))
+        {
+            return BadRequest(new
+            {
+                message = "Active GenderCategoryId not found"
+            });
+        }
+
+        if (await db.Products.AnyAsync(
+            x => x.ItemCode == r.ItemCode.Trim()))
+        {
+            return Conflict(new
+            {
+                message = "ItemCode already exists"
+            });
+        }
+
+        var product = new Product
+        {
+            GenderCategoryId = r.GenderCategoryId,
+            ProductName = r.ProductName.Trim(),
+            ItemCode = r.ItemCode.Trim(),
+            MetalType = r.MetalType.Trim(),
+            Description = r.Description,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+
+        return CreatedAtAction(
+            nameof(Get),
+            new { id = product.ProductId },
+            new
+            {
+                message = "Product created successfully",
+                product.ProductId,
+                product.ProductName,
+                product.ItemCode,
+                product.MetalType,
+                product.Description,
+                product.GenderCategoryId
+            });
+    }
+
+    // PUT: api/products/{id}
+    [HttpPut("{id:int}")]
+    public async Task<IActionResult> Update(int id, ProductRequest r)
+    {
+        var product = await db.Products.FindAsync(id);
+
+        if (product == null)
+            return NotFound();
+
+        if (!await db.GenderCategories.AnyAsync(
+            x => x.GenderCategoryId == r.GenderCategoryId && x.IsActive))
+        {
+            return BadRequest(new
+            {
+                message = "Active GenderCategoryId not found"
+            });
+        }
+
+        if (await db.Products.AnyAsync(
+            x => x.ProductId != id &&
+                 x.ItemCode == r.ItemCode.Trim()))
+        {
+            return Conflict(new
+            {
+                message = "ItemCode already exists"
+            });
+        }
+
+        product.GenderCategoryId = r.GenderCategoryId;
+        product.ProductName = r.ProductName.Trim();
+        product.ItemCode = r.ItemCode.Trim();
+        product.MetalType = r.MetalType.Trim();
+        product.Description = r.Description;
+        product.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync();
+
+        return Ok(new
+        {
+            message = "Product updated successfully",
+            product.ProductId,
+            product.ProductName,
+            product.ItemCode,
+            product.MetalType,
+            product.Description,
+            product.GenderCategoryId
+        });
+    }
+
+    // DELETE: api/products/{id}
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        var product = await db.Products.FindAsync(id);
+
+        if (product == null)
+            return NotFound();
+
+        product.IsActive = false;
+        product.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync();
+
+        return NoContent();
+    }
+}
