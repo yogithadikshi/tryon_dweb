@@ -1,26 +1,27 @@
 import React from 'react';
 import mensIcon from '../assets/mens-icon.png';
+import womensIcon from '../assets/womens-icon.png';
 
-function MensGoldIcon({ isActive }) {
+function GoldNavIcon({ src, isActive }) {
   const maskStyle = {
-    WebkitMaskImage: `url(${mensIcon})`,
-    maskImage: `url(${mensIcon})`,
+    WebkitMaskImage: `url(${src})`,
+    maskImage: `url(${src})`,
   };
 
   return (
     <span
-      className="mens-gold-icon-wrap w-9 h-9 sm:w-10 sm:h-10"
+      className="gold-nav-icon-wrap w-9 h-9 sm:w-10 sm:h-10"
       data-active={isActive ? 'true' : 'false'}
       aria-hidden="true"
     >
       <img
-        src={mensIcon}
+        src={src}
         alt=""
-        className="mens-gold-icon-img w-full h-full object-contain select-none"
+        className="gold-nav-icon-img w-full h-full object-contain select-none"
         draggable={false}
       />
-      <span className="mens-gold-shine-mask" style={maskStyle}>
-        <span className="mens-gold-shine-sweep" />
+      <span className="gold-nav-shine-mask" style={maskStyle}>
+        <span className="gold-nav-shine-sweep" />
       </span>
     </span>
   );
@@ -76,8 +77,8 @@ export default function Header({
 }) {
   const navItems = [
     { id: 'live-studio', label: 'Live Studio' },
-    { id: 'womens', label: "Women's" },
-    { id: 'mens', label: "Men's", isIcon: true },
+    { id: 'womens', label: "Women's", icon: womensIcon },
+    { id: 'mens', label: "Men's", icon: mensIcon },
     { id: 'catalog-admin', label: 'Catalog' },
   ];
 
@@ -106,22 +107,23 @@ export default function Header({
           <nav aria-label="Primary" className="flex items-center gap-5 sm:gap-7 shrink-0">
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
+              const isIcon = Boolean(item.icon);
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
-                  aria-label={item.isIcon ? item.label : undefined}
-                  title={item.isIcon ? item.label : undefined}
+                  aria-label={isIcon ? item.label : undefined}
+                  title={isIcon ? item.label : undefined}
                   className={`relative inline-flex items-center justify-center ${
-                    item.isIcon ? 'py-1 group' : 'py-2'
+                    isIcon ? 'py-1 group' : 'py-2'
                   } text-[14px] sm:text-[14.5px] tracking-wide transition-colors focus:outline-none whitespace-nowrap ${
                     isActive
                       ? 'text-white font-semibold'
                       : 'text-[#CBD5E1] hover:text-white font-normal'
                   }`}
                 >
-                  {item.isIcon ? <MensGoldIcon isActive={isActive} /> : item.label}
+                  {isIcon ? <GoldNavIcon src={item.icon} isActive={isActive} /> : item.label}
                   {isActive && (
                     <span
                       aria-hidden="true"
