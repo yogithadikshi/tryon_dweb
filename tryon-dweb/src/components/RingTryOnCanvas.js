@@ -19,11 +19,11 @@ function createStudioEnvironment(renderer) {
   ctx.fillStyle = '#0c0e13';
   ctx.fillRect(0, 0, 512, 256);
 
-  // Upper hemisphere subtle ambient gradient
+  // Upper hemisphere luminous studio ceiling with dark architectural contrast strips
   const skyGrad = ctx.createLinearGradient(0, 0, 0, 145);
-  skyGrad.addColorStop(0.0, '#1f232c');
-  skyGrad.addColorStop(0.55, '#12151b');
-  skyGrad.addColorStop(1.0, '#0a0b0e');
+  skyGrad.addColorStop(0.0, '#6a7485');
+  skyGrad.addColorStop(0.55, '#303744');
+  skyGrad.addColorStop(1.0, '#14171f');
   ctx.fillStyle = skyGrad;
   ctx.fillRect(0, 0, 512, 145);
 
@@ -45,14 +45,29 @@ function createStudioEnvironment(renderer) {
     ctx.restore();
   };
 
-  // Key overhead softbox + warm/cool edge strip highlights
-  drawSoftbox(210, 18, 92, 34, '#ffffff', 6);
-  drawSoftbox(340, 38, 48, 76, '#fff2db', 5);
-  drawSoftbox(95, 42, 42, 74, '#e3eeff', 5);
-  drawSoftbox(150, 74, 20, 58, '#ffffff', 3);
-  drawSoftbox(282, 84, 16, 48, '#fff8ea', 2);
-  drawSoftbox(428, 62, 26, 60, '#dce8ff', 4);
-  drawSoftbox(24, 65, 24, 54, '#fff0d6', 4);
+  // High-contrast studio softboxes + pinpoint diamond-fire sparkles on deep charcoal
+  drawSoftbox(210, 14, 96, 32, '#ffffff', 4);
+  drawSoftbox(340, 38, 42, 78, '#fff2db', 4);
+  drawSoftbox(95, 42, 38, 76, '#dcebff', 4);
+  drawSoftbox(148, 70, 14, 52, '#ffffff', 2);
+  drawSoftbox(282, 82, 12, 44, '#fff8ea', 2);
+  drawSoftbox(428, 60, 20, 56, '#dce8ff', 3);
+  drawSoftbox(24, 65, 18, 50, '#fff0d6', 3);
+
+  const sparkles = [
+    [180, 28, 8, '#ffffff'],
+    [255, 58, 7, '#e4f1ff'],
+    [310, 22, 9, '#fff9eb'],
+    [125, 108, 6, '#ffffff'],
+    [388, 96, 7, '#dceeff'],
+    [232, 118, 6, '#ffffff'],
+  ];
+  sparkles.forEach(([sx, sy, sr, col]) => {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+  });
 
   const envTex = new THREE.CanvasTexture(canvas);
   envTex.colorSpace = THREE.SRGBColorSpace;
@@ -210,7 +225,7 @@ function createContouredBandGeometry(radiusX, radiusZ, tubeRadius, yOffsetFn = (
 }
 
 function addFineClawProngs(parent, metalMat, spreadX, spreadY, zBase, disposables) {
-  const prongGeo = new THREE.CylinderGeometry(0.011, 0.022, 0.075, 10);
+  const prongGeo = new THREE.CylinderGeometry(0.015, 0.028, 0.095, 10);
   disposables.push(prongGeo);
   [
     [spreadX, spreadY, -0.18, 0.18],
@@ -219,7 +234,7 @@ function addFineClawProngs(parent, metalMat, spreadX, spreadY, zBase, disposable
     [-spreadX, -spreadY, 0.18, -0.18],
   ].forEach(([px, py, rx, ry]) => {
     const prong = new THREE.Mesh(prongGeo, metalMat);
-    prong.position.set(px, py, zBase + 0.032);
+    prong.position.set(px, py, zBase + 0.036);
     prong.rotation.set(Math.PI / 2 + rx, ry, 0);
     prong.renderOrder = 4;
     parent.add(prong);
@@ -236,9 +251,8 @@ function createFacetedStoneMesh(gemGeo, gemMat, coreMat, pos, scale, rot = [0, 0
   outer.renderOrder = 4;
   group.add(outer);
 
-  // Subtle internal pavilion sparkle core to convey refractive fire without cartoon glow
   const inner = new THREE.Mesh(gemGeo, coreMat);
-  inner.scale.setScalar(0.68);
+  inner.scale.setScalar(0.54);
   inner.rotation.z = Math.PI / 16;
   inner.renderOrder = 3;
   group.add(inner);
@@ -253,7 +267,7 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
   targetGroup.clear();
 
   if (style === 'band') {
-    const bandGeo = createContouredBandGeometry(1.032, 0.878, 0.072);
+    const bandGeo = createContouredBandGeometry(1.032, 0.878, 0.082);
     disposables.push(bandGeo);
     const bandMesh = new THREE.Mesh(bandGeo, metalMat);
     bandMesh.renderOrder = 2;
@@ -262,85 +276,75 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
   }
 
   if (style === 'infinity-pave') {
-    // Intertwined figure-8 infinity ribbons across top arch, merging smoothly on bottom shank
-    const curveA = createContouredBandGeometry(
-      1.028,
-      0.872,
-      0.036,
-      (a) => {
-        const dorsalWeight = Math.max(0, Math.sin(a));
-        return 0.088 * Math.sin((a - Math.PI / 2) * 2.0) * (0.25 + 0.75 * dorsalWeight);
-      }
-    );
-    const curveB = createContouredBandGeometry(
-      1.028,
-      0.872,
-      0.036,
-      (a) => {
-        const dorsalWeight = Math.max(0, Math.sin(a));
-        return -0.088 * Math.sin((a - Math.PI / 2) * 2.0) * (0.25 + 0.75 * dorsalWeight);
-      }
-    );
-    disposables.push(curveA, curveB);
+    const shankGeo = createContouredBandGeometry(1.028, 0.872, 0.056);
+    disposables.push(shankGeo);
+    const shankMesh = new THREE.Mesh(shankGeo, metalMat);
+    shankMesh.renderOrder = 2;
+    targetGroup.add(shankMesh);
 
-    const railA = new THREE.Mesh(curveA, metalMat);
-    const railB = new THREE.Mesh(curveB, metalMat);
-    railA.renderOrder = 2;
-    railB.renderOrder = 2;
-    targetGroup.add(railA, railB);
+    const infPts = [];
+    const infSteps = 84;
+    const infScaleX = 0.50;
+    const infScaleY = 0.21;
+    const infTilt = 0.28;
+    const cosT = Math.cos(infTilt);
+    const sinT = Math.sin(infTilt);
+    for (let i = 0; i < infSteps; i++) {
+      const t = (i / infSteps) * Math.PI * 2;
+      const denom = 1 + Math.sin(t) * Math.sin(t);
+      const lx = (infScaleX * Math.cos(t)) / denom;
+      const ly = (infScaleY * Math.sin(t) * Math.cos(t) * 1.48) / denom;
+      const rx = lx * cosT - ly * sinT;
+      const ry = lx * sinT + ly * cosT;
+      const zCurve = Math.sqrt(Math.max(0.25, 1 - rx * rx * 0.82)) * 0.885 + 0.028 * Math.abs(Math.sin(t));
+      infPts.push(new THREE.Vector3(rx, ry, zCurve));
+    }
+    const infCurve = new THREE.CatmullRomCurve3(infPts, true);
+    const infGeo = new THREE.TubeGeometry(infCurve, infSteps, 0.043, 12, true);
+    disposables.push(infGeo);
+    const infMesh = new THREE.Mesh(infGeo, metalMat);
+    infMesh.renderOrder = 3;
+    targetGroup.add(infMesh);
 
-    // Micro-pavé diamond array along both visible dorsal infinity arcs
-    const paveAngles = [-0.52, -0.34, -0.17, 0, 0.17, 0.34, 0.52];
-    paveAngles.forEach((offset, idx) => {
-      const a = Math.PI / 2 + offset;
-      const x = 1.036 * Math.cos(a);
-      const z = 0.888 * Math.sin(a);
-      const yA = 0.088 * Math.sin(offset * 2.0);
-      const yB = -yA;
-
-      const s1 = createFacetedStoneMesh(
+    for (let i = 0; i < 9; i++) {
+      const frac = 0.06 + (i / 8) * 0.4;
+      const t = frac * Math.PI * 2;
+      const denom = 1 + Math.sin(t) * Math.sin(t);
+      const lx = (infScaleX * Math.cos(t)) / denom;
+      const ly = (infScaleY * Math.sin(t) * Math.cos(t) * 1.48) / denom;
+      const rx = lx * cosT - ly * sinT;
+      const ry = lx * sinT + ly * cosT;
+      const zCurve = Math.sqrt(Math.max(0.25, 1 - rx * rx * 0.82)) * 0.885 + 0.048;
+      const stone = createFacetedStoneMesh(
         gemGeo,
         gemMat,
         coreMat,
-        [x, yA, z + 0.016],
-        [0.044, 0.044, 0.036],
-        [0, -offset, 0]
+        [rx, ry, zCurve],
+        [0.044, 0.044, 0.032],
+        [0, -rx * 0.75, 0]
       );
-      targetGroup.add(s1);
-
-      if (idx !== 3) {
-        const s2 = createFacetedStoneMesh(
-          gemGeo,
-          gemMat,
-          coreMat,
-          [x, yB, z + 0.016],
-          [0.044, 0.044, 0.036],
-          [0, -offset, 0]
-        );
-        targetGroup.add(s2);
-      }
-    });
+      targetGroup.add(stone);
+    }
     return;
   }
 
   if (style === 'oval-solitaire-split') {
-    // Graceful split shoulders flaring open on dorsal arch and reuniting at sides
     const upperRailGeo = createContouredBandGeometry(
-      1.028,
-      0.874,
-      0.042,
+      1.03,
+      0.875,
+      0.050,
       (a) => {
         const dorsal = Math.max(0, Math.sin(a));
-        return 0.095 * Math.pow(dorsal, 1.35);
+        return 0.135 * Math.pow(dorsal, 1.3);
       }
     );
     const lowerRailGeo = createContouredBandGeometry(
-      1.028,
-      0.874,
-      0.042,
+      1.03,
+      0.875,
+      0.050,
       (a) => {
         const dorsal = Math.max(0, Math.sin(a));
-        return -0.095 * Math.pow(dorsal, 1.35);
+        return -0.135 * Math.pow(dorsal, 1.3);
       }
     );
     disposables.push(upperRailGeo, lowerRailGeo);
@@ -351,34 +355,32 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
     lowerRail.renderOrder = 2;
     targetGroup.add(upperRail, lowerRail);
 
-    // Oval cathedral basket collar + claws + oval center diamond + flanking side stones
-    const bezelGeo = new THREE.CylinderGeometry(0.165, 0.125, 0.085, 28);
+    const bezelGeo = new THREE.CylinderGeometry(0.205, 0.155, 0.095, 28);
     disposables.push(bezelGeo);
     const bezelMesh = new THREE.Mesh(bezelGeo, metalMat);
     bezelMesh.rotation.x = Math.PI / 2;
-    bezelMesh.position.set(0, 0, 0.875);
-    bezelMesh.scale.set(0.95, 1.0, crownAspect > 1.1 ? 1.28 : 1.18);
+    bezelMesh.position.set(0, 0, 0.878);
+    bezelMesh.scale.set(1.0, 1.0, crownAspect > 1.1 ? 1.35 : 1.25);
     bezelMesh.renderOrder = 3;
     targetGroup.add(bezelMesh);
 
-    addFineClawProngs(targetGroup, metalMat, 0.125, 0.165, 0.895, disposables);
+    addFineClawProngs(targetGroup, metalMat, 0.165, 0.23, 0.905, disposables);
 
     const centerStone = createFacetedStoneMesh(
       gemGeo,
       gemMat,
       coreMat,
-      [0, 0, 0.918],
-      [0.165, 0.228, 0.125]
+      [0, 0, 0.93],
+      [0.232, 0.32, 0.155]
     );
     targetGroup.add(centerStone);
 
-    // Two flanking round brilliant side stones nestled in the shoulder split
-    [-0.23, 0.23].forEach((sx) => {
-      const tilt = sx > 0 ? 0.22 : -0.22;
+    [-0.31, 0.31].forEach((sx) => {
+      const tilt = sx > 0 ? 0.26 : -0.26;
       const sideCollar = new THREE.Mesh(bezelGeo, metalMat);
-      sideCollar.scale.set(0.45, 0.45, 0.45);
+      sideCollar.scale.set(0.48, 0.48, 0.48);
       sideCollar.rotation.set(Math.PI / 2, 0, -tilt);
-      sideCollar.position.set(sx, 0, 0.855);
+      sideCollar.position.set(sx, 0, 0.858);
       sideCollar.renderOrder = 3;
       targetGroup.add(sideCollar);
 
@@ -386,8 +388,8 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
         gemGeo,
         gemMat,
         coreMat,
-        [sx, 0, 0.875],
-        [0.075, 0.075, 0.06],
+        [sx, 0, 0.884],
+        [0.102, 0.102, 0.075],
         [0, tilt, 0]
       );
       targetGroup.add(sideStone);
@@ -396,8 +398,8 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
   }
 
   if (style === 'signet') {
-    const bandGeo = createContouredBandGeometry(1.032, 0.878, 0.068);
-    const bezelGeo = new THREE.CylinderGeometry(0.24, 0.20, 0.075, 28);
+    const bandGeo = createContouredBandGeometry(1.032, 0.878, 0.076);
+    const bezelGeo = new THREE.CylinderGeometry(0.26, 0.22, 0.085, 28);
     disposables.push(bandGeo, bezelGeo);
 
     const bandMesh = new THREE.Mesh(bandGeo, metalMat);
@@ -406,8 +408,8 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
 
     const signetTable = new THREE.Mesh(bezelGeo, metalMat);
     signetTable.rotation.x = Math.PI / 2;
-    signetTable.position.set(0, 0, 0.875);
-    signetTable.scale.set(0.95, 1.0, 1.25);
+    signetTable.position.set(0, 0, 0.88);
+    signetTable.scale.set(0.98, 1.0, 1.28);
     signetTable.renderOrder = 3;
     targetGroup.add(signetTable);
 
@@ -415,36 +417,42 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
       gemGeo,
       gemMat,
       coreMat,
-      [0, 0, 0.908],
-      [0.105, 0.105, 0.055]
+      [0, 0, 0.916],
+      [0.12, 0.12, 0.065]
     );
     targetGroup.add(insetStone);
     return;
   }
 
-  // Default: Delicate classic solitaire (matches natural reference proportions)
-  const shankGeo = createContouredBandGeometry(1.028, 0.872, 0.052);
-  const colletGeo = new THREE.CylinderGeometry(0.155, 0.118, 0.078, 28);
-  disposables.push(shankGeo, colletGeo);
+  const shankGeo = createContouredBandGeometry(1.032, 0.875, 0.064);
+  const colletGeo = new THREE.CylinderGeometry(0.24, 0.19, 0.088, 32);
+  const colletMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color('#EAEFF5'),
+    metalness: 0.95,
+    roughness: 0.12,
+    clearcoat: 0.4,
+    envMapIntensity: 1.8,
+  });
+  disposables.push(shankGeo, colletGeo, colletMat);
 
   const shankMesh = new THREE.Mesh(shankGeo, metalMat);
   shankMesh.renderOrder = 2;
   targetGroup.add(shankMesh);
 
-  const colletMesh = new THREE.Mesh(colletGeo, metalMat);
+  const colletMesh = new THREE.Mesh(colletGeo, colletMat);
   colletMesh.rotation.x = Math.PI / 2;
-  colletMesh.position.set(0, 0, 0.872);
+  colletMesh.position.set(0, 0, 0.878);
   colletMesh.renderOrder = 3;
   targetGroup.add(colletMesh);
 
-  addFineClawProngs(targetGroup, metalMat, 0.125, 0.125, 0.892, disposables);
+  addFineClawProngs(targetGroup, colletMat, 0.172, 0.172, 0.902, disposables);
 
   const solitaireStone = createFacetedStoneMesh(
     gemGeo,
     gemMat,
     coreMat,
-    [0, 0, 0.912],
-    [0.168, 0.168, 0.118]
+    [0, 0, 0.925],
+    [0.228, 0.228, 0.145]
   );
   targetGroup.add(solitaireStone);
 }
@@ -567,7 +575,7 @@ export default function RingTryOnCanvas({
     const bandShadowMat = new THREE.MeshBasicMaterial({
       map: bandShadowTex,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.44,
       depthWrite: false,
       depthTest: true,
     });
@@ -606,21 +614,21 @@ export default function RingTryOnCanvas({
     });
 
     const gemMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color('#F7FAFF'),
-      metalness: 0.06,
-      roughness: 0.015,
+      color: new THREE.Color('#EDF3FC'),
+      metalness: 0.26,
+      roughness: 0.02,
       clearcoat: 1.0,
       clearcoatRoughness: 0.01,
       reflectivity: 1.0,
       ior: 2.417,
       flatShading: true,
-      envMapIntensity: 3.4,
+      envMapIntensity: 3.1,
     });
 
     const coreMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.34,
       depthWrite: false,
     });
 

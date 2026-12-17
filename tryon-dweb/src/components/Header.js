@@ -88,7 +88,7 @@ export default function Header({
         {/* Brand Logo */}
         <button
           type="button"
-          onClick={() => onSelectTab('live-studio')}
+          onClick={() => onSelectTab('collection')}
           className="flex items-center gap-3 text-left group focus:outline-none shrink-0"
         >
           <DiamondLogo />

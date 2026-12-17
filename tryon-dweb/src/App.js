@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Header from './components/Header';
+import JewelleryCollectionHome from './components/JewelleryCollectionHome';
 import LiveStudioMirror from './components/LiveStudioMirror';
 import TryOnStudio from './components/TryOnStudio';
 import CollectionModal from './components/CollectionModal';
@@ -28,8 +29,8 @@ function formatAudienceLabel(genderName) {
 }
 
 export default function App() {
-  const [activePage, setActivePage] = useState('live-studio'); // 'live-studio' | 'try-on' | 'catalog-admin'
-  const [selectedAudience, setSelectedAudience] = useState('womens');
+  const [activePage, setActivePage] = useState('collection'); // 'collection' | 'live-studio' | 'try-on' | 'catalog-admin'
+  const [selectedAudience, setSelectedAudience] = useState('all');
   const [selectedSubcategory, setSelectedSubcategory] = useState('All');
   const [selectedMetal, setSelectedMetal] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -76,12 +77,15 @@ export default function App() {
       );
       setRawGenderCategories(activeGc);
 
-      const subMap = {};
+      const subMap = { all: [] };
       activeGc.forEach((gc) => {
         const key = normalizeAudienceKey(gc.genderName);
         if (!subMap[key]) subMap[key] = [];
         if (!subMap[key].includes(gc.categoryName)) {
           subMap[key].push(gc.categoryName);
+        }
+        if (!subMap.all.includes(gc.categoryName)) {
+          subMap.all.push(gc.categoryName);
         }
       });
 
@@ -170,15 +174,16 @@ export default function App() {
     setSearchQuery(value);
     if (
       value.trim().length > 0 &&
-      activePage === 'live-studio' &&
+      (activePage === 'live-studio' || activePage === 'catalog-admin') &&
       !collectionOpen &&
       !mirrorModalMode
     ) {
-      setActivePage('try-on');
+      setActivePage('collection');
     }
   };
 
   const handleResetFilters = () => {
+    setSelectedAudience('all');
     setSelectedSubcategory('All');
     setSelectedMetal('All');
     setSearchQuery('');
@@ -189,6 +194,16 @@ export default function App() {
     if (piece?.audience) {
       setSelectedAudience(piece.audience);
     }
+  };
+
+  const handleTryProductFromCollection = (piece) => {
+    if (!piece) return;
+    handleSelectPiece(piece);
+    setSelectedSubcategory('All');
+    setSelectedMetal('All');
+    setCollectionOpen(false);
+    setMirrorModalMode(null);
+    setActivePage('try-on');
   };
 
   const handleTryProductFromAdmin = (rawProduct) => {
@@ -239,18 +254,30 @@ export default function App() {
   };
 
   const handleHeaderTabSelect = (tabId) => {
+    setMirrorModalMode(null);
+    if (tabId === 'collection') {
+      setSelectedAudience('all');
+      setSelectedSubcategory('All');
+      setSelectedMetal('All');
+      setActivePage('collection');
+      return;
+    }
     if (tabId === 'live-studio' || tabId === 'catalog-admin') {
       setActivePage(tabId);
       return;
     }
     handleSelectAudience(tabId);
-    setActivePage('try-on');
+    setActivePage('collection');
   };
 
   const activeHeaderTab =
-    activePage === 'live-studio' || activePage === 'catalog-admin'
-      ? activePage
-      : selectedAudience;
+    activePage === 'catalog-admin'
+      ? 'catalog-admin'
+      : activePage === 'live-studio' || activePage === 'try-on'
+      ? 'live-studio'
+      : selectedAudience === 'womens' || selectedAudience === 'mens'
+      ? selectedAudience
+      : null;
 
   return (
     <div className="min-h-screen bg-[#F6F2EA] text-[#091933]">
@@ -263,6 +290,30 @@ export default function App() {
       />
 
       <main>
+        {activePage === 'collection' && (
+          <JewelleryCollectionHome
+            pieces={filteredPieces}
+            totalCount={catalogPieces.length}
+            catalogLoading={catalogLoading}
+            apiError={apiError}
+            onRetryCatalog={fetchBackendCatalog}
+            audienceOptions={audienceOptions}
+            subcategoriesByAudience={subcategoriesByAudience}
+            metalOptions={metalOptions}
+            selectedAudience={selectedAudience}
+            selectedSubcategory={selectedSubcategory}
+            selectedMetal={selectedMetal}
+            searchQuery={searchQuery}
+            onSelectAudience={handleSelectAudience}
+            onSelectSubcategory={setSelectedSubcategory}
+            onSelectMetal={setSelectedMetal}
+            onResetFilters={handleResetFilters}
+            selectedPiece={selectedPiece}
+            onTryProduct={handleTryProductFromCollection}
+            onOpenLiveStudio={() => setActivePage('live-studio')}
+          />
+        )}
+
         {activePage === 'live-studio' && (
           <LiveStudioMirror
             onOpenCamera={() => handleOpenMirror('camera')}
@@ -274,7 +325,7 @@ export default function App() {
 
         {activePage === 'try-on' && (
           <TryOnStudio
-            mode="try-on"
+            mode="camera"
             isFullScreen={false}
             pieces={catalogPieces}
             catalogLoading={catalogLoading}
@@ -295,6 +346,7 @@ export default function App() {
             onSelectPiece={handleSelectPiece}
             uploadedImage={uploadedImage}
             onRequestUpload={handleUploadClick}
+            onClose={() => setActivePage('collection')}
           />
         )}
 

@@ -582,7 +582,7 @@ export default function TryOnStudio({
             Upload Portrait
           </button>
 
-          {isFullScreen && (
+          {isFullScreen ? (
             <button
               type="button"
               onClick={onClose}
@@ -590,6 +590,16 @@ export default function TryOnStudio({
             >
               <span className="relative z-10">Exit Mirror</span>
             </button>
+          ) : (
+            onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-full px-4 py-2 text-xs sm:text-sm font-semibold border border-[#091933]/20 text-[#091933] bg-white hover:bg-ivory-200 transition"
+              >
+                ← Back to Collection
+              </button>
+            )
           )}
         </div>
       </div>
@@ -892,6 +902,7 @@ export default function TryOnStudio({
           <div className="mb-4">
             <CategoryFilter
               compact
+              includeAllAudience
               selectedAudience={selectedAudience}
               selectedSubcategory={selectedSubcategory}
               selectedMetal={selectedMetal}

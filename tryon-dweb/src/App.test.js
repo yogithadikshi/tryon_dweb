@@ -142,7 +142,7 @@ function mockBackendFetch() {
   });
 }
 
-test('renders DIKSHI header and loads live backend catalogue on port 5143', async () => {
+test('renders DIKSHI header, shows jewellery collection catalogue on homepage, and loads backend API on port 5143', async () => {
   const fetchSpy = mockBackendFetch();
   render(<App />);
 
@@ -154,6 +154,10 @@ test('renders DIKSHI header and loads live backend catalogue on port 5143', asyn
   expect(within(headerNav).getByRole('button', { name: 'Catalog' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Try On/i })).toBeInTheDocument();
 
+  // Homepage directly renders collection catalogue instead of Live Studio splash
+  expect(screen.getByLabelText('Jewellery Collection Catalogue')).toBeInTheDocument();
+  expect(screen.queryByText(/Step Into the Full-Screen Mirror/i)).not.toBeInTheDocument();
+
   await waitFor(() => {
     expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
   });
@@ -162,9 +166,19 @@ test('renders DIKSHI header and loads live backend catalogue on port 5143', asyn
     'http://localhost:5143/api/products?pageNumber=1&pageSize=100',
     expect.any(Object)
   );
+
+  // Cards render database name, itemCode, gender|category|metal, image, and Try On button
+  expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  expect(screen.getByText('WNE001')).toBeInTheDocument();
+  expect(screen.getByText('Silver Ring')).toBeInTheDocument();
+  expect(screen.getByText('Mens Gold Chain')).toBeInTheDocument();
+
+  // Live Studio remains accessible via navigation
+  fireEvent.click(within(headerNav).getByRole('button', { name: 'Live Studio' }));
+  expect(screen.getByText(/Step Into the Full-Screen Mirror/i)).toBeInTheDocument();
 });
 
-test('switches between Women\'s and Men\'s collections and renders database product images', async () => {
+test('switches between Women\'s and Men\'s collections and renders database product images on homepage', async () => {
   mockBackendFetch();
   render(<App />);
 
@@ -175,8 +189,9 @@ test('switches between Women\'s and Men\'s collections and renders database prod
   const headerNav = screen.getByRole('navigation', { name: 'Primary' });
   fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
 
-  expect(screen.getByText(/Collection Pieces/i)).toBeInTheDocument();
+  expect(screen.getByLabelText('Jewellery Collection Catalogue')).toBeInTheDocument();
   expect(screen.getAllByText('Traditional Gold Necklace').length).toBeGreaterThanOrEqual(1);
+  expect(screen.queryByText('Mens Gold Chain')).not.toBeInTheDocument();
 
   const necklaceImgs = screen.getAllByAltText('Traditional Gold Necklace');
   expect(necklaceImgs[0]).toHaveAttribute(
@@ -211,7 +226,7 @@ test('filters database jewellery live from header search bar and opens Catalog A
   );
   fireEvent.change(searchInput, { target: { value: 'Silver' } });
 
-  expect(screen.getByText(/Collection Pieces/i)).toBeInTheDocument();
+  expect(screen.getByLabelText('Jewellery Collection Catalogue')).toBeInTheDocument();
   expect(screen.getAllByText('Silver Ring').length).toBeGreaterThanOrEqual(1);
   expect(screen.queryByText('Traditional Gold Necklace')).not.toBeInTheDocument();
 
@@ -494,7 +509,7 @@ test('computes 3D ring pose across all 5 fingers, left/right hands, rotations, b
   expect(thickFinger.fingerRadiusPx).toBeGreaterThan(slimFinger.fingerRadiusPx);
 });
 
-test('renders 5-finger selector in TryOnStudio when a ring product is selected', async () => {
+test('clicking Try On on a homepage product card opens Live Studio with selected ring and 5-finger selector', async () => {
   mockBackendFetch();
   render(<App />);
 
@@ -502,11 +517,15 @@ test('renders 5-finger selector in TryOnStudio when a ring product is selected',
     expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
   });
 
-  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
-  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+  // Find Silver Ring product card on homepage and click its Try On button
+  const silverCard = screen.getByText('Silver Ring').closest('article');
+  expect(silverCard).toBeInTheDocument();
+  fireEvent.click(within(silverCard).getByRole('button', { name: /Try On/i }));
 
-  // Filter to Silver Ring
-  fireEvent.click(screen.getByRole('button', { name: 'Silver' }));
+  // Studio loads with Silver Ring automatically selected and 5-finger bar active
+  expect(screen.getByText(/Try-On Atelier/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Back to Collection/i })).toBeInTheDocument();
+  expect(screen.getByText(/Collection Pieces/i)).toBeInTheDocument();
   const fingerBar = screen.getByText('Finger:').parentElement;
   expect(within(fingerBar).getByRole('button', { name: 'Ring' })).toBeInTheDocument();
   expect(within(fingerBar).getByRole('button', { name: 'Index' })).toBeInTheDocument();
