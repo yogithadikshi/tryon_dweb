@@ -217,6 +217,101 @@ test('filters database jewellery live from header search bar and opens Catalog A
   await waitFor(() => {
     expect(screen.getByText('WNE001')).toBeInTheDocument();
   });
+
+  // Confirm Waist Chains and Anklet are not selectable in Admin Gender -> Category flow
+  const genderSelect = screen.getByLabelText('Product Gender');
+  fireEvent.change(genderSelect, { target: { value: '2' } });
+  const categorySelect = screen.getByLabelText('Product Category');
+  expect(within(categorySelect).getByRole('option', { name: 'Necklace' })).toBeInTheDocument();
+  expect(within(categorySelect).queryByRole('option', { name: /Waist Chains/i })).not.toBeInTheDocument();
+  expect(within(categorySelect).queryByRole('option', { name: /Anklet/i })).not.toBeInTheDocument();
+});
+
+test('excludes Waist Chains and Anklet even if returned as inactive or stale mappings', async () => {
+  jest.spyOn(global, 'fetch').mockImplementation((url) => {
+    const u = String(url);
+    const json = (data) =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => data,
+      });
+
+    if (u.endsWith('/api/genders')) {
+      return json([{ genderId: 2, genderName: 'Female', isActive: true }]);
+    }
+    if (u.endsWith('/api/categories')) {
+      return json([
+        { categoryId: 1, categoryName: 'Necklace', isActive: true },
+        { categoryId: 7, categoryName: 'Anklet', isActive: false },
+        { categoryId: 10, categoryName: 'Waist Chains', isActive: false },
+      ]);
+    }
+    if (u.endsWith('/api/gender-categories')) {
+      return json([
+        {
+          genderCategoryId: 1,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 1,
+          categoryName: 'Necklace',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 11,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 7,
+          categoryName: 'Anklet',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 13,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 10,
+          categoryName: 'Waist Chains',
+          isActive: true,
+        },
+      ]);
+    }
+    if (u.endsWith('/api/metal-types')) {
+      return json({ success: true, data: [{ metalTypeId: 1, metalName: 'Gold', isActive: true }] });
+    }
+    if (u.includes('/api/products')) {
+      return json({
+        success: true,
+        pagination: { pageNumber: 1, pageSize: 100, totalRecords: 1, totalPages: 1 },
+        data: [
+          {
+            productId: 1,
+            productName: 'Traditional Gold Necklace',
+            itemCode: 'WNE001',
+            metalType: 'Gold',
+            genderCategoryId: 1,
+            gender: 'Female',
+            category: 'Necklace',
+            primaryImage: '/uploads/1/e9fd2c59bb1641a99919d07ca20f26c0.png',
+            images: [],
+          },
+        ],
+      });
+    }
+    return json([]);
+  });
+
+  render(<App />);
+  await waitFor(() => {
+    expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
+  });
+
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+
+  expect(screen.getByRole('button', { name: 'Necklace' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Anklet/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Waist Chains/i })).not.toBeInTheDocument();
 });
 
 test('JewelleryVisual falls back through images array then to SVG when image URLs fail', () => {

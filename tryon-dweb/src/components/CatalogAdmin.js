@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { normalizeBackendProduct } from '../data/jewellery';
+import { isExcludedCategoryName, normalizeBackendProduct } from '../data/jewellery';
 import {
   categoriesApi,
   genderCategoriesApi,
@@ -10,6 +10,42 @@ import {
   resolveImageUrl,
 } from '../services/api';
 import JewelleryVisual from './JewelleryVisual';
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+]);
+const ALLOWED_IMAGE_EXT_RE = /\.(jpe?g|png|webp)$/i;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const VIEW_LABELS = ['Front View', 'Side View', 'Back View'];
+
+function validateImageFiles(fileList) {
+  const files = Array.from(fileList || []);
+  const invalid = [];
+  const valid = [];
+
+  files.forEach((file) => {
+    const extOk = ALLOWED_IMAGE_EXT_RE.test(file.name || '');
+    const typeOk = !file.type || ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase());
+    if (!extOk || !typeOk) {
+      invalid.push(`${file.name}: only JPG, JPEG, PNG, or WebP files are allowed.`);
+      return;
+    }
+    if (file.size === 0 || file.size > MAX_IMAGE_BYTES) {
+      invalid.push(`${file.name}: file size must be between 1 byte and 5 MB.`);
+      return;
+    }
+    valid.push(file);
+  });
+
+  return { valid, invalid };
+}
+
+function getViewLabel(index, existingCount = 0) {
+  return VIEW_LABELS[existingCount + index] || `View ${existingCount + index + 1}`;
+}
 
 const TABS = [
   { id: 'products', label: 'Products & Images' },
@@ -46,12 +82,17 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   });
   const [editingProductId, setEditingProductId] = useState(null);
   const [productForm, setProductForm] = useState({
+    genderId: '',
+    categoryId: '',
     genderCategoryId: '',
     productName: '',
     itemCode: '',
     metalType: '',
     description: '',
   });
+  const [formFiles, setFormFiles] = useState([]);
+  const [formPrimaryIndex, setFormPrimaryIndex] = useState(0);
+  const formUploadInputRef = useRef(null);
 
   // ProductImages drawer/panel state
   const [imageManagerProduct, setImageManagerProduct] = useState(null);
@@ -60,13 +101,32 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   const [brokenImageIds, setBrokenImageIds] = useState({});
   const uploadInputRef = useRef(null);
 
-  const selectedFilePreviews = useMemo(
+  const formFilePreviews = useMemo(
     () =>
-      selectedFiles.map((file) => ({
+      formFiles.map((file, idx) => ({
         name: file.name,
+        sizeKb: Math.max(1, Math.round(file.size / 1024)),
+        viewLabel: getViewLabel(idx),
         url: URL.createObjectURL(file),
       })),
-    [selectedFiles]
+    [formFiles]
+  );
+
+  useEffect(() => {
+    return () => {
+      formFilePreviews.forEach((item) => URL.revokeObjectURL(item.url));
+    };
+  }, [formFilePreviews]);
+
+  const selectedFilePreviews = useMemo(
+    () =>
+      selectedFiles.map((file, idx) => ({
+        name: file.name,
+        sizeKb: Math.max(1, Math.round(file.size / 1024)),
+        viewLabel: getViewLabel(idx, productImages.length),
+        url: URL.createObjectURL(file),
+      })),
+    [selectedFiles, productImages.length]
   );
 
   useEffect(() => {
@@ -152,9 +212,46 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     onCatalogMutated?.();
   };
 
+  const resetProductForm = () => {
+    setEditingProductId(null);
+    setProductForm({
+      genderId: '',
+      categoryId: '',
+      genderCategoryId: '',
+      productName: '',
+      itemCode: '',
+      metalType: '',
+      description: '',
+    });
+    setFormFiles([]);
+    setFormPrimaryIndex(0);
+    if (formUploadInputRef.current) {
+      formUploadInputRef.current.value = '';
+    }
+  };
+
+  const handleQueueFiles = (fileList, target) => {
+    const { valid, invalid } = validateImageFiles(fileList);
+    if (invalid.length > 0) {
+      setBanner({ type: 'error', text: invalid.join(' ') });
+    }
+    if (target === 'form') {
+      setFormFiles((prev) => [...prev, ...valid]);
+    } else {
+      setSelectedFiles((prev) => [...prev, ...valid]);
+    }
+  };
+
   // --- Product handlers ---
   const handleProductSubmit = async (e) => {
     e.preventDefault();
+    if (!productForm.genderCategoryId) {
+      setBanner({
+        type: 'error',
+        text: 'Select a valid Gender and Category before saving the product.',
+      });
+      return;
+    }
     setBusy(true);
     try {
       const payload = {
@@ -164,21 +261,50 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         metalType: productForm.metalType.trim(),
         description: productForm.description.trim() || null,
       };
+      let savedProductId = editingProductId;
+      let savedSummary = {
+        productId: editingProductId,
+        productName: payload.productName,
+        itemCode: payload.itemCode,
+      };
+
       if (editingProductId) {
-        await productsApi.update(editingProductId, payload);
-        showSuccess('Product updated successfully.');
+        const updated = await productsApi.update(editingProductId, payload);
+        savedProductId = updated?.productId || editingProductId;
+        savedSummary = {
+          productId: savedProductId,
+          productName: updated?.productName || payload.productName,
+          itemCode: updated?.itemCode || payload.itemCode,
+        };
       } else {
-        await productsApi.create(payload);
-        showSuccess('Product created successfully.');
+        const created = await productsApi.create(payload);
+        savedProductId = created?.productId;
+        savedSummary = {
+          productId: savedProductId,
+          productName: created?.productName || payload.productName,
+          itemCode: created?.itemCode || payload.itemCode,
+        };
       }
-      setEditingProductId(null);
-      setProductForm({
-        genderCategoryId: '',
-        productName: '',
-        itemCode: '',
-        metalType: '',
-        description: '',
-      });
+
+      if (savedProductId && formFiles.length > 0) {
+        const uploaded = await productImagesApi.upload(savedProductId, formFiles);
+        const chosen = uploaded?.[formPrimaryIndex];
+        if (chosen && !chosen.isPrimary) {
+          await productImagesApi.setPrimary(savedProductId, chosen.imageId);
+        }
+        const imgs = await productImagesApi.getByProduct(savedProductId);
+        setImageManagerProduct(savedSummary);
+        setProductImages(imgs || []);
+      }
+
+      showSuccess(
+        editingProductId
+          ? 'Product updated successfully.'
+          : formFiles.length > 0
+          ? `Product created with ${formFiles.length} image(s) uploaded.`
+          : 'Product created successfully.'
+      );
+      resetProductForm();
       await refreshAll();
     } catch (err) {
       showError(err);
@@ -371,9 +497,22 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     }
   };
 
-  const activeGenderCategories = genderCategories.filter((gc) => gc.isActive);
   const activeGenders = genders.filter((g) => g.isActive);
-  const activeCategories = categories.filter((c) => c.isActive);
+  const activeCategories = categories.filter(
+    (c) => c.isActive && !isExcludedCategoryName(c.categoryName)
+  );
+  const activeCategoryIds = new Set(activeCategories.map((c) => c.categoryId));
+  const activeGenderCategories = genderCategories.filter(
+    (gc) =>
+      gc.isActive &&
+      activeCategoryIds.has(gc.categoryId) &&
+      !isExcludedCategoryName(gc.categoryName)
+  );
+  const formCategoriesForGender = productForm.genderId
+    ? activeGenderCategories.filter(
+        (gc) => String(gc.genderId) === String(productForm.genderId)
+      )
+    : [];
 
   return (
     <section className="max-w-[1360px] mx-auto px-5 sm:px-10 py-6">
@@ -453,60 +592,70 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
               {editingProductId ? 'Edit Product' : 'Add New Product'}
             </h2>
 
-            <div>
-              <label className="block text-xs text-[#C8B99B] mb-1">
-                Gender &amp; Category Mapping *
-              </label>
-              <select
-                required
-                value={productForm.genderCategoryId}
-                onChange={(e) =>
-                  setProductForm((prev) => ({ ...prev, genderCategoryId: e.target.value }))
-                }
-                className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
-              >
-                <option value="">Select Gender - Category</option>
-                {activeGenderCategories.map((gc) => (
-                  <option key={gc.genderCategoryId} value={gc.genderCategoryId}>
-                    {gc.genderName} — {gc.categoryName}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-[#C8B99B] mb-1">1. Gender *</label>
+                <select
+                  required
+                  aria-label="Product Gender"
+                  value={productForm.genderId}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({
+                      ...prev,
+                      genderId: e.target.value,
+                      categoryId: '',
+                      genderCategoryId: '',
+                    }))
+                  }
+                  className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+                >
+                  <option value="">Select Gender</option>
+                  {activeGenders.map((g) => (
+                    <option key={g.genderId} value={g.genderId}>
+                      {g.genderName}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label className="block text-xs text-[#C8B99B] mb-1">Product Name *</label>
-              <input
-                required
-                maxLength={200}
-                value={productForm.productName}
-                onChange={(e) =>
-                  setProductForm((prev) => ({ ...prev, productName: e.target.value }))
-                }
-                placeholder="e.g., Bridal Kundan Necklace"
-                className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
-              />
+              <div>
+                <label className="block text-xs text-[#C8B99B] mb-1">2. Category *</label>
+                <select
+                  required
+                  aria-label="Product Category"
+                  disabled={!productForm.genderId}
+                  value={productForm.categoryId}
+                  onChange={(e) => {
+                    const selectedCatId = e.target.value;
+                    const mapping = formCategoriesForGender.find(
+                      (gc) => String(gc.categoryId) === selectedCatId
+                    );
+                    setProductForm((prev) => ({
+                      ...prev,
+                      categoryId: selectedCatId,
+                      genderCategoryId: mapping ? String(mapping.genderCategoryId) : '',
+                    }));
+                  }}
+                  className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white disabled:opacity-50"
+                >
+                  <option value="">
+                    {productForm.genderId ? 'Select Category' : 'Select Gender first'}
+                  </option>
+                  {formCategoriesForGender.map((gc) => (
+                    <option key={gc.genderCategoryId} value={gc.categoryId}>
+                      {gc.categoryName}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-[#C8B99B] mb-1">Item Code *</label>
-                <input
-                  required
-                  maxLength={100}
-                  value={productForm.itemCode}
-                  onChange={(e) =>
-                    setProductForm((prev) => ({ ...prev, itemCode: e.target.value }))
-                  }
-                  placeholder="e.g., WNE002"
-                  className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-[#C8B99B] mb-1">Metal Type *</label>
+                <label className="block text-xs text-[#C8B99B] mb-1">3. Metal Type *</label>
                 <select
                   required
+                  aria-label="Product Metal Type"
                   value={productForm.metalType}
                   onChange={(e) =>
                     setProductForm((prev) => ({ ...prev, metalType: e.target.value }))
@@ -523,10 +672,38 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                     ))}
                 </select>
               </div>
+
+              <div>
+                <label className="block text-xs text-[#C8B99B] mb-1">5. Item Code *</label>
+                <input
+                  required
+                  maxLength={100}
+                  value={productForm.itemCode}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({ ...prev, itemCode: e.target.value }))
+                  }
+                  placeholder="e.g., WNE003"
+                  className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+                />
+              </div>
             </div>
 
             <div>
-              <label className="block text-xs text-[#C8B99B] mb-1">Description</label>
+              <label className="block text-xs text-[#C8B99B] mb-1">4. Product Name *</label>
+              <input
+                required
+                maxLength={200}
+                value={productForm.productName}
+                onChange={(e) =>
+                  setProductForm((prev) => ({ ...prev, productName: e.target.value }))
+                }
+                placeholder="e.g., Bridal Kundan Necklace"
+                className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-[#C8B99B] mb-1">6. Description</label>
               <textarea
                 rows={2}
                 value={productForm.description}
@@ -536,6 +713,80 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                 placeholder="Optional product description"
                 className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
               />
+            </div>
+
+            <div className="rounded-xl bg-[#050F21] border border-white/15 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-[#C8B99B]">
+                  7. Upload Images (Front / Side / Back)
+                </label>
+                <span className="text-[10px] text-slate-400">JPG, PNG, WebP · ≤5 MB</span>
+              </div>
+              <input
+                ref={formUploadInputRef}
+                type="file"
+                multiple
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                onChange={(e) => {
+                  handleQueueFiles(e.target.files, 'form');
+                  e.target.value = '';
+                }}
+                className="w-full text-xs text-slate-200 file:mr-3 file:rounded-full file:border-0 file:bg-gold-400 file:px-3.5 file:py-1.5 file:text-xs file:font-semibold file:text-[#091933]"
+              />
+
+              {formFilePreviews.length > 0 && (
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  {formFilePreviews.map((preview, idx) => {
+                    const isPrimary = idx === formPrimaryIndex;
+                    return (
+                      <div
+                        key={`${preview.name}-${idx}`}
+                        className={`rounded-lg p-1.5 border text-center ${
+                          isPrimary
+                            ? 'border-gold-300 bg-[#102A52]'
+                            : 'border-white/10 bg-white/[0.03]'
+                        }`}
+                      >
+                        <img
+                          src={preview.url}
+                          alt={preview.name}
+                          className="w-full h-14 object-contain rounded bg-[#091933]"
+                        />
+                        <p className="text-[9.5px] font-semibold text-gold-300 mt-1 truncate">
+                          {preview.viewLabel}
+                        </p>
+                        <p className="text-[9px] text-slate-400">{preview.sizeKb} KB</p>
+                        <div className="flex items-center justify-between gap-1 mt-1">
+                          <button
+                            type="button"
+                            onClick={() => setFormPrimaryIndex(idx)}
+                            className={`text-[9.5px] px-1.5 py-0.5 rounded ${
+                              isPrimary
+                                ? 'bg-gold-400 text-[#091933] font-bold'
+                                : 'text-gold-200 underline'
+                            }`}
+                          >
+                            {isPrimary ? 'Primary' : 'Make Primary'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormFiles((prev) => prev.filter((_, i) => i !== idx));
+                              setFormPrimaryIndex((prevIdx) =>
+                                prevIdx === idx ? 0 : prevIdx > idx ? prevIdx - 1 : prevIdx
+                              );
+                            }}
+                            className="text-[10px] text-rose-300"
+                            aria-label={`Remove ${preview.name}`}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2 pt-1">
@@ -551,16 +802,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
               {editingProductId && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditingProductId(null);
-                    setProductForm({
-                      genderCategoryId: '',
-                      productName: '',
-                      itemCode: '',
-                      metalType: '',
-                      description: '',
-                    });
-                  }}
+                  onClick={resetProductForm}
                   className="rounded-full px-4 py-2 text-xs bg-white/10 hover:bg-white/20"
                 >
                   Cancel
@@ -674,14 +916,20 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                         <button
                           type="button"
                           onClick={() => {
+                            const matchedGc = activeGenderCategories.find(
+                              (gc) => gc.genderCategoryId === p.genderCategoryId
+                            );
                             setEditingProductId(p.productId);
                             setProductForm({
+                              genderId: matchedGc ? String(matchedGc.genderId) : '',
+                              categoryId: matchedGc ? String(matchedGc.categoryId) : '',
                               genderCategoryId: String(p.genderCategoryId),
                               productName: p.productName,
                               itemCode: p.itemCode,
                               metalType: p.metalType,
                               description: p.description || '',
                             });
+                            openImageManager(p);
                           }}
                           className="rounded-full px-3 py-1 text-xs font-medium border border-slate-300"
                         >
@@ -766,7 +1014,10 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                       type="file"
                       multiple
                       accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                      onChange={(e) => setSelectedFiles(Array.from(e.target.files || []))}
+                      onChange={(e) => {
+                        handleQueueFiles(e.target.files, 'manager');
+                        e.target.value = '';
+                      }}
                       className="text-xs text-slate-200 file:mr-3 file:rounded-full file:border-0 file:bg-gold-400 file:px-4 file:py-1.5 file:text-xs file:font-semibold file:text-[#091933]"
                     />
                     <button
@@ -782,19 +1033,31 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
 
                   {selectedFilePreviews.length > 0 && (
                     <div className="flex flex-wrap gap-2.5 pt-1">
-                      {selectedFilePreviews.map((preview) => (
+                      {selectedFilePreviews.map((preview, idx) => (
                         <div
-                          key={preview.url}
-                          className="w-20 rounded-xl bg-[#050F21] border border-gold-400/40 p-1.5 text-center"
+                          key={`${preview.name}-${idx}`}
+                          className="w-24 rounded-xl bg-[#050F21] border border-gold-400/40 p-1.5 text-center"
                         >
                           <img
                             src={preview.url}
                             alt={preview.name}
                             className="w-full h-14 object-contain rounded"
                           />
-                          <p className="text-[10px] text-gold-200 truncate mt-1">
-                            {preview.name}
+                          <p className="text-[10px] font-semibold text-gold-300 mt-1 truncate">
+                            {preview.viewLabel}
                           </p>
+                          <p className="text-[9.5px] text-gold-200 truncate">
+                            {preview.name} ({preview.sizeKb} KB)
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedFiles((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="text-[10px] text-rose-300 hover:underline mt-0.5"
+                          >
+                            Remove
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -802,8 +1065,9 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                 </form>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {productImages.map((img) => {
+                  {productImages.map((img, idx) => {
                     const isBroken = Boolean(brokenImageIds[img.imageId]);
+                    const viewTag = getViewLabel(idx);
                     return (
                       <div
                         key={img.imageId}
@@ -830,7 +1094,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                           )}
                         </div>
                         <p className="text-[11px] text-slate-300 truncate mb-2">
-                          {img.imagePath}
+                          {viewTag} · {img.imagePath}
                         </p>
                         <div className="flex items-center justify-between gap-2">
                           {img.isPrimary ? (

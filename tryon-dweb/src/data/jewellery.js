@@ -1,27 +1,36 @@
 import React from 'react';
 import { resolveImageUrl } from '../services/api';
 
+export const EXCLUDED_CATEGORY_NAMES = new Set([
+  'anklet',
+  'anklets',
+  'waist chain',
+  'waist chains',
+]);
+
+export function isExcludedCategoryName(categoryName = '') {
+  return EXCLUDED_CATEGORY_NAMES.has(categoryName.trim().toLowerCase());
+}
+
 export const AUDIENCE_CATEGORIES = [
   {
     id: 'womens',
     label: "Women's",
     subcategories: [
       'Necklace',
-      'Earring',
-      'Chain',
-      'Dollar with Chain',
-      'Rings',
-      'Nosepin',
-      'Anklets',
-      'Haram',
+      'Ring',
+      'Nose Pin',
+      'Earrings',
       'Bracelet',
-      'Bangles',
+      'Chain',
+      'Maang Tikka',
+      'Gents Bracelet',
     ],
   },
   {
     id: 'mens',
     label: "Men's",
-    subcategories: ['Bracelet', 'Chain', 'Earring', 'Rings'],
+    subcategories: ['Gents Chain', 'Gents Stud', 'Gents Rings', 'Gents Bracelet'],
   },
 ];
 
@@ -57,14 +66,12 @@ export function mapCategoryToSvgType(category = '') {
   const c = category.toLowerCase();
   if (c.includes('haram')) return 'haram';
   if (c.includes('dollar')) return 'dollar-chain';
-  if (c.includes('waist')) return 'waist-chain';
   if (c.includes('maang') || c.includes('tikka')) return 'maang-tikka';
   if (c.includes('necklace')) return 'necklace';
   if (c.includes('chain')) return 'chain';
   if (c.includes('ear') || c.includes('stud')) return 'earring';
   if (c.includes('nose')) return 'nosepin';
   if (c.includes('ring')) return 'ring';
-  if (c.includes('anklet') || c.includes('payal')) return 'anklet';
   if (c.includes('bangle')) return 'bangle';
   if (c.includes('bracelet')) return 'bracelet';
   return 'necklace';
@@ -76,7 +83,6 @@ export function getTryOnZoneForCategory(category = '') {
   if (c.includes('nose')) return 'nosepin';
   if (c.includes('maang') || c.includes('tikka')) return 'maang-tikka';
   if (c.includes('necklace') || c.includes('chain') || c.includes('haram') || c.includes('dollar')) {
-    if (c.includes('waist')) return 'manual';
     return 'necklace';
   }
   if (c.includes('ring')) return 'ring';
@@ -252,18 +258,6 @@ export function renderJewellerySvg(type, finish = 'yellow', className = 'w-28 h-
           <circle cx="72" cy="36" r="3.5" fill={p.highlight} />
         </svg>
       );
-    case 'anklet':
-      return (
-        <svg viewBox="0 0 160 120" fill="none" className={className} aria-hidden="true">
-          <ellipse cx="80" cy="62" rx="52" ry="22" stroke={p.primary} strokeWidth="3.5" />
-          {[42, 61, 80, 99, 118].map((x) => (
-            <g key={x}>
-              <line x1={x} y1="83" x2={x} y2="91" stroke={p.primary} strokeWidth="1.6" />
-              <circle cx={x} cy="94" r="3.8" fill={p.highlight} stroke={p.primary} strokeWidth="1.3" />
-            </g>
-          ))}
-        </svg>
-      );
     case 'bracelet':
       return (
         <svg viewBox="0 0 140 120" fill="none" className={className} aria-hidden="true">
@@ -399,25 +393,13 @@ export const JEWELLERY_COLLECTION = [
     id: 'w-nosepin-solitaire',
     name: 'Noor Diamond Nosepin',
     audience: 'womens',
-    category: 'Nosepin',
+    category: 'Nose Pin',
     metalType: 'Diamond',
     karat: '18K Gold & Solitaire',
     price: '$490',
     tryOnZone: 'nosepin',
     defaultPos: { x: 53, y: 48, scale: 0.65 },
     renderSvg: (c) => renderJewellerySvg('nosepin', 'yellow', c),
-  },
-  {
-    id: 'w-anklet-payal',
-    name: 'Zari Charm Anklets',
-    audience: 'womens',
-    category: 'Anklets',
-    metalType: 'Silver',
-    karat: '22K Gold & Bells',
-    price: '$960',
-    tryOnZone: 'manual',
-    defaultPos: { x: 50, y: 78, scale: 1 },
-    renderSvg: (c) => renderJewellerySvg('anklet', 'yellow', c),
   },
   {
     id: 'w-haram-temple',
