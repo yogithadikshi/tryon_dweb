@@ -295,8 +295,19 @@ export function normalizeBackendProduct(product, genderCategories = []) {
   const svgType = mapCategoryToSvgType(categoryName);
   const finish = mapMetalToFinish(product.metalType || 'Gold');
 
+  const normalizedImages = (product.images || []).map((img) => ({
+    ...img,
+    url: resolveImageUrl(img.imagePath),
+  }));
+
+  const fallbackPrimaryPath =
+    product.primaryImage ||
+    product.images?.find((img) => img.isPrimary)?.imagePath ||
+    product.images?.[0]?.imagePath ||
+    null;
+
   return {
-    id: `api-${product.productId}`,
+    id: product.productId,
     productId: product.productId,
     name: product.productName,
     itemCode: product.itemCode,
@@ -305,14 +316,12 @@ export function normalizeBackendProduct(product, genderCategories = []) {
     genderId: matchedGc?.genderId || null,
     genderCategoryId: product.genderCategoryId,
     category: categoryName,
+    metal: product.metalType,
     metalType: product.metalType,
     karat: `${product.metalType}${product.itemCode ? ` · ${product.itemCode}` : ''}`,
     description: product.description || '',
-    primaryImageUrl: resolveImageUrl(product.primaryImage),
-    images: (product.images || []).map((img) => ({
-      ...img,
-      url: resolveImageUrl(img.imagePath),
-    })),
+    primaryImageUrl: resolveImageUrl(fallbackPrimaryPath),
+    images: normalizedImages,
     tryOnZone: getTryOnZoneForCategory(categoryName),
     defaultPos: getDefaultPosForCategory(categoryName),
     renderSvg: (c) => renderJewellerySvg(svgType, finish, c),

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  JEWELLERY_COLLECTION,
   filterJewelleryPieces,
   getTryOnZoneForCategory,
 } from '../data/jewellery';
@@ -19,7 +18,10 @@ import JewelleryVisual from './JewelleryVisual';
 export default function TryOnStudio({
   mode, // 'camera' | 'capture' | 'upload' | 'try-on'
   isFullScreen = false,
-  pieces = JEWELLERY_COLLECTION,
+  pieces = [],
+  catalogLoading = false,
+  apiError = '',
+  onRetryCatalog,
   audienceOptions,
   subcategoriesByAudience,
   metalOptions = [],
@@ -617,6 +619,9 @@ export default function TryOnStudio({
                     <img
                       src={img.url}
                       alt={selectedPiece.name}
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
                       className="w-full h-full object-cover"
                     />
                   </button>
@@ -666,6 +671,40 @@ export default function TryOnStudio({
               Reset Position
             </button>
           </div>
+
+          {/* Selected Product Details Card */}
+          {!isFullScreen && selectedPiece && (
+            <div className="mt-4 rounded-2xl bg-[#091933] text-white p-4 border border-white/10 flex flex-wrap sm:flex-nowrap items-center gap-4">
+              <div className="w-16 h-16 rounded-xl bg-[#050F21] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+                <JewelleryVisual piece={effectivePiece} className="w-14 h-14" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] uppercase tracking-[0.14em] text-gold-300 font-semibold">
+                    {selectedPiece.gender} · {selectedPiece.category} · {selectedPiece.metal || selectedPiece.metalType}
+                  </span>
+                  {selectedPiece.itemCode && (
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/10 text-gold-200">
+                      {selectedPiece.itemCode}
+                    </span>
+                  )}
+                </div>
+                <p className="font-sans text-base font-bold text-white truncate mt-0.5">
+                  {selectedPiece.name}
+                </p>
+                {selectedPiece.description && (
+                  <p className="text-xs text-[#B7C3D7] line-clamp-2 mt-0.5">
+                    {selectedPiece.description}
+                  </p>
+                )}
+                {selectedPiece.primaryImageUrl && (
+                  <p className="text-[10.5px] text-slate-400 mt-1">
+                    Loaded from SQL Server image record · Transparent PNG overlays blend best in live camera try-on.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Collection Picker Sidebar */}
@@ -693,7 +732,32 @@ export default function TryOnStudio({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3 overflow-y-auto pr-1">
-            {filteredPieces.length === 0 ? (
+            {catalogLoading && pieces.length === 0 ? (
+              <div className="rounded-xl bg-white/[0.04] border border-white/10 p-5 text-center">
+                <p className="text-sm font-medium text-white mb-1">
+                  Loading jewellery catalogue…
+                </p>
+                <p className="text-xs text-[#B7C3D7]">
+                  Fetching products and images from SQL Server API.
+                </p>
+              </div>
+            ) : apiError && pieces.length === 0 ? (
+              <div className="rounded-xl bg-white/[0.04] border border-rose-400/30 p-5 text-center">
+                <p className="text-sm font-medium text-white mb-1">
+                  Backend API Unavailable
+                </p>
+                <p className="text-xs text-rose-200 mb-3">{apiError}</p>
+                {onRetryCatalog && (
+                  <button
+                    type="button"
+                    onClick={onRetryCatalog}
+                    className="rounded-full px-4 py-1.5 text-xs font-semibold bg-gold-400/20 border border-gold-300 text-gold-200 hover:bg-gold-400/30 transition"
+                  >
+                    Retry Connection
+                  </button>
+                )}
+              </div>
+            ) : filteredPieces.length === 0 ? (
               <div className="rounded-xl bg-white/[0.04] border border-white/10 p-5 text-center">
                 <p className="text-sm font-medium text-white mb-1">
                   No matching jewellery found

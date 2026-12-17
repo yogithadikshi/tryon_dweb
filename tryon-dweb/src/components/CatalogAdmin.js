@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { normalizeBackendProduct } from '../data/jewellery';
 import {
   categoriesApi,
   genderCategoriesApi,
@@ -8,6 +9,7 @@ import {
   productsApi,
   resolveImageUrl,
 } from '../services/api';
+import JewelleryVisual from './JewelleryVisual';
 
 const TABS = [
   { id: 'products', label: 'Products & Images' },
@@ -55,6 +57,23 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   const [imageManagerProduct, setImageManagerProduct] = useState(null);
   const [productImages, setProductImages] = useState([]);
   const [selectedFiles, setSelectedFiles] = useState([]);
+  const [brokenImageIds, setBrokenImageIds] = useState({});
+  const uploadInputRef = useRef(null);
+
+  const selectedFilePreviews = useMemo(
+    () =>
+      selectedFiles.map((file) => ({
+        name: file.name,
+        url: URL.createObjectURL(file),
+      })),
+    [selectedFiles]
+  );
+
+  useEffect(() => {
+    return () => {
+      selectedFilePreviews.forEach((item) => URL.revokeObjectURL(item.url));
+    };
+  }, [selectedFilePreviews]);
 
   // Genders form & preview categories
   const [editingGenderId, setEditingGenderId] = useState(null);
@@ -188,6 +207,10 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   const openImageManager = async (product) => {
     setImageManagerProduct(product);
     setSelectedFiles([]);
+    setBrokenImageIds({});
+    if (uploadInputRef.current) {
+      uploadInputRef.current.value = '';
+    }
     try {
       const imgs = await productImagesApi.getByProduct(product.productId);
       setProductImages(imgs || []);
@@ -203,6 +226,10 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     try {
       await productImagesApi.upload(imageManagerProduct.productId, selectedFiles);
       setSelectedFiles([]);
+      setBrokenImageIds({});
+      if (uploadInputRef.current) {
+        uploadInputRef.current.value = '';
+      }
       const imgs = await productImagesApi.getByProduct(imageManagerProduct.productId);
       setProductImages(imgs || []);
       showSuccess('Product images uploaded.');
@@ -603,23 +630,30 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                     No products returned for the selected filters.
                   </p>
                 ) : (
-                  products.map((p) => (
+                  products.map((p) => {
+                    const visualPiece = normalizeBackendProduct(p, genderCategories);
+                    return (
                     <div
                       key={p.productId}
                       className="py-3.5 flex flex-wrap items-center justify-between gap-3"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-mono px-2 py-0.5 rounded bg-ivory-200 text-[#091933]">
-                            {p.itemCode}
-                          </span>
-                          <p className="font-semibold text-sm text-[#091933]">
-                            {p.productName}
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-12 h-12 rounded-xl bg-[#091933] border border-[#E2D6BE] flex items-center justify-center shrink-0 overflow-hidden">
+                          <JewelleryVisual piece={visualPiece} className="w-10 h-10" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-mono px-2 py-0.5 rounded bg-ivory-200 text-[#091933]">
+                              {p.itemCode}
+                            </span>
+                            <p className="font-semibold text-sm text-[#091933]">
+                              {p.productName}
+                            </p>
+                          </div>
+                          <p className="text-xs text-slate-600 mt-0.5">
+                            {p.gender} · {p.category} · {p.metalType} · {p.images?.length || 0} image(s)
                           </p>
                         </div>
-                        <p className="text-xs text-slate-600 mt-0.5">
-                          {p.gender} · {p.category} · {p.metalType} · {p.images?.length || 0} image(s)
-                        </p>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -662,7 +696,8 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                         </button>
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
 
@@ -724,69 +759,104 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                   </button>
                 </div>
 
-                <form onSubmit={handleUploadImages} className="flex flex-wrap items-center gap-3">
-                  <input
-                    type="file"
-                    multiple
-                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                    onChange={(e) => setSelectedFiles(Array.from(e.target.files || []))}
-                    className="text-xs text-slate-200 file:mr-3 file:rounded-full file:border-0 file:bg-gold-400 file:px-4 file:py-1.5 file:text-xs file:font-semibold file:text-[#091933]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busy || selectedFiles.length === 0}
-                    className="gold-shimmer-btn rounded-full px-5 py-1.5 text-xs font-semibold disabled:opacity-50"
-                  >
-                    <span className="relative z-10">
-                      Upload {selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}
-                    </span>
-                  </button>
+                <form onSubmit={handleUploadImages} className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input
+                      ref={uploadInputRef}
+                      type="file"
+                      multiple
+                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                      onChange={(e) => setSelectedFiles(Array.from(e.target.files || []))}
+                      className="text-xs text-slate-200 file:mr-3 file:rounded-full file:border-0 file:bg-gold-400 file:px-4 file:py-1.5 file:text-xs file:font-semibold file:text-[#091933]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy || selectedFiles.length === 0}
+                      className="gold-shimmer-btn rounded-full px-5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                    >
+                      <span className="relative z-10">
+                        Upload {selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}
+                      </span>
+                    </button>
+                  </div>
+
+                  {selectedFilePreviews.length > 0 && (
+                    <div className="flex flex-wrap gap-2.5 pt-1">
+                      {selectedFilePreviews.map((preview) => (
+                        <div
+                          key={preview.url}
+                          className="w-20 rounded-xl bg-[#050F21] border border-gold-400/40 p-1.5 text-center"
+                        >
+                          <img
+                            src={preview.url}
+                            alt={preview.name}
+                            className="w-full h-14 object-contain rounded"
+                          />
+                          <p className="text-[10px] text-gold-200 truncate mt-1">
+                            {preview.name}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </form>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {productImages.map((img) => (
-                    <div
-                      key={img.imageId}
-                      className={`rounded-xl p-3 border ${
-                        img.isPrimary
-                          ? 'bg-[#102A52] border-gold-300'
-                          : 'bg-white/[0.04] border-white/10'
-                      }`}
-                    >
-                      <div className="h-24 rounded-lg bg-[#050F21] flex items-center justify-center overflow-hidden mb-2">
-                        <img
-                          src={resolveImageUrl(img.imagePath)}
-                          alt={imageManagerProduct.productName}
-                          className="max-h-full max-w-full object-contain"
-                        />
-                      </div>
-                      <p className="text-[11px] text-slate-300 truncate mb-2">
-                        {img.imagePath}
-                      </p>
-                      <div className="flex items-center justify-between gap-2">
-                        {img.isPrimary ? (
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-gold-300">
-                            Primary
-                          </span>
-                        ) : (
+                  {productImages.map((img) => {
+                    const isBroken = Boolean(brokenImageIds[img.imageId]);
+                    return (
+                      <div
+                        key={img.imageId}
+                        className={`rounded-xl p-3 border ${
+                          img.isPrimary
+                            ? 'bg-[#102A52] border-gold-300'
+                            : 'bg-white/[0.04] border-white/10'
+                        }`}
+                      >
+                        <div className="h-24 rounded-lg bg-[#050F21] flex items-center justify-center overflow-hidden mb-2 px-2 text-center">
+                          {isBroken ? (
+                            <span className="text-[10px] text-amber-200">
+                              Image file missing on server
+                            </span>
+                          ) : (
+                            <img
+                              src={resolveImageUrl(img.imagePath)}
+                              alt={imageManagerProduct.productName}
+                              onError={() =>
+                                setBrokenImageIds((prev) => ({ ...prev, [img.imageId]: true }))
+                              }
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-300 truncate mb-2">
+                          {img.imagePath}
+                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          {img.isPrimary ? (
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-gold-300">
+                              Primary
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleSetPrimaryImage(img.imageId)}
+                              className="text-[11px] text-gold-300 underline"
+                            >
+                              Set Primary
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => handleSetPrimaryImage(img.imageId)}
-                            className="text-[11px] text-gold-300 underline"
+                            onClick={() => handleDeleteImage(img.imageId)}
+                            className="text-[11px] text-rose-300 hover:underline"
                           >
-                            Set Primary
+                            Delete
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteImage(img.imageId)}
-                          className="text-[11px] text-rose-300 hover:underline"
-                        >
-                          Delete
-                        </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

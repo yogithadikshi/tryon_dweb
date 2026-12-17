@@ -1,14 +1,14 @@
 import React from 'react';
-import {
-  JEWELLERY_COLLECTION,
-  filterJewelleryPieces,
-} from '../data/jewellery';
+import { filterJewelleryPieces } from '../data/jewellery';
 import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
 
 export default function CollectionModal({
   isOpen,
-  pieces = JEWELLERY_COLLECTION,
+  pieces = [],
+  catalogLoading = false,
+  apiError = '',
+  onRetryCatalog,
   audienceOptions,
   subcategoriesByAudience,
   metalOptions = [],
@@ -80,7 +80,32 @@ export default function CollectionModal({
 
         {/* Filtered Pieces Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 overflow-y-auto pr-1">
-          {filteredPieces.length === 0 ? (
+          {catalogLoading && pieces.length === 0 ? (
+            <div className="sm:col-span-2 rounded-2xl bg-white/[0.04] border border-white/10 p-6 text-center">
+              <p className="text-base font-semibold text-white mb-1">
+                Loading jewellery catalogue…
+              </p>
+              <p className="text-xs text-[#B7C3D7]">
+                Fetching products and images from SQL Server API.
+              </p>
+            </div>
+          ) : apiError && pieces.length === 0 ? (
+            <div className="sm:col-span-2 rounded-2xl bg-white/[0.04] border border-rose-400/30 p-6 text-center">
+              <p className="text-base font-semibold text-white mb-1">
+                Backend API Unavailable
+              </p>
+              <p className="text-xs text-rose-200 mb-4">{apiError}</p>
+              {onRetryCatalog && (
+                <button
+                  type="button"
+                  onClick={onRetryCatalog}
+                  className="rounded-full px-5 py-2 text-xs font-semibold bg-gold-400/20 border border-gold-300 text-gold-200 hover:bg-gold-400/30 transition"
+                >
+                  Retry Connection
+                </button>
+              )}
+            </div>
+          ) : filteredPieces.length === 0 ? (
             <div className="sm:col-span-2 rounded-2xl bg-white/[0.04] border border-white/10 p-6 text-center">
               <p className="text-base font-semibold text-white mb-1">
                 No matching jewellery found
@@ -140,7 +165,26 @@ export default function CollectionModal({
           )}
         </div>
 
-        <div className="mt-6 pt-4 border-t border-white/10 flex flex-wrap items-center justify-end gap-3">
+        {/* Selected Product Detail Summary */}
+        {selectedPiece && (
+          <div className="mt-4 rounded-2xl bg-white/[0.05] border border-white/10 p-3.5 flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-xl bg-[#050F21] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+              <JewelleryVisual piece={selectedPiece} className="w-10 h-10" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-gold-300 truncate">
+                {selectedPiece.gender} · {selectedPiece.category} · {selectedPiece.metal || selectedPiece.metalType}
+                {selectedPiece.itemCode ? ` (${selectedPiece.itemCode})` : ''}
+              </p>
+              <p className="text-sm font-semibold text-white truncate">{selectedPiece.name}</p>
+              {selectedPiece.description && (
+                <p className="text-xs text-[#B7C3D7] truncate">{selectedPiece.description}</p>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="mt-5 pt-4 border-t border-white/10 flex flex-wrap items-center justify-end gap-3">
           <button
             type="button"
             onClick={onClose}
@@ -151,7 +195,8 @@ export default function CollectionModal({
           <button
             type="button"
             onClick={onTryNow}
-            className="gold-shimmer-btn rounded-full px-7 py-2.5 text-sm font-semibold shadow-[0_0_26px_rgba(229,202,138,0.38)] hover:brightness-105 transition"
+            disabled={!selectedPiece}
+            className="gold-shimmer-btn rounded-full px-7 py-2.5 text-sm font-semibold shadow-[0_0_26px_rgba(229,202,138,0.38)] hover:brightness-105 transition disabled:opacity-50"
           >
             <span className="relative z-10">Try Selected Piece →</span>
           </button>

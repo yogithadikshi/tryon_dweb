@@ -6,12 +6,12 @@ import CollectionModal from './components/CollectionModal';
 import CatalogAdmin from './components/CatalogAdmin';
 import {
   AUDIENCE_CATEGORIES,
-  JEWELLERY_COLLECTION,
   filterJewelleryPieces,
   normalizeAudienceKey,
   normalizeBackendProduct,
 } from './data/jewellery';
 import {
+  API_BASE_URL,
   genderCategoriesApi,
   gendersApi,
   metalTypesApi,
@@ -32,24 +32,25 @@ export default function App() {
   const [selectedMetal, setSelectedMetal] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Live backend catalog state (falls back cleanly to static collection when offline)
-  const [catalogPieces, setCatalogPieces] = useState(JEWELLERY_COLLECTION);
+  // Dynamic SQL Server catalog state via TryonBackend APIs
+  const [catalogPieces, setCatalogPieces] = useState([]);
+  const [rawGenderCategories, setRawGenderCategories] = useState([]);
   const [audienceOptions, setAudienceOptions] = useState(AUDIENCE_CATEGORIES);
   const [subcategoriesByAudience, setSubcategoriesByAudience] = useState(null);
   const [metalOptions, setMetalOptions] = useState([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
   const [apiConnected, setApiConnected] = useState(false);
+  const [apiError, setApiError] = useState('');
 
-  const [selectedPiece, setSelectedPiece] = useState(
-    () =>
-      JEWELLERY_COLLECTION.find((item) => item.id === 'w-ring-solitaire') ||
-      JEWELLERY_COLLECTION[0]
-  );
+  const [selectedPiece, setSelectedPiece] = useState(null);
   const [mirrorModalMode, setMirrorModalMode] = useState(null); // null | 'camera' | 'capture' | 'upload'
   const [uploadedImage, setUploadedImage] = useState(null);
   const [collectionOpen, setCollectionOpen] = useState(false);
   const fileInputRef = useRef(null);
 
   const fetchBackendCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    setApiError('');
     try {
       const [genders, genderCategories, metalTypes, productsRes] = await Promise.all([
         gendersApi.getAll(),
@@ -59,6 +60,8 @@ export default function App() {
       ]);
 
       const activeGc = (genderCategories || []).filter((gc) => gc.isActive);
+      setRawGenderCategories(activeGc);
+
       const subMap = {};
       activeGc.forEach((gc) => {
         const key = normalizeAudienceKey(gc.genderName);
@@ -90,13 +93,13 @@ export default function App() {
         normalizeBackendProduct(p, activeGc)
       );
 
-      if (normalizedProducts.length > 0) {
-        setCatalogPieces(normalizedProducts);
-        setSelectedPiece((prev) => {
-          const match = normalizedProducts.find((item) => item.id === prev?.id);
-          return match || normalizedProducts[0];
-        });
-      }
+      setCatalogPieces(normalizedProducts);
+      setSelectedPiece((prev) => {
+        const match = normalizedProducts.find(
+          (item) => item.productId === prev?.productId || item.id === prev?.id
+        );
+        return match || normalizedProducts[0] || null;
+      });
 
       if (nextAudiences.length > 0) {
         setAudienceOptions(nextAudiences);
@@ -108,9 +111,14 @@ export default function App() {
         .map((m) => m.metalName);
       setMetalOptions(activeMetals);
       setApiConnected(true);
-    } catch {
-      // Backend offline/unavailable in unit tests: keep local sample catalog
+    } catch (err) {
       setApiConnected(false);
+      setApiError(
+        err?.message ||
+          `Unable to reach TryonBackend API at ${API_BASE_URL}.`
+      );
+    } finally {
+      setCatalogLoading(false);
     }
   }, []);
 
@@ -141,6 +149,7 @@ export default function App() {
   const handleSelectAudience = (audienceId) => {
     setSelectedAudience(audienceId);
     setSelectedSubcategory('All');
+    setSelectedMetal('All');
   };
 
   const handleSearchChange = (value) => {
@@ -172,9 +181,9 @@ export default function App() {
     const existing = catalogPieces.find(
       (item) => item.productId === rawProduct.productId
     );
-    if (existing) {
-      handleSelectPiece(existing);
-    }
+    const targetPiece =
+      existing || normalizeBackendProduct(rawProduct, rawGenderCategories);
+    handleSelectPiece(targetPiece);
     setActivePage('try-on');
     setMirrorModalMode('camera');
   };
@@ -254,6 +263,9 @@ export default function App() {
             mode="try-on"
             isFullScreen={false}
             pieces={catalogPieces}
+            catalogLoading={catalogLoading}
+            apiError={apiError}
+            onRetryCatalog={fetchBackendCatalog}
             audienceOptions={audienceOptions}
             subcategoriesByAudience={subcategoriesByAudience}
             metalOptions={metalOptions}
@@ -283,9 +295,13 @@ export default function App() {
       <footer className="max-w-[1360px] mx-auto px-5 sm:px-10 py-4 text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
         <span>DIKSHI Virtual Try-On Studio · MediaPipe Vision</span>
         <span>
-          Backend API:{' '}
+          Backend API ({API_BASE_URL}):{' '}
           <strong className={apiConnected ? 'text-emerald-700' : 'text-amber-700'}>
-            {apiConnected ? 'Connected (Live SQL Catalog)' : 'Offline Preview Mode'}
+            {catalogLoading
+              ? 'Loading SQL Catalog...'
+              : apiConnected
+              ? 'Connected (Live SQL Catalog)'
+              : 'Disconnected'}
           </strong>
         </span>
       </footer>
@@ -304,6 +320,9 @@ export default function App() {
           mode={mirrorModalMode}
           isFullScreen
           pieces={catalogPieces}
+          catalogLoading={catalogLoading}
+          apiError={apiError}
+          onRetryCatalog={fetchBackendCatalog}
           audienceOptions={audienceOptions}
           subcategoriesByAudience={subcategoriesByAudience}
           metalOptions={metalOptions}
@@ -326,6 +345,9 @@ export default function App() {
       <CollectionModal
         isOpen={collectionOpen}
         pieces={catalogPieces}
+        catalogLoading={catalogLoading}
+        apiError={apiError}
+        onRetryCatalog={fetchBackendCatalog}
         audienceOptions={audienceOptions}
         subcategoriesByAudience={subcategoriesByAudience}
         metalOptions={metalOptions}

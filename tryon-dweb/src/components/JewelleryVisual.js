@@ -1,28 +1,39 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { resolveImageUrl } from '../services/api';
 
 /**
- * Displays a product's uploaded image when available, automatically falling back
- * to the category/metal SVG if no image exists or the URL fails to load.
+ * Displays a product's SQL Server image (primaryImageUrl first, then any
+ * available images in order), falling back to the category/metal SVG only
+ * when no database image exists or every image URL fails to load.
  */
 export default function JewelleryVisual({
   piece,
   className = 'w-14 h-14',
   singleEarring = false,
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const candidateUrls = useMemo(() => {
+    const raw = [
+      piece?.primaryImageUrl,
+      ...(piece?.images || []).map((img) => img?.url || resolveImageUrl(img?.imagePath)),
+    ].filter(Boolean);
+    return Array.from(new Set(raw));
+  }, [piece?.primaryImageUrl, piece?.images]);
 
-  const imageUrl = piece?.primaryImageUrl || piece?.images?.[0]?.url || null;
+  const [failedCount, setFailedCount] = useState(0);
+  const candidateKey = `${piece?.id ?? ''}|${candidateUrls.join('|')}`;
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [imageUrl, piece?.id]);
+    setFailedCount(0);
+  }, [candidateKey]);
 
-  if (imageUrl && !imgFailed) {
+  const activeUrl = candidateUrls[failedCount] || null;
+
+  if (activeUrl) {
     return (
       <img
-        src={imageUrl}
+        src={activeUrl}
         alt={piece?.name || 'Jewellery piece'}
-        onError={() => setImgFailed(true)}
+        onError={() => setFailedCount((prev) => prev + 1)}
         draggable={false}
         className={`${className} object-contain select-none`}
       />

@@ -1,62 +1,14 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
+import JewelleryVisual from './components/JewelleryVisual';
 import { computeFaceAnchors, computeHandAnchors } from './services/mediapipeTryOn';
 
 afterEach(() => {
   jest.restoreAllMocks();
 });
 
-test('renders DIKSHI header with Live Studio, Women\'s, Men\'s, Catalog and Try On button', () => {
-  render(<App />);
-  expect(screen.getByText('DIKSHI')).toBeInTheDocument();
-
-  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
-  expect(within(headerNav).getByRole('button', { name: 'Live Studio' })).toBeInTheDocument();
-  expect(within(headerNav).getByRole('button', { name: "Women's" })).toBeInTheDocument();
-  expect(within(headerNav).getByRole('button', { name: "Men's" })).toBeInTheDocument();
-  expect(within(headerNav).getByRole('button', { name: 'Catalog' })).toBeInTheDocument();
-  expect(within(headerNav).queryByRole('button', { name: 'Try On' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Kids' })).not.toBeInTheDocument();
-
-  expect(screen.getByRole('button', { name: /Try On/i })).toBeInTheDocument();
-  expect(screen.getByText(/Step Into the Full-Screen Mirror/i)).toBeInTheDocument();
-});
-
-test('switches between Women\'s and Men\'s collections from header links', () => {
-  render(<App />);
-  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
-
-  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
-  expect(screen.getByText(/Collection Pieces/i)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Dollar with Chain' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Nosepin' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Haram' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Bangles' })).toBeInTheDocument();
-
-  fireEvent.click(within(headerNav).getByRole('button', { name: "Men's" }));
-  expect(screen.getAllByText('Monarch Franco Chain').length).toBeGreaterThanOrEqual(1);
-  expect(screen.queryByRole('button', { name: 'Haram' })).not.toBeInTheDocument();
-});
-
-test('filters jewellery live from header search bar without dropdown pills', () => {
-  render(<App />);
-
-  const searchInput = screen.getByPlaceholderText(
-    'Search jewellery (e.g., ring, necklace, earrings)'
-  );
-  expect(searchInput).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /Gender:/i })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /Category:/i })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /Metal:/i })).not.toBeInTheDocument();
-
-  fireEvent.change(searchInput, { target: { value: 'ring' } });
-  expect(screen.getByText(/Collection Pieces/i)).toBeInTheDocument();
-  expect(screen.getAllByText('Solitaire Crown Ring').length).toBeGreaterThanOrEqual(1);
-  expect(screen.queryByText('Royal Heritage Necklace')).not.toBeInTheDocument();
-});
-
-test('loads live backend API catalog and opens Catalog Admin for all 6 modules', async () => {
-  const mockFetch = jest.spyOn(global, 'fetch').mockImplementation((url) => {
+function mockBackendFetch() {
+  return jest.spyOn(global, 'fetch').mockImplementation((url) => {
     const u = String(url);
     const json = (data) =>
       Promise.resolve({
@@ -75,6 +27,8 @@ test('loads live backend API catalog and opens Catalog Admin for all 6 modules',
     if (u.endsWith('/api/categories')) {
       return json([
         { categoryId: 1, categoryName: 'Necklace', description: 'Neck', isActive: true },
+        { categoryId: 2, categoryName: 'Ring', description: 'Ring', isActive: true },
+        { categoryId: 11, categoryName: 'Gents Chain', description: 'Chain', isActive: true },
       ]);
     }
     if (u.endsWith('/api/gender-categories')) {
@@ -87,18 +41,37 @@ test('loads live backend API catalog and opens Catalog Admin for all 6 modules',
           categoryName: 'Necklace',
           isActive: true,
         },
+        {
+          genderCategoryId: 2,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 2,
+          categoryName: 'Ring',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 14,
+          genderId: 1,
+          genderName: 'Male',
+          categoryId: 11,
+          categoryName: 'Gents Chain',
+          isActive: true,
+        },
       ]);
     }
     if (u.endsWith('/api/metal-types')) {
       return json({
         success: true,
-        data: [{ metalTypeId: 1, metalName: 'Gold', isActive: true }],
+        data: [
+          { metalTypeId: 1, metalName: 'Gold', isActive: true },
+          { metalTypeId: 2, metalName: 'Silver', isActive: true },
+        ],
       });
     }
     if (u.includes('/api/products')) {
       return json({
         success: true,
-        pagination: { pageNumber: 1, pageSize: 100, totalRecords: 1, totalPages: 1 },
+        pagination: { pageNumber: 1, pageSize: 100, totalRecords: 3, totalPages: 1 },
         data: [
           {
             productId: 1,
@@ -109,15 +82,85 @@ test('loads live backend API catalog and opens Catalog Admin for all 6 modules',
             genderCategoryId: 1,
             gender: 'Female',
             category: 'Necklace',
+            primaryImage: '/uploads/1/e9fd2c59bb1641a99919d07ca20f26c0.png',
+            images: [
+              {
+                imageId: 17,
+                imagePath: '/uploads/1/e9fd2c59bb1641a99919d07ca20f26c0.png',
+                isPrimary: true,
+                displayOrder: 1,
+              },
+            ],
+          },
+          {
+            productId: 17,
+            productName: 'Silver Ring',
+            itemCode: 'SRN01',
+            metalType: 'Silver',
+            description: null,
+            genderCategoryId: 2,
+            gender: 'Female',
+            category: 'Ring',
+            primaryImage: '/uploads/17/6763a62b4bc040c7a248443b221a3faa.png',
+            images: [
+              {
+                imageId: 16,
+                imagePath: '/uploads/17/6763a62b4bc040c7a248443b221a3faa.png',
+                isPrimary: true,
+                displayOrder: 1,
+              },
+            ],
+          },
+          {
+            productId: 11,
+            productName: 'Mens Gold Chain',
+            itemCode: 'MCH001',
+            metalType: 'Gold',
+            description: 'Mens heavy gold chain',
+            genderCategoryId: 14,
+            gender: 'Male',
+            category: 'Gents Chain',
             primaryImage: null,
-            images: [],
+            images: [
+              {
+                imageId: 21,
+                imagePath: '/uploads/11/chain.png',
+                isPrimary: false,
+                displayOrder: 1,
+              },
+            ],
           },
         ],
       });
     }
     return json([]);
   });
+}
 
+test('renders DIKSHI header and loads live backend catalogue on port 5143', async () => {
+  const fetchSpy = mockBackendFetch();
+  render(<App />);
+
+  expect(screen.getByText('DIKSHI')).toBeInTheDocument();
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  expect(within(headerNav).getByRole('button', { name: 'Live Studio' })).toBeInTheDocument();
+  expect(within(headerNav).getByRole('button', { name: "Women's" })).toBeInTheDocument();
+  expect(within(headerNav).getByRole('button', { name: "Men's" })).toBeInTheDocument();
+  expect(within(headerNav).getByRole('button', { name: 'Catalog' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Try On/i })).toBeInTheDocument();
+
+  await waitFor(() => {
+    expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
+  });
+
+  expect(fetchSpy).toHaveBeenCalledWith(
+    'http://localhost:5143/api/products?pageNumber=1&pageSize=100',
+    expect.any(Object)
+  );
+});
+
+test('switches between Women\'s and Men\'s collections and renders database product images', async () => {
+  mockBackendFetch();
   render(<App />);
 
   await waitFor(() => {
@@ -126,21 +169,94 @@ test('loads live backend API catalog and opens Catalog Admin for all 6 modules',
 
   const headerNav = screen.getByRole('navigation', { name: 'Primary' });
   fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+
+  expect(screen.getByText(/Collection Pieces/i)).toBeInTheDocument();
   expect(screen.getAllByText('Traditional Gold Necklace').length).toBeGreaterThanOrEqual(1);
 
-  fireEvent.click(within(headerNav).getByRole('button', { name: 'Catalog' }));
-  expect(screen.getByText(/Catalog & Asset Manager/i)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Products & Images' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Genders' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Categories' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Gender-Category Mappings' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Metal Types' })).toBeInTheDocument();
+  const necklaceImgs = screen.getAllByAltText('Traditional Gold Necklace');
+  expect(necklaceImgs[0]).toHaveAttribute(
+    'src',
+    'http://localhost:5143/uploads/1/e9fd2c59bb1641a99919d07ca20f26c0.png'
+  );
 
+  // Filter by Metal: Silver
+  fireEvent.click(screen.getByRole('button', { name: 'Silver' }));
+  expect(screen.getAllByText('Silver Ring').length).toBeGreaterThanOrEqual(1);
+  expect(screen.queryByText('Traditional Gold Necklace')).not.toBeInTheDocument();
+
+  // Switch to Men's collection
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Men's" }));
+  expect(screen.getAllByText('Mens Gold Chain').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByAltText('Mens Gold Chain')[0]).toHaveAttribute(
+    'src',
+    'http://localhost:5143/uploads/11/chain.png'
+  );
+});
+
+test('filters database jewellery live from header search bar and opens Catalog Admin', async () => {
+  mockBackendFetch();
+  render(<App />);
+
+  await waitFor(() => {
+    expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
+  });
+
+  const searchInput = screen.getByPlaceholderText(
+    'Search jewellery (e.g., ring, necklace, earrings)'
+  );
+  fireEvent.change(searchInput, { target: { value: 'Silver' } });
+
+  expect(screen.getByText(/Collection Pieces/i)).toBeInTheDocument();
+  expect(screen.getAllByText('Silver Ring').length).toBeGreaterThanOrEqual(1);
+  expect(screen.queryByText('Traditional Gold Necklace')).not.toBeInTheDocument();
+
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: 'Catalog' }));
+
+  expect(screen.getByText(/Catalog & Asset Manager/i)).toBeInTheDocument();
   await waitFor(() => {
     expect(screen.getByText('WNE001')).toBeInTheDocument();
   });
+});
 
-  expect(mockFetch).toHaveBeenCalled();
+test('JewelleryVisual falls back through images array then to SVG when image URLs fail', () => {
+  const renderSvg = jest.fn(() => <svg data-testid="fallback-svg" />);
+  const piece = {
+    id: 2,
+    name: 'Diamond Necklace',
+    primaryImageUrl: 'http://localhost:5143/uploads/WNE002/front.jpg',
+    images: [
+      { imageId: 11, url: 'http://localhost:5143/uploads/WNE002/front.jpg' },
+      { imageId: 12, url: 'http://localhost:5143/uploads/2/backup.png' },
+    ],
+    renderSvg,
+  };
+
+  render(<JewelleryVisual piece={piece} />);
+
+  const firstImg = screen.getByAltText('Diamond Necklace');
+  expect(firstImg).toHaveAttribute('src', 'http://localhost:5143/uploads/WNE002/front.jpg');
+
+  fireEvent.error(firstImg);
+  const secondImg = screen.getByAltText('Diamond Necklace');
+  expect(secondImg).toHaveAttribute('src', 'http://localhost:5143/uploads/2/backup.png');
+
+  fireEvent.error(secondImg);
+  expect(screen.getByTestId('fallback-svg')).toBeInTheDocument();
+});
+
+test('shows disconnected state when backend API fails without injecting hardcoded products', async () => {
+  jest.spyOn(global, 'fetch').mockRejectedValue(new Error('Network offline'));
+  render(<App />);
+
+  await waitFor(() => {
+    expect(screen.getByText('Disconnected')).toBeInTheDocument();
+  });
+
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+  expect(screen.getByText(/Backend API Unavailable/i)).toBeInTheDocument();
+  expect(screen.queryByText('Royal Heritage Necklace')).not.toBeInTheDocument();
 });
 
 test('computes MediaPipe face and hand landmark anchors for earrings, necklace, ring, and bracelet', () => {
