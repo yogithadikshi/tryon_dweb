@@ -699,7 +699,7 @@ export default function TryOnStudio({
                 )}
                 {selectedPiece.primaryImageUrl && (
                   <p className="text-[10.5px] text-slate-400 mt-1">
-                    Loaded from SQL Server image record · Transparent PNG overlays blend best in live camera try-on.
+                    Loaded from SQL Server image record · Transparent PNG ready for MediaPipe live try-on.
                   </p>
                 )}
               </div>
