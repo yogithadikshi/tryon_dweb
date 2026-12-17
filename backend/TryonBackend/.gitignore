@@ -3,6 +3,8 @@ bin/
 obj/
 publish/
 out/
+App_Data/
+*.onnx
 
 # IDE & user-specific files
 .vs/

@@ -1,10 +1,144 @@
-using Microsoft.AspNetCore.Mvc;using Microsoft.EntityFrameworkCore;using TryonBackend.Data;using TryonBackend.Models;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using TryonBackend.Data;
+using TryonBackend.Models;
+using TryonBackend.Services;
+
 namespace TryonBackend.Controllers;
-[ApiController][Route("api/products/{productId:int}/images")]
-public class ProductImagesController(ApplicationDbContext db,IWebHostEnvironment env):ControllerBase {
-static readonly HashSet<string> Exts=new(StringComparer.OrdinalIgnoreCase){".jpg",".jpeg",".png",".webp"};
-[HttpGet] public async Task<IActionResult> Get(int productId)=>Ok(await db.ProductImages.Where(x=>x.ProductId==productId).OrderBy(x=>x.DisplayOrder).ToListAsync());
-[HttpPost][RequestSizeLimit(25*1024*1024)] public async Task<IActionResult> Upload(int productId,[FromForm]List<IFormFile> files){if(!await db.Products.AnyAsync(x=>x.ProductId==productId&&x.IsActive))return NotFound();if(files==null||files.Count==0)return BadRequest("Select image files");foreach(var f in files)if(!Exts.Contains(Path.GetExtension(f.FileName))||f.Length==0||f.Length>5*1024*1024)return BadRequest("Only JPG/JPEG/PNG/WebP up to 5 MB each are accepted");var web=env.WebRootPath??Path.Combine(env.ContentRootPath,"wwwroot");var dir=Path.Combine(web,"uploads",productId.ToString());Directory.CreateDirectory(dir);var count=await db.ProductImages.CountAsync(x=>x.ProductId==productId);var added=new List<ProductImage>();foreach(var f in files){var name=Guid.NewGuid().ToString("N")+Path.GetExtension(f.FileName).ToLowerInvariant();await using var s=System.IO.File.Create(Path.Combine(dir,name));await f.CopyToAsync(s);added.Add(new ProductImage{ProductId=productId,ImagePath=$"/uploads/{productId}/{name}",IsPrimary=count==0&&added.Count==0,DisplayOrder=count+added.Count+1,CreatedAt=DateTime.UtcNow});}db.ProductImages.AddRange(added);await db.SaveChangesAsync();return Ok(added);}
-[HttpPut("{imageId:int}/primary")] public async Task<IActionResult> Primary(int productId,int imageId){var list=await db.ProductImages.Where(x=>x.ProductId==productId).ToListAsync();if(!list.Any(x=>x.ImageId==imageId))return NotFound();foreach(var x in list)x.IsPrimary=x.ImageId==imageId;await db.SaveChangesAsync();return Ok(list.First(x=>x.ImageId==imageId));}
-[HttpDelete("{imageId:int}")] public async Task<IActionResult> Delete(int productId,int imageId){var x=await db.ProductImages.FirstOrDefaultAsync(x=>x.ProductId==productId&&x.ImageId==imageId);if(x==null)return NotFound();var web=env.WebRootPath??Path.Combine(env.ContentRootPath,"wwwroot");var path=Path.Combine(web,x.ImagePath.TrimStart('/').Replace('/',Path.DirectorySeparatorChar));if(System.IO.File.Exists(path))System.IO.File.Delete(path);db.ProductImages.Remove(x);await db.SaveChangesAsync();return NoContent();}
+
+[ApiController]
+[Route("api/products/{productId:int}/images")]
+public class ProductImagesController(
+    ApplicationDbContext db,
+    IWebHostEnvironment env,
+    IBackgroundRemovalService backgroundRemoval,
+    ILogger<ProductImagesController> logger) : ControllerBase
+{
+    private static readonly HashSet<string> Exts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp"
+    };
+
+    [HttpGet]
+    public async Task<IActionResult> Get(int productId) =>
+        Ok(await db.ProductImages
+            .Where(x => x.ProductId == productId)
+            .OrderBy(x => x.DisplayOrder)
+            .ToListAsync());
+
+    [HttpPost]
+    [RequestSizeLimit(25 * 1024 * 1024)]
+    public async Task<IActionResult> Upload(
+        int productId,
+        [FromForm] List<IFormFile> files,
+        CancellationToken cancellationToken)
+    {
+        if (!await db.Products.AnyAsync(x => x.ProductId == productId && x.IsActive, cancellationToken))
+            return NotFound();
+
+        if (files == null || files.Count == 0)
+            return BadRequest("Select image files");
+
+        foreach (var f in files)
+        {
+            if (!Exts.Contains(Path.GetExtension(f.FileName)) || f.Length == 0 || f.Length > 5 * 1024 * 1024)
+                return BadRequest("Only JPG/JPEG/PNG/WebP up to 5 MB each are accepted");
+        }
+
+        var web = env.WebRootPath ?? Path.Combine(env.ContentRootPath, "wwwroot");
+        var dir = Path.Combine(web, "uploads", productId.ToString());
+        Directory.CreateDirectory(dir);
+
+        var count = await db.ProductImages.CountAsync(x => x.ProductId == productId, cancellationToken);
+        var added = new List<ProductImage>();
+        var writtenPaths = new List<string>();
+
+        try
+        {
+            foreach (var f in files)
+            {
+                await using var inputStream = f.OpenReadStream();
+                var processedPngBytes = await backgroundRemoval.RemoveBackgroundToPngAsync(
+                    inputStream,
+                    cancellationToken);
+
+                var name = $"{Guid.NewGuid():N}.png";
+                var fullPath = Path.Combine(dir, name);
+                await System.IO.File.WriteAllBytesAsync(fullPath, processedPngBytes, cancellationToken);
+                writtenPaths.Add(fullPath);
+
+                added.Add(new ProductImage
+                {
+                    ProductId = productId,
+                    ImagePath = $"/uploads/{productId}/{name}",
+                    IsPrimary = count == 0 && added.Count == 0,
+                    DisplayOrder = count + added.Count + 1,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+
+            db.ProductImages.AddRange(added);
+            await db.SaveChangesAsync(cancellationToken);
+            return Ok(added);
+        }
+        catch (InvalidDataException ex)
+        {
+            CleanupFiles(writtenPaths);
+            logger.LogWarning(ex, "Invalid image content uploaded for product {ProductId}", productId);
+            return BadRequest("One or more uploaded files could not be decoded as a valid image.");
+        }
+        catch (Exception ex)
+        {
+            CleanupFiles(writtenPaths);
+            logger.LogError(ex, "Automatic background removal failed for product {ProductId}", productId);
+            return StatusCode(500, "Automatic background removal failed. No database records were saved.");
+        }
+    }
+
+    [HttpPut("{imageId:int}/primary")]
+    public async Task<IActionResult> Primary(int productId, int imageId)
+    {
+        var list = await db.ProductImages.Where(x => x.ProductId == productId).ToListAsync();
+        if (!list.Any(x => x.ImageId == imageId))
+            return NotFound();
+
+        foreach (var x in list)
+            x.IsPrimary = x.ImageId == imageId;
+
+        await db.SaveChangesAsync();
+        return Ok(list.First(x => x.ImageId == imageId));
+    }
+
+    [HttpDelete("{imageId:int}")]
+    public async Task<IActionResult> Delete(int productId, int imageId)
+    {
+        var x = await db.ProductImages.FirstOrDefaultAsync(x => x.ProductId == productId && x.ImageId == imageId);
+        if (x == null)
+            return NotFound();
+
+        var web = env.WebRootPath ?? Path.Combine(env.ContentRootPath, "wwwroot");
+        var path = Path.Combine(web, x.ImagePath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
+        if (System.IO.File.Exists(path))
+            System.IO.File.Delete(path);
+
+        db.ProductImages.Remove(x);
+        await db.SaveChangesAsync();
+        return NoContent();
+    }
+
+    private static void CleanupFiles(IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            try
+            {
+                if (System.IO.File.Exists(path))
+                    System.IO.File.Delete(path);
+            }
+            catch
+            {
+                // Best-effort cleanup
+            }
+        }
+    }
 }

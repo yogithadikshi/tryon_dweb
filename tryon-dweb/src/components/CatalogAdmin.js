@@ -301,7 +301,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         editingProductId
           ? 'Product updated successfully.'
           : formFiles.length > 0
-          ? `Product created with ${formFiles.length} image(s) uploaded.`
+          ? `Product created with ${formFiles.length} transparent PNG image(s) (background auto-removed).`
           : 'Product created successfully.'
       );
       resetProductForm();
@@ -358,7 +358,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
       }
       const imgs = await productImagesApi.getByProduct(imageManagerProduct.productId);
       setProductImages(imgs || []);
-      showSuccess('Product images uploaded.');
+      showSuccess('Background removed automatically & transparent PNG uploaded.');
       await refreshAll();
     } catch (err) {
       showError(err);
@@ -720,7 +720,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                 <label className="block text-xs font-semibold text-[#C8B99B]">
                   7. Upload Images (Front / Side / Back)
                 </label>
-                <span className="text-[10px] text-slate-400">JPG, PNG, WebP · ≤5 MB</span>
+                <span className="text-[10px] text-emerald-300">Auto BG Removal → PNG</span>
               </div>
               <input
                 ref={formUploadInputRef}
@@ -1026,7 +1026,9 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                       className="gold-shimmer-btn rounded-full px-5 py-1.5 text-xs font-semibold disabled:opacity-50"
                     >
                       <span className="relative z-10">
-                        Upload {selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}
+                        {busy
+                          ? 'Removing Background…'
+                          : `Upload & Remove BG ${selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}`}
                       </span>
                     </button>
                   </div>
