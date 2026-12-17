@@ -7,11 +7,13 @@ import CatalogAdmin from './components/CatalogAdmin';
 import {
   AUDIENCE_CATEGORIES,
   filterJewelleryPieces,
+  isExcludedCategoryName,
   normalizeAudienceKey,
   normalizeBackendProduct,
 } from './data/jewellery';
 import {
   API_BASE_URL,
+  categoriesApi,
   genderCategoriesApi,
   gendersApi,
   metalTypesApi,
@@ -52,14 +54,26 @@ export default function App() {
     setCatalogLoading(true);
     setApiError('');
     try {
-      const [genders, genderCategories, metalTypes, productsRes] = await Promise.all([
+      const [genders, categories, genderCategories, metalTypes, productsRes] = await Promise.all([
         gendersApi.getAll(),
+        categoriesApi.getAll(),
         genderCategoriesApi.getAll(),
         metalTypesApi.getAll(),
         productsApi.getAll({ pageNumber: 1, pageSize: 100 }),
       ]);
 
-      const activeGc = (genderCategories || []).filter((gc) => gc.isActive);
+      const activeCategoryIds = new Set(
+        (categories || [])
+          .filter((c) => c.isActive && !isExcludedCategoryName(c.categoryName))
+          .map((c) => c.categoryId)
+      );
+
+      const activeGc = (genderCategories || []).filter(
+        (gc) =>
+          gc.isActive &&
+          activeCategoryIds.has(gc.categoryId) &&
+          !isExcludedCategoryName(gc.categoryName)
+      );
       setRawGenderCategories(activeGc);
 
       const subMap = {};
@@ -89,9 +103,9 @@ export default function App() {
           return 0;
         });
 
-      const normalizedProducts = (productsRes?.data || []).map((p) =>
-        normalizeBackendProduct(p, activeGc)
-      );
+      const normalizedProducts = (productsRes?.data || [])
+        .filter((p) => !isExcludedCategoryName(p.category))
+        .map((p) => normalizeBackendProduct(p, activeGc));
 
       setCatalogPieces(normalizedProducts);
       setSelectedPiece((prev) => {
