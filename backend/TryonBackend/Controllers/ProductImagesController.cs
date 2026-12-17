@@ -81,6 +81,12 @@ public class ProductImagesController(
             await db.SaveChangesAsync(cancellationToken);
             return Ok(added);
         }
+        catch (BackgroundRemovalQualityException ex)
+        {
+            CleanupFiles(writtenPaths);
+            logger.LogWarning(ex, "Background removal quality check failed for product {ProductId}", productId);
+            return UnprocessableEntity(new { message = ex.Message });
+        }
         catch (InvalidDataException ex)
         {
             CleanupFiles(writtenPaths);

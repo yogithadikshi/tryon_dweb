@@ -4,16 +4,20 @@ import {
   getTryOnZoneForCategory,
 } from '../data/jewellery';
 import {
+  FINGER_OPTIONS,
   computeFaceAnchors,
   computeHandAnchors,
+  computeRing3DPose,
   getFaceLandmarker,
   getHandLandmarker,
   isFaceZone,
   isHandZone,
   smoothAnchors,
+  smoothRingPose,
 } from '../services/mediapipeTryOn';
 import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
+import RingTryOnCanvas from './RingTryOnCanvas';
 
 export default function TryOnStudio({
   mode, // 'camera' | 'capture' | 'upload' | 'try-on'
@@ -43,15 +47,19 @@ export default function TryOnStudio({
   const imageRef = useRef(null);
   const streamRef = useRef(null);
   const stageRef = useRef(null);
+  const ringCanvasRef = useRef(null);
   const lastVideoTimeRef = useRef(-1);
   const smoothedAnchorsRef = useRef(null);
+  const smoothedRingPoseRef = useRef(null);
 
   const [cameraError, setCameraError] = useState('');
   const [cameraReady, setCameraReady] = useState(false);
   const [snapshotUrl, setSnapshotUrl] = useState(null);
   const [autoTrack, setAutoTrack] = useState(true);
+  const [selectedFinger, setSelectedFinger] = useState('ring');
   const [trackingStatus, setTrackingStatus] = useState('Standby');
   const [trackedAnchors, setTrackedAnchors] = useState(null);
+  const [ringPose, setRingPose] = useState(null);
   const [activeImageUrl, setActiveImageUrl] = useState(null);
 
   const [manualOffset, setManualOffset] = useState({ x: 0, y: 0 });
@@ -85,10 +93,18 @@ export default function TryOnStudio({
       setScaleMultiplier(1);
       setRotation(0);
       smoothedAnchorsRef.current = null;
+      smoothedRingPoseRef.current = null;
       setTrackedAnchors(null);
+      setRingPose(null);
     }
     setActiveImageUrl(selectedPiece?.primaryImageUrl || null);
   }, [selectedPiece]);
+
+  // Reset ring pose smoothing when switching fingers
+  useEffect(() => {
+    smoothedRingPoseRef.current = null;
+    setManualOffset({ x: 0, y: 0 });
+  }, [selectedFinger]);
 
   const effectivePiece = useMemo(() => {
     if (!selectedPiece) return null;
@@ -168,9 +184,11 @@ export default function TryOnStudio({
       if (!autoTrack) {
         setTrackingStatus('Manual Adjust Mode');
         setTrackedAnchors(null);
+        setRingPose(null);
       } else if (tryOnZone === 'manual') {
         setTrackingStatus('Drag to Position');
         setTrackedAnchors(null);
+        setRingPose(null);
       }
       return undefined;
     }
@@ -212,13 +230,37 @@ export default function TryOnStudio({
 
             let computed = null;
             if (useHand && result?.landmarks?.[0]) {
-              computed = computeHandAnchors(result.landmarks[0], tryOnZone, {
-                mediaW: video.videoWidth,
-                mediaH: video.videoHeight,
-                boxW: box.width,
-                boxH: box.height,
-                mirrored: true,
-              });
+              if (tryOnZone === 'ring') {
+                const handedness =
+                  result?.handednesses?.[0]?.[0]?.categoryName || null;
+                const rawPose = computeRing3DPose(result.landmarks[0], {
+                  fingerId: selectedFinger,
+                  handedness,
+                  mediaEl: video,
+                  mediaW: video.videoWidth,
+                  mediaH: video.videoHeight,
+                  boxW: box.width,
+                  boxH: box.height,
+                  mirrored: true,
+                });
+                if (rawPose) {
+                  const smoothedPose = smoothRingPose(
+                    smoothedRingPoseRef.current,
+                    rawPose
+                  );
+                  smoothedRingPoseRef.current = smoothedPose;
+                  setRingPose(smoothedPose);
+                  setTrackingStatus(smoothedPose.trackedLabel);
+                }
+              } else {
+                computed = computeHandAnchors(result.landmarks[0], tryOnZone, {
+                  mediaW: video.videoWidth,
+                  mediaH: video.videoHeight,
+                  boxW: box.width,
+                  boxH: box.height,
+                  mirrored: true,
+                });
+              }
             } else if (!useHand && result?.faceLandmarks?.[0]) {
               computed = computeFaceAnchors(
                 result.faceLandmarks[0],
@@ -234,20 +276,24 @@ export default function TryOnStudio({
               );
             }
 
-            if (computed && computed.anchors?.length) {
-              const smoothed = smoothAnchors(
-                smoothedAnchorsRef.current,
-                computed.anchors
-              );
-              smoothedAnchorsRef.current = smoothed;
-              setTrackedAnchors(smoothed);
-              setTrackingStatus(computed.trackedLabel);
-            } else {
-              setTrackingStatus(
-                useHand
-                  ? 'Show hand in camera to auto-fit'
-                  : 'Center face in camera to auto-fit'
-              );
+            if (tryOnZone !== 'ring') {
+              if (computed && computed.anchors?.length) {
+                const smoothed = smoothAnchors(
+                  smoothedAnchorsRef.current,
+                  computed.anchors
+                );
+                smoothedAnchorsRef.current = smoothed;
+                setTrackedAnchors(smoothed);
+                setTrackingStatus(computed.trackedLabel);
+              } else {
+                setTrackingStatus(
+                  useHand
+                    ? 'Show hand in camera to auto-fit'
+                    : 'Center face in camera to auto-fit'
+                );
+              }
+            } else if (!result?.landmarks?.[0]) {
+              setTrackingStatus('Show hand in camera to fit 3D ring');
             }
           }
 
@@ -259,6 +305,7 @@ export default function TryOnStudio({
         if (!cancelled) {
           setTrackingStatus('MediaPipe offline · Manual Mode');
           setTrackedAnchors(null);
+          setRingPose(null);
         }
       }
     }
@@ -269,12 +316,15 @@ export default function TryOnStudio({
       cancelled = true;
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [activeMode, cameraReady, cameraError, autoTrack, tryOnZone, selectedPiece?.category]);
+  }, [activeMode, cameraReady, cameraError, autoTrack, tryOnZone, selectedPiece?.category, selectedFinger]);
 
   // MediaPipe static image detection for uploaded portrait or captured snapshot
   useEffect(() => {
     const displayImage = uploadedImage || snapshotUrl;
     if (!autoTrack || !displayImage || tryOnZone === 'manual') {
+      if (!autoTrack) {
+        setRingPose(null);
+      }
       return undefined;
     }
 
@@ -296,6 +346,30 @@ export default function TryOnStudio({
         const result = landmarker.detect(imgEl);
         let computed = null;
         if (useHand && result?.landmarks?.[0]) {
+          if (tryOnZone === 'ring') {
+            const handedness =
+              result?.handednesses?.[0]?.[0]?.categoryName || null;
+            const pose = computeRing3DPose(result.landmarks[0], {
+              fingerId: selectedFinger,
+              handedness,
+              mediaEl: imgEl,
+              mediaW: imgEl.naturalWidth,
+              mediaH: imgEl.naturalHeight,
+              boxW: box.width,
+              boxH: box.height,
+              mirrored: false,
+            });
+            if (!cancelled) {
+              if (pose) {
+                setRingPose(pose);
+                setTrackingStatus(pose.trackedLabel);
+              } else {
+                setRingPose(null);
+                setTrackingStatus('No hand landmark found · Drag manually');
+              }
+            }
+            return;
+          }
           computed = computeHandAnchors(result.landmarks[0], tryOnZone, {
             mediaW: imgEl.naturalWidth,
             mediaH: imgEl.naturalHeight,
@@ -320,6 +394,7 @@ export default function TryOnStudio({
             setTrackingStatus(computed.trackedLabel);
           } else {
             setTrackedAnchors(null);
+            setRingPose(null);
             setTrackingStatus('No landmark found · Drag manually');
           }
         }
@@ -327,6 +402,7 @@ export default function TryOnStudio({
         if (!cancelled) {
           setTrackingStatus('MediaPipe offline · Drag manually');
           setTrackedAnchors(null);
+          setRingPose(null);
         }
       }
     };
@@ -340,7 +416,7 @@ export default function TryOnStudio({
     return () => {
       cancelled = true;
     };
-  }, [uploadedImage, snapshotUrl, autoTrack, tryOnZone, selectedPiece?.category]);
+  }, [uploadedImage, snapshotUrl, autoTrack, tryOnZone, selectedPiece?.category, selectedFinger]);
 
   const handleCaptureFrame = () => {
     const video = videoRef.current;
@@ -355,13 +431,60 @@ export default function TryOnStudio({
     setSnapshotUrl(canvas.toDataURL('image/png'));
   };
 
+  const handleSaveComposite = () => {
+    const stage = stageRef.current;
+    const sourceEl = imageRef.current || videoRef.current;
+    if (!stage || !sourceEl) return;
+
+    const rect = stage.getBoundingClientRect();
+    const outW = Math.max(1, Math.round(rect.width * (window.devicePixelRatio || 1)));
+    const outH = Math.max(1, Math.round(rect.height * (window.devicePixelRatio || 1)));
+    const out = document.createElement('canvas');
+    out.width = outW;
+    out.height = outH;
+    const ctx = out.getContext('2d');
+    if (!ctx) return;
+
+    const srcW = sourceEl.naturalWidth || sourceEl.videoWidth || outW;
+    const srcH = sourceEl.naturalHeight || sourceEl.videoHeight || outH;
+    const coverScale = Math.max(outW / srcW, outH / srcH);
+    const drawW = srcW * coverScale;
+    const drawH = srcH * coverScale;
+    const drawX = (outW - drawW) / 2;
+    const drawY = (outH - drawH) / 2;
+
+    if (!displayImage) {
+      ctx.save();
+      ctx.translate(outW, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(sourceEl, drawX, drawY, drawW, drawH);
+      ctx.restore();
+    } else {
+      ctx.drawImage(sourceEl, drawX, drawY, drawW, drawH);
+    }
+
+    if (ringCanvasRef.current && tryOnZone === 'ring') {
+      ctx.drawImage(ringCanvasRef.current, 0, 0, outW, outH);
+    }
+
+    const link = document.createElement('a');
+    link.download = `dikshi-tryon-${selectedPiece?.itemCode || 'ring'}.png`;
+    link.href = out.toDataURL('image/png');
+    link.click();
+  };
+
   const handlePointerMove = (e) => {
     if (!isDragging || !stageRef.current) return;
     const rect = stageRef.current.getBoundingClientRect();
     const pointerX = Math.min(94, Math.max(6, ((e.clientX - rect.left) / rect.width) * 100));
     const pointerY = Math.min(94, Math.max(6, ((e.clientY - rect.top) / rect.height) * 100));
 
-    if (autoTrack && trackedAnchors?.length) {
+    if (autoTrack && tryOnZone === 'ring' && ringPose) {
+      setManualOffset({
+        x: pointerX - ringPose.xPct,
+        y: pointerY - ringPose.yPct,
+      });
+    } else if (autoTrack && trackedAnchors?.length) {
       const primary = trackedAnchors[0];
       setManualOffset({
         x: pointerX - primary.x,
@@ -529,8 +652,23 @@ export default function TryOnStudio({
               </div>
             )}
 
-            {/* Tracked / Draggable Jewellery Overlay(s) */}
-            {effectivePiece &&
+            {/* 3D Ring WebGL Renderer (with finger occlusion & lighting) OR 2D Tracked Overlay(s) */}
+            {effectivePiece && tryOnZone === 'ring' ? (
+              <RingTryOnCanvas
+                piece={effectivePiece}
+                ringPose={autoTrack ? ringPose : null}
+                manualOffset={manualOffset}
+                scaleMultiplier={scaleMultiplier}
+                rotationOffset={rotation}
+                fallbackPos={overlayPos}
+                canvasRefExternal={ringCanvasRef}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+              />
+            ) : (
+              effectivePiece &&
               activeOverlays.map((ov) => (
                 <div
                   key={ov.key}
@@ -557,7 +695,8 @@ export default function TryOnStudio({
                     }
                   />
                 </div>
-              ))}
+              ))
+            )}
 
             {/* Top Overlay Badges */}
             <div className="absolute top-4 left-4 right-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
@@ -586,13 +725,22 @@ export default function TryOnStudio({
                       <span className="relative z-10">Capture Snapshot</span>
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setSnapshotUrl(null)}
-                      className="rounded-full px-4 py-1.5 text-xs font-medium bg-[#091933]/90 text-white border border-white/20"
-                    >
-                      Retake
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleSaveComposite}
+                        className="gold-shimmer-btn rounded-full px-4 py-1.5 text-xs font-semibold shadow"
+                      >
+                        <span className="relative z-10">Save Photo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSnapshotUrl(null)}
+                        className="rounded-full px-4 py-1.5 text-xs font-medium bg-[#091933]/90 text-white border border-white/20"
+                      >
+                        Retake
+                      </button>
+                    </>
                   )}
                 </div>
               )}
@@ -632,6 +780,31 @@ export default function TryOnStudio({
 
           {/* Fit Controls */}
           <div className="mt-4 rounded-2xl bg-[#091933] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-4 border border-white/10">
+            {tryOnZone === 'ring' && (
+              <div className="flex flex-wrap items-center gap-1.5 w-full pb-3 border-b border-white/10">
+                <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 mr-1.5 font-semibold">
+                  Finger:
+                </span>
+                {FINGER_OPTIONS.map((f) => {
+                  const isActive = selectedFinger === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setSelectedFinger(f.id)}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
+                        isActive
+                          ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                          : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                      }`}
+                    >
+                      <span className="relative z-10">{f.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <label className="flex items-center gap-3 text-xs sm:text-sm text-slate-200">
               <span>Size</span>
               <input

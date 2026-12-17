@@ -6,17 +6,25 @@ const FACE_MODEL_URL =
 const HAND_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
+export const FINGER_OPTIONS = [
+  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.43, adjRatio: 0.82 },
+  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.43, adjRatio: 0.84 },
+  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.42, adjRatio: 0.86 },
+  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.42, adjRatio: 0.70 },
+  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.56, adjRatio: 0.46 },
+];
+
 let visionModulePromise = null;
 let filesetPromise = null;
 let faceLandmarkerPromise = null;
 let handLandmarkerPromise = null;
 let currentFaceMode = null;
 let currentHandMode = null;
+let sampleCanvas = null;
+let sampleCtx = null;
 
 async function getVisionModule() {
   if (!visionModulePromise) {
-    // Load the self-contained MediaPipe ES module from /mediapipe/vision_bundle.mjs at runtime
-    // so Webpack skips parsing MediaPipe's internal dynamic WASM imports.
     visionModulePromise = import(/* webpackIgnore: true */ VISION_BUNDLE_URL);
   }
   return visionModulePromise;
@@ -46,7 +54,6 @@ export async function getFaceLandmarker(runningMode = 'VIDEO') {
       minFacePresenceConfidence: 0.45,
       minTrackingConfidence: 0.45,
     }).catch(() =>
-      // Fallback to CPU delegate if WebGL/GPU initialization fails
       FaceLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: FACE_MODEL_URL,
@@ -114,14 +121,20 @@ export function isFaceZone(zone) {
 
 /**
  * Maps MediaPipe normalized coordinates (0..1) through CSS object-cover framing
- * into container percentage coordinates (0..100).
+ * into container pixel and percentage coordinates.
  */
-function mapPointToContainer(pt, mediaW, mediaH, boxW, boxH, mirrored) {
+function mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored) {
   const normX = mirrored ? 1 - pt.x : pt.x;
   const normY = pt.y;
 
   if (!mediaW || !mediaH || !boxW || !boxH) {
-    return { x: normX * 100, y: normY * 100 };
+    return {
+      px: normX * 100,
+      py: normY * 100,
+      x: normX * 100,
+      y: normY * 100,
+      scaleFactor: 100,
+    };
   }
 
   const scale = Math.max(boxW / mediaW, boxH / mediaH);
@@ -134,8 +147,11 @@ function mapPointToContainer(pt, mediaW, mediaH, boxW, boxH, mirrored) {
   const py = normY * renderedH + offsetY;
 
   return {
+    px,
+    py,
     x: (px / boxW) * 100,
     y: (py / boxH) * 100,
+    scaleFactor: renderedW,
   };
 }
 
@@ -147,6 +163,140 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
+function normalize3(v) {
+  const len = Math.hypot(v.x, v.y, v.z) || 1;
+  return { x: v.x / len, y: v.y / len, z: v.z / len };
+}
+
+function cross3(a, b) {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+/**
+ * Samples a perpendicular cross-section across the target finger on the camera/photo
+ * frame to refine finger width (detecting both background edges and dark inter-finger
+ * creases across all skin tones) and estimate ambient lighting.
+ */
+export function sampleFingerWidthAndLight(
+  mediaEl,
+  centerPx,
+  centerPy,
+  perpPxX,
+  perpPxY,
+  estWidthPx,
+  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+) {
+  if (!mediaEl || typeof document === 'undefined') return null;
+
+  const srcW = mediaW || mediaEl.videoWidth || mediaEl.naturalWidth || 0;
+  const srcH = mediaH || mediaEl.videoHeight || mediaEl.naturalHeight || 0;
+  if (!srcW || !srcH || !boxW || !boxH) return null;
+
+  try {
+    if (!sampleCanvas) {
+      sampleCanvas = document.createElement('canvas');
+      sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!sampleCtx) return null;
+
+    const targetW = Math.min(360, srcW);
+    const targetH = Math.max(1, Math.round((srcH * targetW) / srcW));
+    if (sampleCanvas.width !== targetW || sampleCanvas.height !== targetH) {
+      sampleCanvas.width = targetW;
+      sampleCanvas.height = targetH;
+    }
+
+    sampleCtx.drawImage(mediaEl, 0, 0, targetW, targetH);
+    const imgData = sampleCtx.getImageData(0, 0, targetW, targetH).data;
+
+    // Inverse object-cover transform: container px -> sampleCanvas px
+    const coverScale = Math.max(boxW / srcW, boxH / srcH);
+    const renderedW = srcW * coverScale;
+    const renderedH = srcH * coverScale;
+    const offsetX = (boxW - renderedW) / 2;
+    const offsetY = (boxH - renderedH) / 2;
+
+    const toSamplePx = (cx, cy) => {
+      const normX = (cx - offsetX) / renderedW;
+      const normY = (cy - offsetY) / renderedH;
+      const rawNormX = mirrored ? 1 - normX : normX;
+      return {
+        x: clamp(Math.round(rawNormX * (targetW - 1)), 0, targetW - 1),
+        y: clamp(Math.round(normY * (targetH - 1)), 0, targetH - 1),
+      };
+    };
+
+    const readAtBoxPx = (bx, by) => {
+      const sp = toSamplePx(bx, by);
+      const idx = (sp.y * targetW + sp.x) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      return {
+        r,
+        g,
+        b,
+        luma: 0.299 * r + 0.587 * g + 0.114 * b,
+      };
+    };
+
+    const centerPxRgb = readAtBoxPx(centerPx, centerPy);
+    const steps = 16;
+    const maxHalfPx = clamp(estWidthPx * 0.78, 8, boxW * 0.16);
+
+    const findHalfEdge = (dir) => {
+      let prevLuma = centerPxRgb.luma;
+      for (let s = 3; s <= steps; s++) {
+        const distPx = (s / steps) * maxHalfPx;
+        const sample = readAtBoxPx(
+          centerPx + perpPxX * dir * distPx,
+          centerPy + perpPxY * dir * distPx
+        );
+        const colorDiff = Math.hypot(
+          sample.r - centerPxRgb.r,
+          sample.g - centerPxRgb.g,
+          sample.b - centerPxRgb.b
+        );
+        const lumaDrop = centerPxRgb.luma - sample.luma;
+        // Detect either external background edge or dark shadow crease between touching fingers
+        if (
+          colorDiff > 36 ||
+          (lumaDrop > centerPxRgb.luma * 0.26 && sample.luma < prevLuma - 4)
+        ) {
+          return distPx;
+        }
+        prevLuma = sample.luma;
+      }
+      return estWidthPx * 0.5;
+    };
+
+    const leftHalf = findHalfEdge(-1);
+    const rightHalf = findHalfEdge(1);
+    // Use symmetric tightening if one side found a clear crease/edge while the other matched neighbor skin
+    const symHalf = Math.min(leftHalf, rightHalf);
+    const maxHalf = Math.max(leftHalf, rightHalf);
+    const measuredWidthPx =
+      maxHalf > symHalf * 1.45 ? symHalf * 2.05 : leftHalf + rightHalf;
+
+    const lumaNorm = centerPxRgb.luma / 255;
+    return {
+      widthPx: clamp(measuredWidthPx, estWidthPx * 0.80, estWidthPx * 1.22),
+      ambient: {
+        r: centerPxRgb.r / 255,
+        g: centerPxRgb.g / 255,
+        b: centerPxRgb.b / 255,
+        luminance: clamp(lumaNorm, 0.25, 1.0),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function computeFaceAnchors(
   landmarks,
   zone,
@@ -155,7 +305,7 @@ export function computeFaceAnchors(
   if (!landmarks || landmarks.length < 455) return null;
 
   const toBox = (idx) =>
-    mapPointToContainer(landmarks[idx], mediaW, mediaH, boxW, boxH, mirrored);
+    mapPointToBox(landmarks[idx], mediaW, mediaH, boxW, boxH, mirrored);
 
   const leftEye = toBox(33);
   const rightEye = toBox(263);
@@ -175,7 +325,6 @@ export function computeFaceAnchors(
   if (roll > 90) roll -= 180;
   if (roll < -90) roll += 180;
 
-  // Unit vertical face axis from forehead -> chin
   const axisLen = Math.max(1, dist(forehead, chin));
   const ux = (chin.x - forehead.x) / axisLen;
   const uy = (chin.y - forehead.y) / axisLen;
@@ -235,8 +384,9 @@ export function computeFaceAnchors(
     };
   }
 
-  // Necklace / Haram / Chain / Dollar Chain
-  const isLong = category.toLowerCase().includes('haram') || category.toLowerCase().includes('dollar');
+  const isLong =
+    category.toLowerCase().includes('haram') ||
+    category.toLowerCase().includes('dollar');
   const neckDrop = isLong ? 0.58 : 0.46;
   return {
     trackedLabel: 'Neckline Landmark Active',
@@ -252,6 +402,225 @@ export function computeFaceAnchors(
   };
 }
 
+/**
+ * Computes full 3D pose, accurate finger diameter (blending phalanx length,
+ * knuckle spacing, and pixel-level edge/crease detection), dorsal normal,
+ * and next-phalanx axis for realistic 3D ring wrapping & dual-segment occlusion.
+ */
+export function computeRing3DPose(
+  landmarks,
+  {
+    fingerId = 'ring',
+    handedness = null,
+    mediaEl = null,
+    mediaW = 1280,
+    mediaH = 720,
+    boxW = 1280,
+    boxH = 720,
+    mirrored = false,
+  } = {}
+) {
+  if (!landmarks || landmarks.length < 21) return null;
+
+  const finger =
+    FINGER_OPTIONS.find((f) => f.id === fingerId) || FINGER_OPTIONS[0];
+
+  const to3D = (idx) => {
+    const pt = landmarks[idx];
+    const mapped = mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored);
+    return {
+      px: mapped.px,
+      py: mapped.py,
+      xPct: mapped.x,
+      yPct: mapped.y,
+      tx: mapped.px - boxW / 2,
+      ty: -(mapped.py - boxH / 2),
+      tz: -(pt.z || 0) * mapped.scaleFactor,
+      scaleFactor: mapped.scaleFactor,
+    };
+  };
+
+  const wrist = to3D(0);
+  const indexMcp = to3D(5);
+  const pinkyMcp = to3D(17);
+  const mcp = to3D(finger.mcp);
+  const pip = to3D(finger.pip);
+  const dip = to3D(finger.dip);
+  const adjMcp = to3D(finger.adjacent);
+
+  // Proximal phalanx ring anchor (~38% from MCP toward PIP, near base of finger)
+  const tPos = fingerId === 'thumb' ? 0.46 : 0.38;
+  const centerPx = mcp.px * (1 - tPos) + pip.px * tPos;
+  const centerPy = mcp.py * (1 - tPos) + pip.py * tPos;
+  const centerTx = mcp.tx * (1 - tPos) + pip.tx * tPos;
+  const centerTy = mcp.ty * (1 - tPos) + pip.ty * tPos;
+
+  const axis3D = normalize3({
+    x: pip.tx - mcp.tx,
+    y: pip.ty - mcp.ty,
+    z: pip.tz - mcp.tz,
+  });
+
+  const nextAxis3D = normalize3({
+    x: dip.tx - pip.tx,
+    y: dip.ty - pip.ty,
+    z: dip.tz - pip.tz,
+  });
+
+  const fingerLengthPx = Math.max(
+    18,
+    Math.hypot(pip.px - mcp.px, pip.py - mcp.py)
+  );
+  const phalanxLength3D = Math.max(
+    18,
+    Math.hypot(pip.tx - mcp.tx, pip.ty - mcp.ty, pip.tz - mcp.tz)
+  );
+  const adjDistPx = Math.max(
+    12,
+    Math.hypot(adjMcp.px - mcp.px, adjMcp.py - mcp.py)
+  );
+
+  // Anatomical width combines phalanx length (invariant to finger spread) & knuckle span
+  const estFromLen = phalanxLength3D * finger.lengthRatio;
+  const estFromAdj = adjDistPx * finger.adjRatio;
+  let fingerWidthPx = clamp(
+    Math.min(estFromAdj * 1.06, Math.max(estFromLen, estFromAdj * 0.88)),
+    14,
+    boxW * 0.24
+  );
+
+  // Real-time perpendicular skin-edge & inter-finger crease refinement + ambient light match
+  let ambient = { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+  if (mediaEl) {
+    const dir2DLen = Math.hypot(pip.px - mcp.px, pip.py - mcp.py) || 1;
+    const perpPxX = -(pip.py - mcp.py) / dir2DLen;
+    const perpPxY = (pip.px - mcp.px) / dir2DLen;
+    const sampled = sampleFingerWidthAndLight(
+      mediaEl,
+      centerPx,
+      centerPy,
+      perpPxX,
+      perpPxY,
+      fingerWidthPx,
+      { mediaW, mediaH, boxW, boxH, mirrored }
+    );
+    if (sampled) {
+      fingerWidthPx = clamp(
+        fingerWidthPx * 0.52 + sampled.widthPx * 0.48,
+        14,
+        boxW * 0.25
+      );
+      ambient = sampled.ambient;
+    }
+  }
+
+  // Compute palm/dorsal normal vector in 3D space
+  const vIndex = {
+    x: indexMcp.tx - wrist.tx,
+    y: indexMcp.ty - wrist.ty,
+    z: indexMcp.tz - wrist.tz,
+  };
+  const vPinky = {
+    x: pinkyMcp.tx - wrist.tx,
+    y: pinkyMcp.ty - wrist.ty,
+    z: pinkyMcp.tz - wrist.tz,
+  };
+  let dorsalNormal = normalize3(cross3(vIndex, vPinky));
+
+  if (handedness) {
+    const baseSign = handedness === 'Right' ? -1 : 1;
+    const mirrorSign = mirrored ? -1 : 1;
+    const sign = baseSign * mirrorSign;
+    dorsalNormal = {
+      x: dorsalNormal.x * sign,
+      y: dorsalNormal.y * sign,
+      z: dorsalNormal.z * sign,
+    };
+  } else if (dorsalNormal.z < 0) {
+    dorsalNormal = {
+      x: -dorsalNormal.x,
+      y: -dorsalNormal.y,
+      z: -dorsalNormal.z,
+    };
+  }
+
+  // Make dorsalNormal orthogonal to axis3D
+  const dot =
+    dorsalNormal.x * axis3D.x +
+    dorsalNormal.y * axis3D.y +
+    dorsalNormal.z * axis3D.z;
+  const orthoDorsal = normalize3({
+    x: dorsalNormal.x - dot * axis3D.x,
+    y: dorsalNormal.y - dot * axis3D.y,
+    z: dorsalNormal.z - dot * axis3D.z,
+  });
+
+  const angleDeg =
+    (Math.atan2(pip.py - mcp.py, pip.px - mcp.px) * 180) / Math.PI + 90;
+
+  return {
+    fingerId: finger.id,
+    fingerLabel: finger.label,
+    trackedLabel: `${finger.label} Finger 3D Fit Active`,
+    xPct: clamp((centerPx / Math.max(1, boxW)) * 100, 4, 96),
+    yPct: clamp((centerPy / Math.max(1, boxH)) * 100, 4, 96),
+    centerTx,
+    centerTy,
+    // Keep anchor at z=0 so PerspectiveCamera maps (centerTx, centerTy) directly to (centerPx, centerPy)
+    centerTz: 0,
+    fingerRadiusPx: fingerWidthPx * 0.5,
+    fingerLengthPx,
+    axis3D,
+    nextAxis3D,
+    dorsalNormal: orthoDorsal,
+    angleDeg,
+    handedness: handedness || 'Auto',
+    ambient,
+  };
+}
+
+export function smoothRingPose(prev, next) {
+  if (!prev || prev.fingerId !== next.fingerId) return next;
+  // Adaptive smoothing: steady when still, responsive when moving fast
+  const movePx = Math.hypot(
+    next.centerTx - prev.centerTx,
+    next.centerTy - prev.centerTy
+  );
+  const alpha = movePx > 14 ? 0.58 : movePx > 4 ? 0.36 : 0.22;
+  const lerp = (a, b) => a + (b - a) * alpha;
+  return {
+    ...next,
+    xPct: lerp(prev.xPct, next.xPct),
+    yPct: lerp(prev.yPct, next.yPct),
+    centerTx: lerp(prev.centerTx, next.centerTx),
+    centerTy: lerp(prev.centerTy, next.centerTy),
+    centerTz: 0,
+    fingerRadiusPx: lerp(prev.fingerRadiusPx, next.fingerRadiusPx),
+    fingerLengthPx: lerp(prev.fingerLengthPx, next.fingerLengthPx),
+    axis3D: normalize3({
+      x: lerp(prev.axis3D.x, next.axis3D.x),
+      y: lerp(prev.axis3D.y, next.axis3D.y),
+      z: lerp(prev.axis3D.z, next.axis3D.z),
+    }),
+    nextAxis3D: normalize3({
+      x: lerp(prev.nextAxis3D.x, next.nextAxis3D.x),
+      y: lerp(prev.nextAxis3D.y, next.nextAxis3D.y),
+      z: lerp(prev.nextAxis3D.z, next.nextAxis3D.z),
+    }),
+    dorsalNormal: normalize3({
+      x: lerp(prev.dorsalNormal.x, next.dorsalNormal.x),
+      y: lerp(prev.dorsalNormal.y, next.dorsalNormal.y),
+      z: lerp(prev.dorsalNormal.z, next.dorsalNormal.z),
+    }),
+    ambient: {
+      r: lerp(prev.ambient.r, next.ambient.r),
+      g: lerp(prev.ambient.g, next.ambient.g),
+      b: lerp(prev.ambient.b, next.ambient.b),
+      luminance: lerp(prev.ambient.luminance, next.ambient.luminance),
+    },
+  };
+}
+
 export function computeHandAnchors(
   landmarks,
   zone,
@@ -260,7 +629,7 @@ export function computeHandAnchors(
   if (!landmarks || landmarks.length < 21) return null;
 
   const toBox = (idx) =>
-    mapPointToContainer(landmarks[idx], mediaW, mediaH, boxW, boxH, mirrored);
+    mapPointToBox(landmarks[idx], mediaW, mediaH, boxW, boxH, mirrored);
 
   const wrist = toBox(0);
   const indexMcp = toBox(5);
@@ -279,8 +648,8 @@ export function computeHandAnchors(
       anchors: [
         {
           key: 'ring',
-          x: clamp(ringMcp.x * 0.55 + ringPip.x * 0.45, 6, 94),
-          y: clamp(ringMcp.y * 0.55 + ringPip.y * 0.45, 6, 94),
+          x: clamp(ringMcp.x * 0.56 + ringPip.x * 0.44, 6, 94),
+          y: clamp(ringMcp.y * 0.56 + ringPip.y * 0.44, 6, 94),
           scale: clamp(knuckleSpan / 4.2, 0.35, 1.35),
           rotation: angle,
         },
@@ -288,7 +657,6 @@ export function computeHandAnchors(
     };
   }
 
-  // Bracelet / Bangles
   const palmSpan = Math.max(5, dist(indexMcp, pinkyMcp));
   const wx = middleMcp.x - wrist.x;
   const wy = middleMcp.y - wrist.y;
