@@ -1,4 +1,30 @@
 import React from 'react';
+import mensIcon from '../assets/mens-icon.png';
+
+function MensGoldIcon({ isActive }) {
+  const maskStyle = {
+    WebkitMaskImage: `url(${mensIcon})`,
+    maskImage: `url(${mensIcon})`,
+  };
+
+  return (
+    <span
+      className="mens-gold-icon-wrap w-9 h-9 sm:w-10 sm:h-10"
+      data-active={isActive ? 'true' : 'false'}
+      aria-hidden="true"
+    >
+      <img
+        src={mensIcon}
+        alt=""
+        className="mens-gold-icon-img w-full h-full object-contain select-none"
+        draggable={false}
+      />
+      <span className="mens-gold-shine-mask" style={maskStyle}>
+        <span className="mens-gold-shine-sweep" />
+      </span>
+    </span>
+  );
+}
 
 function DiamondLogo() {
   return (
@@ -51,7 +77,7 @@ export default function Header({
   const navItems = [
     { id: 'live-studio', label: 'Live Studio' },
     { id: 'womens', label: "Women's" },
-    { id: 'mens', label: "Men's" },
+    { id: 'mens', label: "Men's", isIcon: true },
     { id: 'catalog-admin', label: 'Catalog' },
   ];
 
@@ -85,13 +111,17 @@ export default function Header({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
-                  className={`relative py-2 text-[14px] sm:text-[14.5px] tracking-wide transition-colors focus:outline-none whitespace-nowrap ${
+                  aria-label={item.isIcon ? item.label : undefined}
+                  title={item.isIcon ? item.label : undefined}
+                  className={`relative inline-flex items-center justify-center ${
+                    item.isIcon ? 'py-1 group' : 'py-2'
+                  } text-[14px] sm:text-[14.5px] tracking-wide transition-colors focus:outline-none whitespace-nowrap ${
                     isActive
                       ? 'text-white font-semibold'
                       : 'text-[#CBD5E1] hover:text-white font-normal'
                   }`}
                 >
-                  {item.label}
+                  {item.isIcon ? <MensGoldIcon isActive={isActive} /> : item.label}
                   {isActive && (
                     <span
                       aria-hidden="true"
