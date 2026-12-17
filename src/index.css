@@ -102,11 +102,112 @@
   animation: goldShimmerSweep 4.5s linear infinite;
 }
 
+@keyframes mensGoldenSweep {
+  0% {
+    transform: translateX(-145%) skewX(-20deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  58% {
+    transform: translateX(155%) skewX(-20deg);
+    opacity: 1;
+  }
+  65%,
+  100% {
+    transform: translateX(155%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes mensMetallicRimGlint {
+  0% {
+    transform: translateX(-160%) skewX(-24deg);
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.78;
+  }
+  56% {
+    transform: translateX(160%) skewX(-24deg);
+    opacity: 0.78;
+  }
+  64%,
+  100% {
+    transform: translateX(160%) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+.gold-emblem {
+  filter: drop-shadow(0 0 6px rgba(212, 175, 99, 0.28));
+  transition: transform 0.25s ease, filter 0.25s ease;
+}
+
+.group:hover .gold-emblem,
+.gold-emblem--active {
+  filter: drop-shadow(0 0 10px rgba(231, 202, 130, 0.55)) brightness(1.06);
+}
+
+.gold-emblem-sweep {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+
+/* Soft broad champagne-gold reflection sweeping across hair, face outline & attire */
+.gold-emblem-sweep::before {
+  content: '';
+  position: absolute;
+  top: -15%;
+  bottom: -15%;
+  left: 0;
+  width: 68%;
+  background: linear-gradient(
+    90deg,
+    rgba(212, 175, 99, 0) 0%,
+    rgba(255, 221, 130, 0.32) 32%,
+    rgba(255, 249, 224, 0.88) 50%,
+    rgba(247, 210, 118, 0.36) 68%,
+    rgba(212, 175, 99, 0) 100%
+  );
+  mix-blend-mode: screen;
+  animation: mensGoldenSweep 4.4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+/* Secondary crisp metallic glint accentuating hair waves, jaw outline & jewellery/collar */
+.gold-emblem-sweep::after {
+  content: '';
+  position: absolute;
+  top: -15%;
+  bottom: -15%;
+  left: 0;
+  width: 34%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 232, 165, 0) 0%,
+    rgba(255, 250, 225, 0.65) 50%,
+    rgba(255, 232, 165, 0) 100%
+  );
+  mix-blend-mode: color-dodge;
+  animation: mensMetallicRimGlint 4.4s cubic-bezier(0.37, 0, 0.63, 1) 0.14s infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gold-shimmer-btn,
   .gold-shimmer-btn::after,
   .gold-shimmer-text,
-  .gold-shimmer-bar {
+  .gold-shimmer-bar,
+  .gold-emblem-sweep::before,
+  .gold-emblem-sweep::after {
     animation: none;
   }
 }

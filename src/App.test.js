@@ -12,8 +12,15 @@ test('renders DIKSHI header with Live Studio, Women\'s, Men\'s, Catalog and Try 
 
   const headerNav = screen.getByRole('navigation', { name: 'Primary' });
   expect(within(headerNav).getByRole('button', { name: 'Live Studio' })).toBeInTheDocument();
-  expect(within(headerNav).getByRole('button', { name: "Women's" })).toBeInTheDocument();
-  expect(within(headerNav).getByRole('button', { name: "Men's" })).toBeInTheDocument();
+  const womensButton = within(headerNav).getByRole('button', { name: "Women's" });
+  expect(womensButton).toBeInTheDocument();
+  expect(within(headerNav).queryByText("Women's")).not.toBeInTheDocument();
+  expect(womensButton.querySelector('.gold-emblem-sweep')).toBeInTheDocument();
+
+  const mensButton = within(headerNav).getByRole('button', { name: "Men's" });
+  expect(mensButton).toBeInTheDocument();
+  expect(within(headerNav).queryByText("Men's")).not.toBeInTheDocument();
+  expect(mensButton.querySelector('.gold-emblem-sweep')).toBeInTheDocument();
   expect(within(headerNav).getByRole('button', { name: 'Catalog' })).toBeInTheDocument();
   expect(within(headerNav).queryByRole('button', { name: 'Try On' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Kids' })).not.toBeInTheDocument();

@@ -1,4 +1,6 @@
 import React from 'react';
+import mensGoldIcon from '../assets/mens-gold-icon.png';
+import womensGoldIcon from '../assets/womens-gold-icon.png';
 
 function DiamondLogo() {
   return (
@@ -41,6 +43,34 @@ function SearchIcon() {
   );
 }
 
+/**
+ * Circular metallic gold navigation emblem with a masked golden shine sweep
+ * traveling across the portrait details.
+ */
+function GoldSweepNavIcon({ src, isActive }) {
+  const maskStyle = {
+    WebkitMaskImage: `url(${src})`,
+    maskImage: `url(${src})`,
+  };
+
+  return (
+    <span
+      className={`relative inline-flex items-center justify-center w-10 h-10 sm:w-[42px] sm:h-[42px] gold-emblem group-hover:scale-[1.05] ${
+        isActive ? 'gold-emblem--active scale-[1.04]' : ''
+      }`}
+    >
+      <img
+        src={src}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        className="w-full h-full object-contain select-none"
+      />
+      <span aria-hidden="true" className="gold-emblem-sweep" style={maskStyle} />
+    </span>
+  );
+}
+
 export default function Header({
   activeTab,
   onSelectTab,
@@ -50,8 +80,8 @@ export default function Header({
 }) {
   const navItems = [
     { id: 'live-studio', label: 'Live Studio' },
-    { id: 'womens', label: "Women's" },
-    { id: 'mens', label: "Men's" },
+    { id: 'womens', label: "Women's", iconSrc: womensGoldIcon },
+    { id: 'mens', label: "Men's", iconSrc: mensGoldIcon },
     { id: 'catalog-admin', label: 'Catalog' },
   ];
 
@@ -80,22 +110,35 @@ export default function Header({
           <nav aria-label="Primary" className="flex items-center gap-5 sm:gap-7 shrink-0">
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
+              const isIcon = Boolean(item.iconSrc);
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
-                  className={`relative py-2 text-[14px] sm:text-[14.5px] tracking-wide transition-colors focus:outline-none whitespace-nowrap ${
-                    isActive
-                      ? 'text-white font-semibold'
-                      : 'text-[#CBD5E1] hover:text-white font-normal'
+                  aria-label={item.label}
+                  title={isIcon ? item.label : undefined}
+                  className={`relative transition-colors focus:outline-none whitespace-nowrap ${
+                    isIcon
+                      ? 'group inline-flex items-center justify-center p-0.5 rounded-full focus-visible:ring-2 focus-visible:ring-gold-300/70'
+                      : `py-2 text-[14px] sm:text-[14.5px] tracking-wide ${
+                          isActive
+                            ? 'text-white font-semibold'
+                            : 'text-[#CBD5E1] hover:text-white font-normal'
+                        }`
                   }`}
                 >
-                  {item.label}
+                  {isIcon ? (
+                    <GoldSweepNavIcon src={item.iconSrc} isActive={isActive} />
+                  ) : (
+                    item.label
+                  )}
                   {isActive && (
                     <span
                       aria-hidden="true"
-                      className="absolute left-0 right-0 -bottom-0.5 h-[2px] rounded-full gold-shimmer-bar"
+                      className={`absolute left-0 right-0 h-[2px] rounded-full gold-shimmer-bar ${
+                        isIcon ? '-bottom-1' : '-bottom-0.5'
+                      }`}
                     />
                   )}
                 </button>
