@@ -7,12 +7,9 @@ namespace TryonBackend.Services;
 public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, IDisposable
 {
     private const int ModelSize = 1024;
-    private const string ModelFileName = "birefnet-lite.onnx";
+    private const string ModelFileName = "isnet-general-use.onnx";
     private const string ModelDownloadUrl =
-        "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx";
-
-    private static readonly float[] ImageNetMean = [0.485f, 0.456f, 0.406f];
-    private static readonly float[] ImageNetStd = [0.229f, 0.224f, 0.225f];
+        "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx";
 
     private readonly string _modelPath;
     private readonly ILogger<OnnxBackgroundRemovalService> _logger;
@@ -58,7 +55,8 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         };
 
         using var results = session.Run(inputs);
-        var outputTensor = results.Last().AsTensor<float>();
+        // IS-Net outputs side predictions d1..d6; d1 (First) is the highest-resolution primary mask.
+        var outputTensor = results.First().AsTensor<float>();
 
         // 3. Convert logits/probabilities to calibrated 1024x1024 alpha mask, resize cleanly to original dims
         float[] upsampledAlpha = UpsampleProbabilityMask(outputTensor, origW, origH, cubic);
@@ -110,7 +108,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
             var options = new Microsoft.ML.OnnxRuntime.SessionOptions
             {
                 GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-                IntraOpNumThreads = Math.Max(2, Environment.ProcessorCount / 2)
+                IntraOpNumThreads = Environment.ProcessorCount
             };
             _session = new InferenceSession(_modelPath, options);
             return _session;
@@ -195,7 +193,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                     break;
             }
             using var srcImg = SKImage.FromBitmap(bitmap);
-            canvas.DrawImage(srcImg, 0, 0);
+            canvas.DrawImage(srcImg, 0, 0, new SKSamplingOptions(SKCubicResampler.CatmullRom));
         }
 
         bitmap.Dispose();
@@ -213,9 +211,9 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
             for (int x = 0; x < ModelSize; x++)
             {
                 int idx = rowOffset + x * 4;
-                tensor[0, 0, y, x] = (bytes[idx] / 255f - ImageNetMean[0]) / ImageNetStd[0];
-                tensor[0, 1, y, x] = (bytes[idx + 1] / 255f - ImageNetMean[1]) / ImageNetStd[1];
-                tensor[0, 2, y, x] = (bytes[idx + 2] / 255f - ImageNetMean[2]) / ImageNetStd[2];
+                tensor[0, 0, y, x] = bytes[idx] / 255f - 0.5f;
+                tensor[0, 1, y, x] = bytes[idx + 1] / 255f - 0.5f;
+                tensor[0, 2, y, x] = bytes[idx + 2] / 255f - 0.5f;
             }
         }
 
@@ -376,12 +374,65 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
             }
         }
 
-        // Step C: Clean floor/ceiling clamps to eliminate faint background haze
+        // Step C: Suppress faint shadow / background remnant wisps matching background color
+        double bgR = 0, bgG = 0, bgB = 0;
+        int bgCount = 0;
+        for (int i = 0; i < alpha.Length; i += 4)
+        {
+            if (alpha[i] < 0.04f)
+            {
+                int px = i * 4;
+                bgR += rgba[px];
+                bgG += rgba[px + 1];
+                bgB += rgba[px + 2];
+                bgCount++;
+            }
+        }
+        if (bgCount > 0)
+        {
+            float meanBgR = (float)(bgR / bgCount);
+            float meanBgG = (float)(bgG / bgCount);
+            float meanBgB = (float)(bgB / bgCount);
+
+            // Two iterative passes remove faint cast shadows adjacent to background without touching interior metal
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var prevAlpha = (float[])alpha.Clone();
+                for (int y = 1; y < h - 1; y++)
+                {
+                    int row = y * w;
+                    for (int x = 1; x < w - 1; x++)
+                    {
+                        int i = row + x;
+                        float a = prevAlpha[i];
+                        if (a <= 0.02f || a >= 0.72f) continue;
+
+                        bool touchesBg =
+                            prevAlpha[i - 1] < 0.08f || prevAlpha[i + 1] < 0.08f ||
+                            prevAlpha[i - w] < 0.08f || prevAlpha[i + w] < 0.08f;
+                        if (!touchesBg && a >= 0.36f) continue;
+
+                        int px = i * 4;
+                        float distSq =
+                            (rgba[px] - meanBgR) * (rgba[px] - meanBgR) +
+                            (rgba[px + 1] - meanBgG) * (rgba[px + 1] - meanBgG) +
+                            (rgba[px + 2] - meanBgB) * (rgba[px + 2] - meanBgB);
+                        float maxDistSq = a < 0.36f ? (3f * 26f * 26f) : (3f * 20f * 20f);
+                        if (distSq < maxDistSq)
+                        {
+                            alpha[i] = 0f;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Step D: Clean floor/ceiling clamps to eliminate faint background haze
         for (int i = 0; i < alpha.Length; i++)
         {
             float a = alpha[i];
-            if (a < 0.03f) alpha[i] = 0f;
-            else if (a > 0.965f) alpha[i] = 1f;
+            if (a < 0.04f) alpha[i] = 0f;
+            else if (a > 0.96f) alpha[i] = 1f;
         }
     }
 
