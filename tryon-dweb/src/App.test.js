@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
 import JewelleryVisual from './components/JewelleryVisual';
-import { computeFaceAnchors, computeHandAnchors } from './services/mediapipeTryOn';
+import {
+  FINGER_OPTIONS,
+  computeFaceAnchors,
+  computeHandAnchors,
+  computeRing3DPose,
+} from './services/mediapipeTryOn';
 
 afterEach(() => {
   jest.restoreAllMocks();
@@ -411,4 +416,101 @@ test('computes MediaPipe face and hand landmark anchors for earrings, necklace, 
     mirrored: true,
   });
   expect(bracelet.anchors).toHaveLength(1);
+});
+
+test('computes 3D ring pose across all 5 fingers, left/right hands, rotations, bent fingers, and finger sizes', () => {
+  const makeHand = ({ isLeftRaw = false, tiltZ = 0, bendZ = 0, spread = 1 } = {}) => {
+    const lm = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+    const s = isLeftRaw ? -1 : 1;
+    lm[0] = { x: 0.5, y: 0.8, z: 0 };
+    // Thumb
+    lm[2] = { x: 0.5 + s * 0.12 * spread, y: 0.65, z: 0 };
+    lm[3] = { x: 0.5 + s * 0.15 * spread, y: 0.55, z: bendZ };
+    // Index (5->6)
+    lm[5] = { x: 0.5 + s * 0.08 * spread, y: 0.55, z: -tiltZ };
+    lm[6] = { x: 0.5 + s * 0.09 * spread, y: 0.42, z: -tiltZ + bendZ };
+    // Middle (9->10)
+    lm[9] = { x: 0.5 + s * 0.02 * spread, y: 0.52, z: 0 };
+    lm[10] = { x: 0.5 + s * 0.02 * spread, y: 0.38, z: bendZ };
+    // Ring (13->14)
+    lm[13] = { x: 0.5 - s * 0.04 * spread, y: 0.54, z: tiltZ * 0.5 };
+    lm[14] = { x: 0.5 - s * 0.04 * spread, y: 0.42, z: tiltZ * 0.5 + bendZ };
+    // Pinky (17->18)
+    lm[17] = { x: 0.5 - s * 0.10 * spread, y: 0.58, z: tiltZ };
+    lm[18] = { x: 0.5 - s * 0.11 * spread, y: 0.48, z: tiltZ + bendZ };
+    return lm;
+  };
+
+  // All 5 fingers supported with default 'ring'
+  FINGER_OPTIONS.forEach((f) => {
+    const pose = computeRing3DPose(makeHand(), {
+      fingerId: f.id,
+      handedness: 'Left',
+      mirrored: true,
+    });
+    expect(pose.fingerId).toBe(f.id);
+    expect(pose.fingerRadiusPx).toBeGreaterThan(0);
+    expect(pose.dorsalNormal.z).toBeGreaterThan(0);
+  });
+
+  // Left and Right hands (mirrored & unmirrored) keep dorsal normal facing camera
+  const rightHandMirrored = computeRing3DPose(makeHand({ isLeftRaw: false }), {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const leftHandMirrored = computeRing3DPose(makeHand({ isLeftRaw: true }), {
+    fingerId: 'ring',
+    handedness: 'Right',
+    mirrored: true,
+  });
+  expect(rightHandMirrored.dorsalNormal.z).toBeGreaterThan(0.8);
+  expect(leftHandMirrored.dorsalNormal.z).toBeGreaterThan(0.8);
+
+  // Hand rotated left vs rotated right shifts dorsal normal X in opposite directions
+  const rotatedLeft = computeRing3DPose(makeHand({ tiltZ: -0.06 }), {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const rotatedRight = computeRing3DPose(makeHand({ tiltZ: 0.06 }), {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+  });
+  expect(rotatedLeft.dorsalNormal.x).not.toBeCloseTo(rotatedRight.dorsalNormal.x, 1);
+
+  // Bent finger changes 3D axis Z
+  const bentPose = computeRing3DPose(makeHand({ bendZ: -0.08 }), {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+  });
+  expect(bentPose.axis3D.z).toBeGreaterThan(0.2);
+
+  // Wider finger scales ring radius proportionally
+  const slimFinger = computeRing3DPose(makeHand({ spread: 0.7 }), { fingerId: 'ring' });
+  const thickFinger = computeRing3DPose(makeHand({ spread: 1.5 }), { fingerId: 'ring' });
+  expect(thickFinger.fingerRadiusPx).toBeGreaterThan(slimFinger.fingerRadiusPx);
+});
+
+test('renders 5-finger selector in TryOnStudio when a ring product is selected', async () => {
+  mockBackendFetch();
+  render(<App />);
+
+  await waitFor(() => {
+    expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
+  });
+
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+
+  // Filter to Silver Ring
+  fireEvent.click(screen.getByRole('button', { name: 'Silver' }));
+  const fingerBar = screen.getByText('Finger:').parentElement;
+  expect(within(fingerBar).getByRole('button', { name: 'Ring' })).toBeInTheDocument();
+  expect(within(fingerBar).getByRole('button', { name: 'Index' })).toBeInTheDocument();
+  expect(within(fingerBar).getByRole('button', { name: 'Middle' })).toBeInTheDocument();
+  expect(within(fingerBar).getByRole('button', { name: 'Pinky' })).toBeInTheDocument();
+  expect(within(fingerBar).getByRole('button', { name: 'Thumb' })).toBeInTheDocument();
 });
