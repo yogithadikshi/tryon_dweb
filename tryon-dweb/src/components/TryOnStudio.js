@@ -431,6 +431,48 @@ export default function TryOnStudio({
     setSnapshotUrl(canvas.toDataURL('image/png'));
   };
 
+  const handleSaveComposite = () => {
+    const stage = stageRef.current;
+    const sourceEl = imageRef.current || videoRef.current;
+    if (!stage || !sourceEl) return;
+
+    const rect = stage.getBoundingClientRect();
+    const outW = Math.max(1, Math.round(rect.width * (window.devicePixelRatio || 1)));
+    const outH = Math.max(1, Math.round(rect.height * (window.devicePixelRatio || 1)));
+    const out = document.createElement('canvas');
+    out.width = outW;
+    out.height = outH;
+    const ctx = out.getContext('2d');
+    if (!ctx) return;
+
+    const srcW = sourceEl.naturalWidth || sourceEl.videoWidth || outW;
+    const srcH = sourceEl.naturalHeight || sourceEl.videoHeight || outH;
+    const coverScale = Math.max(outW / srcW, outH / srcH);
+    const drawW = srcW * coverScale;
+    const drawH = srcH * coverScale;
+    const drawX = (outW - drawW) / 2;
+    const drawY = (outH - drawH) / 2;
+
+    if (!displayImage) {
+      ctx.save();
+      ctx.translate(outW, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(sourceEl, drawX, drawY, drawW, drawH);
+      ctx.restore();
+    } else {
+      ctx.drawImage(sourceEl, drawX, drawY, drawW, drawH);
+    }
+
+    if (ringCanvasRef.current && tryOnZone === 'ring') {
+      ctx.drawImage(ringCanvasRef.current, 0, 0, outW, outH);
+    }
+
+    const link = document.createElement('a');
+    link.download = `dikshi-tryon-${selectedPiece?.itemCode || 'ring'}.png`;
+    link.href = out.toDataURL('image/png');
+    link.click();
+  };
+
   const handlePointerMove = (e) => {
     if (!isDragging || !stageRef.current) return;
     const rect = stageRef.current.getBoundingClientRect();
@@ -683,13 +725,22 @@ export default function TryOnStudio({
                       <span className="relative z-10">Capture Snapshot</span>
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setSnapshotUrl(null)}
-                      className="rounded-full px-4 py-1.5 text-xs font-medium bg-[#091933]/90 text-white border border-white/20"
-                    >
-                      Retake
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleSaveComposite}
+                        className="gold-shimmer-btn rounded-full px-4 py-1.5 text-xs font-semibold shadow"
+                      >
+                        <span className="relative z-10">Save Photo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSnapshotUrl(null)}
+                        className="rounded-full px-4 py-1.5 text-xs font-medium bg-[#091933]/90 text-white border border-white/20"
+                      >
+                        Retake
+                      </button>
+                    </>
                   )}
                 </div>
               )}

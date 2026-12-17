@@ -9,27 +9,51 @@ import '@testing-library/jest-dom';
 jest.mock('three', () => {
   const noop = () => {};
   const vec3 = () => ({
+    x: 0,
+    y: 0,
+    z: 0,
     set() { return this; },
     normalize() { return this; },
     crossVectors() { return this; },
+    clone() { return vec3(); },
+    sub() { return this; },
+    add() { return this; },
+    multiplyScalar() { return this; },
+    applyQuaternion() { return this; },
+  });
+  const quat = () => ({
+    setFromRotationMatrix() { return this; },
+    setFromUnitVectors() { return this; },
+    copy() { return this; },
+    invert() { return this; },
+    multiply() { return this; },
   });
   const obj3d = () => ({
     add: noop,
+    remove: noop,
+    clear: noop,
     position: vec3(),
     rotation: { set: noop, x: 0, y: 0, z: 0 },
     scale: { set: noop, setScalar: noop },
-    quaternion: { setFromRotationMatrix: noop },
+    quaternion: quat(),
     renderOrder: 0,
     visible: true,
+    children: [],
   });
-  const disposable = () => ({ dispose: noop });
+  const disposable = () => ({
+    dispose: noop,
+    setAttribute: noop,
+    computeVertexNormals: noop,
+  });
   return {
     ACESFilmicToneMapping: 4,
     SRGBColorSpace: 'srgb',
+    EquirectangularReflectionMapping: 303,
     DoubleSide: 2,
     MathUtils: { degToRad: (d) => (d * Math.PI) / 180 },
     Color: function () { return { set: noop, setRGB: noop, multiplyScalar() { return this; } }; },
     Vector3: function () { return vec3(); },
+    Quaternion: function () { return quat(); },
     Matrix4: function () { return { makeBasis: noop }; },
     Scene: function () { return { ...obj3d(), background: null, environment: null }; },
     Group: function () { return obj3d(); },
@@ -43,13 +67,20 @@ jest.mock('three', () => {
       return {
         compileEquirectangularShader: noop,
         fromScene: () => ({ texture: {}, dispose: noop }),
+        fromEquirectangular: () => ({ texture: {}, dispose: noop }),
         dispose: noop,
       };
     },
     WebGLRenderer: function () {
       throw new Error('No WebGL in JSDOM');
     },
-    CanvasTexture: function () { return { ...disposable(), colorSpace: '', needsUpdate: false }; },
+    CanvasTexture: function () {
+      return { ...disposable(), colorSpace: '', mapping: null, needsUpdate: false };
+    },
+    BufferGeometry: function () { return disposable(); },
+    Float32BufferAttribute: function () { return {}; },
+    CatmullRomCurve3: function () { return {}; },
+    TubeGeometry: function () { return disposable(); },
     PlaneGeometry: function () { return disposable(); },
     CylinderGeometry: function () { return disposable(); },
     TorusGeometry: function () { return disposable(); },

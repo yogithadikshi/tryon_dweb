@@ -7,11 +7,11 @@ const HAND_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
 export const FINGER_OPTIONS = [
-  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, widthRatio: 0.50 },
-  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, widthRatio: 0.52 },
-  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, widthRatio: 0.54 },
-  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, widthRatio: 0.43 },
-  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, widthRatio: 0.34 },
+  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.43, adjRatio: 0.82 },
+  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.43, adjRatio: 0.84 },
+  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.42, adjRatio: 0.86 },
+  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.42, adjRatio: 0.70 },
+  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.56, adjRatio: 0.46 },
 ];
 
 let visionModulePromise = null;
@@ -177,23 +177,24 @@ function cross3(a, b) {
 }
 
 /**
- * Samples a perpendicular line across the target finger on the live camera or photo
- * frame to refine finger pixel width (independent of skin tone) and estimate scene lighting.
+ * Samples a perpendicular cross-section across the target finger on the camera/photo
+ * frame to refine finger width (detecting both background edges and dark inter-finger
+ * creases across all skin tones) and estimate ambient lighting.
  */
 export function sampleFingerWidthAndLight(
   mediaEl,
-  centerNormX,
-  centerNormY,
-  perpNormX,
-  perpNormY,
-  estWidthNorm,
-  mirrored = false
+  centerPx,
+  centerPy,
+  perpPxX,
+  perpPxY,
+  estWidthPx,
+  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
 ) {
   if (!mediaEl || typeof document === 'undefined') return null;
 
-  const srcW = mediaEl.videoWidth || mediaEl.naturalWidth || 0;
-  const srcH = mediaEl.videoHeight || mediaEl.naturalHeight || 0;
-  if (!srcW || !srcH) return null;
+  const srcW = mediaW || mediaEl.videoWidth || mediaEl.naturalWidth || 0;
+  const srcH = mediaH || mediaEl.videoHeight || mediaEl.naturalHeight || 0;
+  if (!srcW || !srcH || !boxW || !boxH) return null;
 
   try {
     if (!sampleCanvas) {
@@ -202,7 +203,7 @@ export function sampleFingerWidthAndLight(
     }
     if (!sampleCtx) return null;
 
-    const targetW = Math.min(320, srcW);
+    const targetW = Math.min(360, srcW);
     const targetH = Math.max(1, Math.round((srcH * targetW) / srcW));
     if (sampleCanvas.width !== targetW || sampleCanvas.height !== targetH) {
       sampleCanvas.width = targetW;
@@ -212,56 +213,83 @@ export function sampleFingerWidthAndLight(
     sampleCtx.drawImage(mediaEl, 0, 0, targetW, targetH);
     const imgData = sampleCtx.getImageData(0, 0, targetW, targetH).data;
 
-    // Convert mirrored screen normalized X back to raw media X if needed
-    const rawCenterX = mirrored ? 1 - centerNormX : centerNormX;
-    const rawPerpX = mirrored ? -perpNormX : perpNormX;
+    // Inverse object-cover transform: container px -> sampleCanvas px
+    const coverScale = Math.max(boxW / srcW, boxH / srcH);
+    const renderedW = srcW * coverScale;
+    const renderedH = srcH * coverScale;
+    const offsetX = (boxW - renderedW) / 2;
+    const offsetY = (boxH - renderedH) / 2;
 
-    const readPixel = (nx, ny) => {
-      const ix = clamp(Math.round(nx * (targetW - 1)), 0, targetW - 1);
-      const iy = clamp(Math.round(ny * (targetH - 1)), 0, targetH - 1);
-      const idx = (iy * targetW + ix) * 4;
-      return { r: imgData[idx], g: imgData[idx + 1], b: imgData[idx + 2] };
+    const toSamplePx = (cx, cy) => {
+      const normX = (cx - offsetX) / renderedW;
+      const normY = (cy - offsetY) / renderedH;
+      const rawNormX = mirrored ? 1 - normX : normX;
+      return {
+        x: clamp(Math.round(rawNormX * (targetW - 1)), 0, targetW - 1),
+        y: clamp(Math.round(normY * (targetH - 1)), 0, targetH - 1),
+      };
     };
 
-    const centerPx = readPixel(rawCenterX, centerNormY);
-    const steps = 14;
-    const maxSpan = clamp(estWidthNorm * 1.45, 0.015, 0.18);
+    const readAtBoxPx = (bx, by) => {
+      const sp = toSamplePx(bx, by);
+      const idx = (sp.y * targetW + sp.x) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      return {
+        r,
+        g,
+        b,
+        luma: 0.299 * r + 0.587 * g + 0.114 * b,
+      };
+    };
 
-    const findEdgeStep = (dir) => {
-      for (let s = 2; s <= steps; s++) {
-        const t = (s / steps) * (maxSpan * 0.5);
-        const sx = rawCenterX + rawPerpX * dir * t;
-        const sy = centerNormY + perpNormY * dir * t * (srcW / srcH);
-        const p = readPixel(sx, sy);
-        const colorDiff = Math.hypot(
-          p.r - centerPx.r,
-          p.g - centerPx.g,
-          p.b - centerPx.b
+    const centerPxRgb = readAtBoxPx(centerPx, centerPy);
+    const steps = 16;
+    const maxHalfPx = clamp(estWidthPx * 0.78, 8, boxW * 0.16);
+
+    const findHalfEdge = (dir) => {
+      let prevLuma = centerPxRgb.luma;
+      for (let s = 3; s <= steps; s++) {
+        const distPx = (s / steps) * maxHalfPx;
+        const sample = readAtBoxPx(
+          centerPx + perpPxX * dir * distPx,
+          centerPy + perpPxY * dir * distPx
         );
-        if (colorDiff > 42) {
-          return t;
+        const colorDiff = Math.hypot(
+          sample.r - centerPxRgb.r,
+          sample.g - centerPxRgb.g,
+          sample.b - centerPxRgb.b
+        );
+        const lumaDrop = centerPxRgb.luma - sample.luma;
+        // Detect either external background edge or dark shadow crease between touching fingers
+        if (
+          colorDiff > 36 ||
+          (lumaDrop > centerPxRgb.luma * 0.26 && sample.luma < prevLuma - 4)
+        ) {
+          return distPx;
         }
+        prevLuma = sample.luma;
       }
-      return estWidthNorm * 0.5;
+      return estWidthPx * 0.5;
     };
 
-    const leftHalf = findEdgeStep(-1);
-    const rightHalf = findEdgeStep(1);
-    const measuredWidthNorm = clamp(
-      leftHalf + rightHalf,
-      estWidthNorm * 0.72,
-      estWidthNorm * 1.32
-    );
+    const leftHalf = findHalfEdge(-1);
+    const rightHalf = findHalfEdge(1);
+    // Use symmetric tightening if one side found a clear crease/edge while the other matched neighbor skin
+    const symHalf = Math.min(leftHalf, rightHalf);
+    const maxHalf = Math.max(leftHalf, rightHalf);
+    const measuredWidthPx =
+      maxHalf > symHalf * 1.45 ? symHalf * 2.05 : leftHalf + rightHalf;
 
-    // Sample warm ambient lighting from centerline + immediate skin neighborhood
-    const luma = (0.299 * centerPx.r + 0.587 * centerPx.g + 0.114 * centerPx.b) / 255;
+    const lumaNorm = centerPxRgb.luma / 255;
     return {
-      widthNorm: measuredWidthNorm,
+      widthPx: clamp(measuredWidthPx, estWidthPx * 0.80, estWidthPx * 1.22),
       ambient: {
-        r: centerPx.r / 255,
-        g: centerPx.g / 255,
-        b: centerPx.b / 255,
-        luminance: clamp(luma, 0.25, 1.0),
+        r: centerPxRgb.r / 255,
+        g: centerPxRgb.g / 255,
+        b: centerPxRgb.b / 255,
+        luminance: clamp(lumaNorm, 0.25, 1.0),
       },
     };
   } catch {
@@ -375,8 +403,9 @@ export function computeFaceAnchors(
 }
 
 /**
- * Computes full 3D pose, finger width, dorsal palm normal, and ambient skin light
- * for realistic 3D ring wrapping & finger occlusion across all 5 fingers and both hands.
+ * Computes full 3D pose, accurate finger diameter (blending phalanx length,
+ * knuckle spacing, and pixel-level edge/crease detection), dorsal normal,
+ * and next-phalanx axis for realistic 3D ring wrapping & dual-segment occlusion.
  */
 export function computeRing3DPose(
   landmarks,
@@ -404,7 +433,6 @@ export function computeRing3DPose(
       py: mapped.py,
       xPct: mapped.x,
       yPct: mapped.y,
-      // Three.js right-handed space centered in container (+X right, +Y up, +Z toward camera)
       tx: mapped.px - boxW / 2,
       ty: -(mapped.py - boxH / 2),
       tz: -(pt.z || 0) * mapped.scaleFactor,
@@ -417,15 +445,15 @@ export function computeRing3DPose(
   const pinkyMcp = to3D(17);
   const mcp = to3D(finger.mcp);
   const pip = to3D(finger.pip);
+  const dip = to3D(finger.dip);
   const adjMcp = to3D(finger.adjacent);
 
-  // Proximal phalanx ring anchor (~44% from MCP toward PIP)
-  const tPos = fingerId === 'thumb' ? 0.48 : 0.44;
+  // Proximal phalanx ring anchor (~38% from MCP toward PIP, near base of finger)
+  const tPos = fingerId === 'thumb' ? 0.46 : 0.38;
   const centerPx = mcp.px * (1 - tPos) + pip.px * tPos;
   const centerPy = mcp.py * (1 - tPos) + pip.py * tPos;
   const centerTx = mcp.tx * (1 - tPos) + pip.tx * tPos;
   const centerTy = mcp.ty * (1 - tPos) + pip.ty * tPos;
-  const centerTz = mcp.tz * (1 - tPos) + pip.tz * tPos;
 
   const axis3D = normalize3({
     x: pip.tx - mcp.tx,
@@ -433,37 +461,54 @@ export function computeRing3DPose(
     z: pip.tz - mcp.tz,
   });
 
+  const nextAxis3D = normalize3({
+    x: dip.tx - pip.tx,
+    y: dip.ty - pip.ty,
+    z: dip.tz - pip.tz,
+  });
+
   const fingerLengthPx = Math.max(
     18,
     Math.hypot(pip.px - mcp.px, pip.py - mcp.py)
+  );
+  const phalanxLength3D = Math.max(
+    18,
+    Math.hypot(pip.tx - mcp.tx, pip.ty - mcp.ty, pip.tz - mcp.tz)
   );
   const adjDistPx = Math.max(
     12,
     Math.hypot(adjMcp.px - mcp.px, adjMcp.py - mcp.py)
   );
-  let fingerWidthPx = clamp(adjDistPx * finger.widthRatio, 12, boxW * 0.24);
 
-  // Optional pixel-edge cross-section refinement + camera lighting match
+  // Anatomical width combines phalanx length (invariant to finger spread) & knuckle span
+  const estFromLen = phalanxLength3D * finger.lengthRatio;
+  const estFromAdj = adjDistPx * finger.adjRatio;
+  let fingerWidthPx = clamp(
+    Math.min(estFromAdj * 1.06, Math.max(estFromLen, estFromAdj * 0.88)),
+    14,
+    boxW * 0.24
+  );
+
+  // Real-time perpendicular skin-edge & inter-finger crease refinement + ambient light match
   let ambient = { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
   if (mediaEl) {
     const dir2DLen = Math.hypot(pip.px - mcp.px, pip.py - mcp.py) || 1;
-    const perpNormX = -(pip.py - mcp.py) / dir2DLen;
-    const perpNormY = (pip.px - mcp.px) / dir2DLen;
-    const estWidthNorm = fingerWidthPx / Math.max(1, mcp.scaleFactor);
+    const perpPxX = -(pip.py - mcp.py) / dir2DLen;
+    const perpPxY = (pip.px - mcp.px) / dir2DLen;
     const sampled = sampleFingerWidthAndLight(
       mediaEl,
-      centerPx / Math.max(1, boxW),
-      centerPy / Math.max(1, boxH),
-      perpNormX,
-      perpNormY,
-      estWidthNorm,
-      mirrored
+      centerPx,
+      centerPy,
+      perpPxX,
+      perpPxY,
+      fingerWidthPx,
+      { mediaW, mediaH, boxW, boxH, mirrored }
     );
     if (sampled) {
       fingerWidthPx = clamp(
-        sampled.widthNorm * mcp.scaleFactor,
-        12,
-        boxW * 0.26
+        fingerWidthPx * 0.52 + sampled.widthPx * 0.48,
+        14,
+        boxW * 0.25
       );
       ambient = sampled.ambient;
     }
@@ -499,7 +544,7 @@ export function computeRing3DPose(
     };
   }
 
-  // Make dorsalNormal orthogonal to axis3D so cylinder orientation is pure
+  // Make dorsalNormal orthogonal to axis3D
   const dot =
     dorsalNormal.x * axis3D.x +
     dorsalNormal.y * axis3D.y +
@@ -521,10 +566,12 @@ export function computeRing3DPose(
     yPct: clamp((centerPy / Math.max(1, boxH)) * 100, 4, 96),
     centerTx,
     centerTy,
-    centerTz,
+    // Keep anchor at z=0 so PerspectiveCamera maps (centerTx, centerTy) directly to (centerPx, centerPy)
+    centerTz: 0,
     fingerRadiusPx: fingerWidthPx * 0.5,
     fingerLengthPx,
     axis3D,
+    nextAxis3D,
     dorsalNormal: orthoDorsal,
     angleDeg,
     handedness: handedness || 'Auto',
@@ -532,8 +579,14 @@ export function computeRing3DPose(
   };
 }
 
-export function smoothRingPose(prev, next, alpha = 0.34) {
+export function smoothRingPose(prev, next) {
   if (!prev || prev.fingerId !== next.fingerId) return next;
+  // Adaptive smoothing: steady when still, responsive when moving fast
+  const movePx = Math.hypot(
+    next.centerTx - prev.centerTx,
+    next.centerTy - prev.centerTy
+  );
+  const alpha = movePx > 14 ? 0.58 : movePx > 4 ? 0.36 : 0.22;
   const lerp = (a, b) => a + (b - a) * alpha;
   return {
     ...next,
@@ -541,13 +594,18 @@ export function smoothRingPose(prev, next, alpha = 0.34) {
     yPct: lerp(prev.yPct, next.yPct),
     centerTx: lerp(prev.centerTx, next.centerTx),
     centerTy: lerp(prev.centerTy, next.centerTy),
-    centerTz: lerp(prev.centerTz, next.centerTz),
+    centerTz: 0,
     fingerRadiusPx: lerp(prev.fingerRadiusPx, next.fingerRadiusPx),
     fingerLengthPx: lerp(prev.fingerLengthPx, next.fingerLengthPx),
     axis3D: normalize3({
       x: lerp(prev.axis3D.x, next.axis3D.x),
       y: lerp(prev.axis3D.y, next.axis3D.y),
       z: lerp(prev.axis3D.z, next.axis3D.z),
+    }),
+    nextAxis3D: normalize3({
+      x: lerp(prev.nextAxis3D.x, next.nextAxis3D.x),
+      y: lerp(prev.nextAxis3D.y, next.nextAxis3D.y),
+      z: lerp(prev.nextAxis3D.z, next.nextAxis3D.z),
     }),
     dorsalNormal: normalize3({
       x: lerp(prev.dorsalNormal.x, next.dorsalNormal.x),
@@ -599,7 +657,6 @@ export function computeHandAnchors(
     };
   }
 
-  // Bracelet / Bangles
   const palmSpan = Math.max(5, dist(indexMcp, pinkyMcp));
   const wx = middleMcp.x - wrist.x;
   const wy = middleMcp.y - wrist.y;
