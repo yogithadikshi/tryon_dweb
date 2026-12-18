@@ -173,9 +173,13 @@ test('renders DIKSHI header, shows jewellery collection catalogue on homepage, a
   expect(screen.getByText('Silver Ring')).toBeInTheDocument();
   expect(screen.getByText('Mens Gold Chain')).toBeInTheDocument();
 
-  // Live Studio remains accessible via navigation
-  fireEvent.click(within(headerNav).getByRole('button', { name: 'Live Studio' }));
-  expect(screen.getByText(/Step Into the Full-Screen Mirror/i)).toBeInTheDocument();
+  // Header Try On icon opens full-screen Mirror Studio, and DIKSHI logo returns to homepage collection
+  const headerBanner = screen.getByRole('banner');
+  fireEvent.click(within(headerBanner).getByRole('button', { name: 'Try On' }));
+  expect(screen.getByText(/Mirror Studio/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Exit Mirror/i }));
+  fireEvent.click(within(headerBanner).getByRole('button', { name: /DIKSHI/i }));
+  expect(screen.getByLabelText('Jewellery Collection Catalogue')).toBeInTheDocument();
 });
 
 test('switches between Women\'s and Men\'s collections and renders database product images on homepage', async () => {
