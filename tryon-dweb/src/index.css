@@ -35,45 +35,11 @@
   }
 }
 
-@keyframes goldHighlightGlide {
-  0% {
-    transform: translateX(-140%) skewX(-22deg);
-  }
-  55%,
-  100% {
-    transform: translateX(240%) skewX(-22deg);
-  }
-}
-
 .gold-shimmer-btn {
   position: relative;
   overflow: hidden;
-  background-image: linear-gradient(
-    110deg,
-    #C5983E 0%,
-    #DFBA6C 28%,
-    #F7E7B8 48%,
-    #D6AE5A 66%,
-    #C5983E 100%
-  );
-  background-size: 220% 100%;
-  animation: goldShimmerSweep 5s ease-in-out infinite;
+  background-color: #D4AF63;
   color: #091933;
-}
-
-.gold-shimmer-btn::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  width: 45%;
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0) 0%,
-    rgba(255, 250, 232, 0.55) 50%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  animation: goldHighlightGlide 4.2s ease-in-out infinite;
-  pointer-events: none;
 }
 
 .gold-shimmer-text {
@@ -90,35 +56,7 @@
 }
 
 .gold-shimmer-bar {
-  background-image: linear-gradient(
-    90deg,
-    #B68934 0%,
-    #E6C77A 35%,
-    #FFF0C2 50%,
-    #D4AF63 68%,
-    #B68934 100%
-  );
-  background-size: 220% 100%;
-  animation: goldShimmerSweep 4.5s linear infinite;
-}
-
-@keyframes goldNavShineSweep {
-  0% {
-    transform: translateX(-60%) skewX(-24deg);
-    opacity: 0;
-  }
-  12% {
-    opacity: 1;
-  }
-  56% {
-    transform: translateX(350%) skewX(-24deg);
-    opacity: 1;
-  }
-  66%,
-  100% {
-    transform: translateX(350%) skewX(-24deg);
-    opacity: 0;
-  }
+  background-color: #D4AF63;
 }
 
 .gold-nav-icon-wrap {
@@ -127,7 +65,7 @@
   align-items: center;
   justify-content: center;
   border-radius: 9999px;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .gold-nav-icon-img {
@@ -144,49 +82,26 @@
   transform: scale(1.06);
 }
 
-.gold-nav-shine-mask {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  -webkit-mask-position: center;
-  mask-position: center;
-  mix-blend-mode: screen;
-}
-
-.gold-nav-shine-sweep {
-  position: absolute;
-  top: -35%;
-  bottom: -35%;
-  left: -85%;
-  width: 72%;
-  background: linear-gradient(
-    105deg,
-    rgba(255, 215, 110, 0) 0%,
-    rgba(255, 224, 130, 0.24) 28%,
-    rgba(255, 246, 206, 0.84) 48%,
-    rgba(255, 254, 242, 0.96) 52%,
-    rgba(255, 218, 118, 0.32) 68%,
-    rgba(255, 215, 110, 0) 100%
-  );
-  filter: blur(0.5px);
-  animation: goldNavShineSweep 3.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .gold-shimmer-btn,
-  .gold-shimmer-btn::after,
   .gold-shimmer-text,
-  .gold-shimmer-bar,
-  .gold-nav-shine-sweep,
-  .catalog-flip-page {
+  .womens-pendant-sparkle,
+  .womens-earring-glint,
+  .womens-hair-shimmer,
+  .mens-icon-img,
+  .mens-collar-gleam,
+  .mens-hair-top-highlight,
+  .search-scan-group,
+  .search-handle-tap-group,
+  .camera-press-group,
+  .camera-aperture-ring,
+  .camera-sparkle-star,
+  .group:hover .catalog-flip-page,
+  .group:focus-visible .catalog-flip-page {
     animation: none;
   }
 
-  .catalog-flip-page--1 {
+  .group:hover .catalog-flip-page--1,
+  .group:focus-visible .catalog-flip-page--1 {
     opacity: 1;
     transform: rotateY(-34deg) translateY(-1px);
   }
@@ -244,19 +159,363 @@
   transform-origin: left center;
   transform-style: preserve-3d;
   backface-visibility: visible;
+  opacity: 0;
   pointer-events: none;
   will-change: transform, opacity;
+}
+
+.group:hover .catalog-flip-page,
+.group:focus-visible .catalog-flip-page {
   animation: catalogPageFlipOneByOne 3.9s cubic-bezier(0.42, 0, 0.25, 1) infinite;
 }
 
-.catalog-flip-page--1 {
+.group:hover .catalog-flip-page--1,
+.group:focus-visible .catalog-flip-page--1 {
   animation-delay: 0s;
 }
 
-.catalog-flip-page--2 {
+.group:hover .catalog-flip-page--2,
+.group:focus-visible .catalog-flip-page--2 {
   animation-delay: -2.6s;
 }
 
-.catalog-flip-page--3 {
+.group:hover .catalog-flip-page--3,
+.group:focus-visible .catalog-flip-page--3 {
   animation-delay: -1.3s;
+}
+
+/* Search Icon: Figure-8 Scanning Sweep + Zoom Pulse + Handle Tap */
+@keyframes searchFigureEightScan {
+  0% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  12.5% {
+    transform: translate(2.6px, -2px) scale(1.13);
+  }
+  25% {
+    transform: translate(0px, -3.2px) scale(1.14);
+  }
+  37.5% {
+    transform: translate(-2.6px, -2px) scale(1.12);
+  }
+  50% {
+    transform: translate(0px, 0px) scale(1.1);
+  }
+  62.5% {
+    transform: translate(2.4px, 2px) scale(1.13);
+  }
+  75% {
+    transform: translate(0px, 3px) scale(1.11);
+  }
+  87.5% {
+    transform: translate(-2.4px, 2px) scale(1.06);
+  }
+  100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+}
+
+@keyframes searchHandleTapTilt {
+  0% {
+    transform: rotate(0deg);
+  }
+  18% {
+    transform: rotate(-8deg);
+  }
+  40% {
+    transform: rotate(6deg);
+  }
+  62% {
+    transform: rotate(-5deg);
+  }
+  82% {
+    transform: rotate(2.5deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.search-handle-tap-group {
+  transform-box: view-box;
+  transform-origin: 78% 78%;
+}
+
+.group:hover .search-scan-group,
+.group:focus-visible .search-scan-group,
+.gold-nav-icon-wrap[data-tapped='true'] .search-scan-group {
+  animation: searchFigureEightScan 1.15s cubic-bezier(0.37, 0, 0.63, 1) forwards;
+}
+
+.group:hover .search-handle-tap-group,
+.group:focus-visible .search-handle-tap-group,
+.gold-nav-icon-wrap[data-tapped='true'] .search-handle-tap-group {
+  animation: searchHandleTapTilt 0.95s ease-in-out forwards;
+}
+
+/* Try On Camera Icon: Quick Shutter Press + Aperture Focus + Star Twinkle */
+@keyframes cameraShutterPress {
+  0% {
+    transform: translateY(0px);
+  }
+  22% {
+    transform: translateY(4px);
+  }
+  44% {
+    transform: translateY(-0.8px);
+  }
+  65% {
+    transform: translateY(0px);
+  }
+  100% {
+    transform: translateY(0px);
+  }
+}
+
+@keyframes cameraApertureFocus {
+  0% {
+    transform: scale(1);
+  }
+  24% {
+    transform: scale(0.8);
+  }
+  52% {
+    transform: scale(1.09);
+  }
+  74% {
+    transform: scale(0.95);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cameraSparkleTwinkle {
+  0% {
+    transform: scale(1) rotate(0deg);
+  }
+  26% {
+    transform: scale(1.42) rotate(24deg);
+  }
+  52% {
+    transform: scale(0.92) rotate(-8deg);
+  }
+  75% {
+    transform: scale(1.16) rotate(10deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.camera-sparkle-star {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.group:hover .camera-press-group,
+.group:focus-visible .camera-press-group,
+.gold-nav-icon-wrap[data-tapped='true'] .camera-press-group {
+  animation: cameraShutterPress 0.72s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.group:hover .camera-aperture-ring,
+.group:focus-visible .camera-aperture-ring,
+.gold-nav-icon-wrap[data-tapped='true'] .camera-aperture-ring {
+  animation: cameraApertureFocus 0.85s ease-in-out forwards;
+}
+
+.group:hover .camera-sparkle-star,
+.group:focus-visible .camera-sparkle-star,
+.gold-nav-icon-wrap[data-tapped='true'] .camera-sparkle-star {
+  animation: cameraSparkleTwinkle 0.8s ease-out forwards;
+}
+
+/* Women's Icon (Hover-Only): Jewelry Sparkle + Warm Hair Shimmer + Gentle Lift & Rose-Gold Halo */
+.womens-icon-img {
+  filter: drop-shadow(0 0 4px rgba(212, 175, 99, 0.25));
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), filter 280ms ease;
+}
+
+.womens-icon-wrap[data-active='true'] .womens-icon-img {
+  filter: drop-shadow(0 0 7px rgba(244, 184, 134, 0.45));
+}
+
+.group:hover .womens-icon-img,
+.group:focus-visible .womens-icon-img {
+  transform: scale(1.06) translateY(-1px);
+  filter: drop-shadow(0 0 7px rgba(244, 178, 128, 0.65))
+    drop-shadow(0 0 14px rgba(232, 168, 96, 0.45));
+}
+
+.womens-hover-overlay {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.group:hover .womens-hover-overlay,
+.group:focus-visible .womens-hover-overlay {
+  transform: scale(1.06) translateY(-1px);
+}
+
+@keyframes womensJewelryTwinkle {
+  0% {
+    transform: scale(0) rotate(-18deg);
+    opacity: 0;
+  }
+  26% {
+    transform: scale(1.25) rotate(12deg);
+    opacity: 1;
+  }
+  52% {
+    transform: scale(0.82) rotate(28deg);
+    opacity: 0.9;
+  }
+  76% {
+    transform: scale(1.08) rotate(42deg);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(0) rotate(56deg);
+    opacity: 0;
+  }
+}
+
+@keyframes womensHairWaveShimmer {
+  0% {
+    transform: translate(-38px, -28px) rotate(-12deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.95;
+  }
+  78% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(42px, 44px) rotate(-12deg);
+    opacity: 0;
+  }
+}
+
+.womens-pendant-sparkle,
+.womens-earring-glint {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.womens-hair-shimmer {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.group:hover .womens-pendant-sparkle,
+.group:focus-visible .womens-pendant-sparkle {
+  animation: womensJewelryTwinkle 0.85s ease-out forwards;
+}
+
+.group:hover .womens-earring-glint--left,
+.group:focus-visible .womens-earring-glint--left {
+  animation: womensJewelryTwinkle 0.65s ease-out 0.1s forwards;
+}
+
+.group:hover .womens-earring-glint--right,
+.group:focus-visible .womens-earring-glint--right {
+  animation: womensJewelryTwinkle 0.65s ease-out 0.2s forwards;
+}
+
+.group:hover .womens-hair-shimmer,
+.group:focus-visible .womens-hair-shimmer {
+  animation: womensHairWaveShimmer 1.05s cubic-bezier(0.37, 0, 0.63, 1) forwards;
+}
+
+/* Men's Icon (Hover-Only): Sharp Ring Snap + Crisp Collar Gleam + Top Hair Highlight Shift */
+@keyframes mensRingSnap {
+  0% {
+    transform: scale(1);
+  }
+  26% {
+    transform: scale(0.96);
+  }
+  58% {
+    transform: scale(1.075);
+  }
+  82% {
+    transform: scale(1.03);
+  }
+  100% {
+    transform: scale(1.04);
+  }
+}
+
+@keyframes mensCollarGleamSweep {
+  0% {
+    transform: translateX(-52px) skewX(-28deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(62px) skewX(-28deg);
+    opacity: 0;
+  }
+}
+
+@keyframes mensHairTopHighlight {
+  0% {
+    transform: translateX(-34px) skewX(-20deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.95;
+  }
+  75% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: translateX(42px) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.mens-icon-img {
+  filter: drop-shadow(0 0 4px rgba(212, 175, 99, 0.25));
+  transition: transform 200ms ease, filter 200ms ease;
+}
+
+.mens-icon-wrap[data-active='true'] .mens-icon-img {
+  filter: drop-shadow(0 0 7px rgba(255, 224, 66, 0.48));
+}
+
+.group:hover .mens-icon-img,
+.group:focus-visible .mens-icon-img {
+  animation: mensRingSnap 0.62s cubic-bezier(0.22, 1.4, 0.36, 1) forwards;
+  filter: drop-shadow(0 0 6px rgba(255, 224, 66, 0.88))
+    drop-shadow(0 0 13px rgba(255, 196, 36, 0.55));
+}
+
+.group:hover .mens-hover-overlay,
+.group:focus-visible .mens-hover-overlay {
+  animation: mensRingSnap 0.62s cubic-bezier(0.22, 1.4, 0.36, 1) forwards;
+}
+
+.mens-collar-gleam,
+.mens-hair-top-highlight {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.group:hover .mens-collar-gleam,
+.group:focus-visible .mens-collar-gleam {
+  animation: mensCollarGleamSweep 0.62s cubic-bezier(0.35, 0, 0.25, 1) forwards;
+}
+
+.group:hover .mens-hair-top-highlight,
+.group:focus-visible .mens-hair-top-highlight {
+  animation: mensHairTopHighlight 0.6s ease-out 0.42s forwards;
 }

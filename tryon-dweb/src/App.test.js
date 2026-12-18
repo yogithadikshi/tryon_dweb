@@ -148,7 +148,7 @@ test('renders DIKSHI header and loads live backend catalogue on port 5143', asyn
 
   expect(screen.getByText('DIKSHI')).toBeInTheDocument();
   const headerNav = screen.getByRole('navigation', { name: 'Primary' });
-  expect(within(headerNav).getByRole('button', { name: 'Live Studio' })).toBeInTheDocument();
+  expect(within(headerNav).queryByRole('button', { name: 'Live Studio' })).not.toBeInTheDocument();
   expect(within(headerNav).getByRole('button', { name: "Women's" })).toBeInTheDocument();
   expect(within(headerNav).getByRole('button', { name: "Men's" })).toBeInTheDocument();
   expect(within(headerNav).getByRole('button', { name: 'Catalog' })).toBeInTheDocument();
@@ -205,6 +205,9 @@ test('filters database jewellery live from header search bar and opens Catalog A
   await waitFor(() => {
     expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
   });
+
+  const searchButton = screen.getByRole('button', { name: 'Search' });
+  fireEvent.click(searchButton);
 
   const searchInput = screen.getByPlaceholderText(
     'Search jewellery (e.g., ring, necklace, earrings)'
