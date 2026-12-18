@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ALL_SUBCATEGORIES,
   AUDIENCE_CATEGORIES,
   getSubcategoriesForAudience,
 } from '../data/jewellery';
@@ -14,12 +15,26 @@ export default function CategoryFilter({
   audienceOptions = AUDIENCE_CATEGORIES,
   subcategoriesByAudience = null,
   metalOptions = [],
+  includeAllAudience = false,
   compact = false,
 }) {
-  const options =
+  const baseOptions =
     audienceOptions && audienceOptions.length > 0
       ? audienceOptions
       : AUDIENCE_CATEGORIES;
+
+  const options = includeAllAudience
+    ? [
+        {
+          id: 'all',
+          label: 'All Collections',
+          subcategories:
+            (subcategoriesByAudience && subcategoriesByAudience.all) ||
+            ALL_SUBCATEGORIES,
+        },
+        ...baseOptions,
+      ]
+    : baseOptions;
 
   const currentAudience =
     options.find((a) => a.id === selectedAudience) || options[0];
@@ -31,7 +46,7 @@ export default function CategoryFilter({
 
   return (
     <div className={compact ? 'space-y-2.5' : 'space-y-3'}>
-      {/* Audience Tabs: Women's | Men's */}
+      {/* Audience Tabs: All Collections (optional) | Women's | Men's */}
       <div className="inline-flex flex-wrap rounded-full bg-[#050F21] p-1 border border-white/10">
         {options.map((aud) => {
           const isActive = aud.id === currentAudience.id;

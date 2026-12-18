@@ -3,26 +3,25 @@ const analysisCache = new Map();
 function getDefaultMetalHex(metalType = '') {
   const m = metalType.toLowerCase();
   if (m.includes('rose')) return '#E8AC96';
-  if (
-    m.includes('silver') ||
-    m.includes('platinum') ||
-    m.includes('white')
-  ) {
-    return '#ECEFF4';
+  if (m.includes('silver') || m.includes('platinum') || m.includes('white')) {
+    return '#EAEFF6';
   }
-  // If explicitly labeled 22k/24k gold, warm 22k gold; otherwise crisp 18k gold
   if (m.includes('22') || m.includes('24')) return '#F2C15A';
   return '#ECC163';
 }
 
-function detectGemHex(gemCounts) {
-  if (!gemCounts) return '#F7FAFF';
+function detectGemHex(gemCounts, name = '', metalType = '') {
+  const text = `${name} ${metalType}`.toLowerCase();
+  if (text.includes('ruby')) return '#C92B44';
+  if (text.includes('emerald')) return '#22A860';
+  if (text.includes('sapphire')) return '#2B62C4';
+  if (text.includes('diamond')) return '#EDF3FC';
+  if (!gemCounts || gemCounts.total < 35) return '#EDF3FC';
   const { emerald, ruby, sapphire, total } = gemCounts;
-  if (total < 15) return '#F7FAFF';
-  if (emerald / total > 0.35) return '#2BA866';
-  if (ruby / total > 0.35) return '#C92B44';
-  if (sapphire / total > 0.35) return '#2B62C4';
-  return '#F7FAFF';
+  if (emerald / total > 0.4) return '#22A860';
+  if (ruby / total > 0.4 && !text.includes('gold') && !text.includes('diamond')) return '#C92B44';
+  if (sapphire / total > 0.4) return '#2B62C4';
+  return '#EDF3FC';
 }
 
 function detectStyle(name = '', metalType = '', description = '', visual = {}) {
@@ -61,14 +60,14 @@ function detectStyle(name = '', metalType = '', description = '', visual = {}) {
     return 'band';
   }
 
-  // Visual fallback from SQL PNG crown silhouette
-  if (visual.hasSplitVisual && visual.crownTallness > 1.18) {
-    return 'oval-solitaire-split';
-  }
-  if (visual.hasInfinityCrossVisual) {
+  // Visual classification directly from SQL ProductImages silhouette
+  if (visual.hasInfinityLoops) {
     return 'infinity-pave';
   }
-  if (text.includes('diamond') && visual.hasSideStones) {
+  if (visual.hasOvalSplitSilhouette) {
+    return 'oval-solitaire-split';
+  }
+  if (text.includes('diamond') && !text.includes('gold ring')) {
     return 'oval-solitaire-split';
   }
 
@@ -84,12 +83,26 @@ function rgbToHex(r, g, b) {
 }
 
 /**
+ * Checks whether a pixel belongs to foreground jewellery rather than transparent
+ * or pure-white studio background.
+ */
+function isForegroundPixel(data, idx, hasOpaqueWhiteBg) {
+  const a = data[idx + 3];
+  if (a < 180) return false;
+  if (!hasOpaqueWhiteBg) return true;
+  const r = data[idx];
+  const g = data[idx + 1];
+  const b = data[idx + 2];
+  return !(r > 243 && g > 243 && b > 243);
+}
+
+/**
  * Extracts physically accurate metal reflectance color, gemstone hue,
- * and structural crown silhouette cues directly from the SQL Server ProductImages asset.
+ * and structural design cues directly from the SQL Server ProductImages asset.
  */
 export async function analyzeRingProductAsset(piece) {
   const imageUrl = piece?.primaryImageUrl || piece?.images?.[0]?.url || null;
-  const cacheKey = `${piece?.id ?? ''}|${imageUrl ?? ''}|${piece?.name ?? ''}|${
+  const cacheKey = `v2|${piece?.id ?? ''}|${imageUrl ?? ''}|${piece?.name ?? ''}|${
     piece?.metal || piece?.metalType || ''
   }`;
 
@@ -101,9 +114,8 @@ export async function analyzeRingProductAsset(piece) {
   const descText = piece?.description || '';
   const fallback = {
     metalHex: getDefaultMetalHex(metalText),
-    gemHex: '#F7FAFF',
+    gemHex: '#EDF3FC',
     style: detectStyle(piece?.name, metalText, descText),
-    hasSideStones: false,
     crownAspect: 1.0,
   };
 
@@ -112,10 +124,15 @@ export async function analyzeRingProductAsset(piece) {
   }
 
   const promise = new Promise((resolve) => {
+    let objectUrl = null;
     const img = new Image();
     img.crossOrigin = 'anonymous';
 
-    img.onload = () => {
+    const analyzeLoadedImage = () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
+      }
       try {
         const w = Math.min(256, img.naturalWidth || 256);
         const h = Math.max(
@@ -133,6 +150,22 @@ export async function analyzeRingProductAsset(piece) {
         ctx.drawImage(img, 0, 0, w, h);
         const data = ctx.getImageData(0, 0, w, h).data;
 
+        // Detect opaque white studio background by checking corners
+        const corners = [
+          0,
+          (w - 1) * 4,
+          (h - 1) * w * 4,
+          ((h - 1) * w + (w - 1)) * 4,
+        ];
+        const whiteOpaqueCorners = corners.filter(
+          (ci) =>
+            data[ci + 3] > 240 &&
+            data[ci] > 243 &&
+            data[ci + 1] > 243 &&
+            data[ci + 2] > 243
+        ).length;
+        const hasOpaqueWhiteBg = whiteOpaqueCorners >= 3;
+
         let minX = w;
         let maxX = 0;
         let minY = h;
@@ -143,9 +176,6 @@ export async function analyzeRingProductAsset(piece) {
         let warmB = 0;
         let warmCount = 0;
 
-        let coolR = 0;
-        let coolG = 0;
-        let coolB = 0;
         let coolCount = 0;
 
         let gemTotal = 0;
@@ -156,8 +186,7 @@ export async function analyzeRingProductAsset(piece) {
         for (let y = 0; y < h; y++) {
           for (let x = 0; x < w; x++) {
             const idx = (y * w + x) * 4;
-            const a = data[idx + 3];
-            if (a < 180) continue;
+            if (!isForegroundPixel(data, idx, hasOpaqueWhiteBg)) continue;
 
             if (x < minX) minX = x;
             if (x > maxX) maxX = x;
@@ -176,150 +205,158 @@ export async function analyzeRingProductAsset(piece) {
               warmG += g;
               warmB += b;
               warmCount++;
-            } else if (maxC > 125 && chroma <= 28) {
-              coolR += r;
-              coolG += g;
-              coolB += b;
+            } else if (maxC > 110 && maxC < 245 && chroma <= 28) {
               coolCount++;
             }
 
-            if (chroma > 45 && y < h * 0.65) {
-              gemTotal++;
-              if (g > r + 25 && g > b + 20) emerald++;
-              else if (r > g + 35 && r > b + 35 && b < 110) ruby++;
-              else if (b > r + 35 && b > g + 20) sapphire++;
+            if (chroma > 55 && y < h * 0.72) {
+              if (g > r * 1.25 && g > b * 1.25) {
+                emerald++;
+                gemTotal++;
+              } else if (r > g * 1.48 && r > b * 1.85 && b < 95) {
+                ruby++;
+                gemTotal++;
+              } else if (b > r * 1.35 && b > g * 1.15) {
+                sapphire++;
+                gemTotal++;
+              }
             }
           }
         }
 
         const isCoolMetal = /silver|platinum|white/i.test(metalText);
-        const isWarmLabel = /gold|brass|rose/i.test(metalText);
-
         let metalHex = fallback.metalHex;
-        if (!isCoolMetal && (warmCount > 25 || isWarmLabel)) {
-          if (warmCount > 25) {
-            // Physically accurate gold albedo stays luminous under PBR metalness=0.96
-            const rawR = warmR / warmCount;
-            const rawG = warmG / warmCount;
-            const rawB = warmB / warmCount;
-            const lift = Math.max(1.08, 226 / Math.max(120, rawR));
-            metalHex = rgbToHex(
-              Math.min(246, rawR * lift),
-              Math.min(212, rawG * lift),
-              Math.min(165, rawB * Math.max(1.02, lift * 0.92))
-            );
-          }
-        } else if (coolCount > 25 || isCoolMetal) {
-          if (coolCount > 25) {
-            const rawR = coolR / coolCount;
-            const rawG = coolG / coolCount;
-            const rawB = coolB / coolCount;
-            const lift = Math.max(1.06, 232 / Math.max(140, rawG));
-            metalHex = rgbToHex(
-              Math.min(242, rawR * lift),
-              Math.min(245, rawG * lift),
-              Math.min(250, rawB * lift)
-            );
-          }
+        if (!isCoolMetal && warmCount > 25) {
+          const rawR = warmR / warmCount;
+          const rawG = warmG / warmCount;
+          const rawB = warmB / warmCount;
+          const lift = Math.max(1.08, 228 / Math.max(120, rawR));
+          metalHex = rgbToHex(
+            Math.min(246, rawR * lift),
+            Math.min(212, rawG * lift),
+            Math.min(165, rawB * Math.max(1.02, lift * 0.92))
+          );
+        } else if (isCoolMetal || coolCount > warmCount * 2) {
+          metalHex = '#EAEFF6';
         }
 
-        // Analyze upper crown silhouette cues for split-shank, oval crown, and side pavé
-        let hasSplitVisual = false;
-        let hasSideStones = false;
-        let hasInfinityCrossVisual = false;
+        let hasInfinityLoops = false;
+        let hasOvalSplitSilhouette = false;
         let crownAspect = 1.0;
 
-        if (maxX > minX + 12 && maxY > minY + 12) {
+        if (maxX > minX + 16 && maxY > minY + 16) {
           const bw = maxX - minX;
           const bh = maxY - minY;
-
-          // Sample bright neutral stone pixels across the upper shoulder band
-          let shoulderBrightLeft = 0;
-          let shoulderBrightCenter = 0;
-          let shoulderBrightRight = 0;
-          let upperHeightPixels = 0;
-          let centerColsCount = 0;
-
-          const topY = Math.round(minY + bh * 0.05);
-          const midY = Math.round(minY + bh * 0.44);
           const cx = Math.round(minX + bw * 0.5);
 
-          for (let x = minX; x <= maxX; x++) {
-            let colHits = 0;
-            for (let y = topY; y <= midY; y++) {
-              const idx = (y * w + x) * 4;
-              const a = data[idx + 3];
-              if (a < 180) continue;
-              const r = data[idx];
-              const g = data[idx + 1];
-              const b = data[idx + 2];
-              const maxC = Math.max(r, g, b);
-              const chroma = maxC - Math.min(r, g, b);
-              colHits++;
-              if (maxC > 165 && chroma < 38) {
-                if (x < cx - bw * 0.14 && x > cx - bw * 0.36) shoulderBrightLeft++;
-                else if (x > cx + bw * 0.14 && x < cx + bw * 0.36) shoulderBrightRight++;
-                else if (Math.abs(x - cx) <= bw * 0.12) shoulderBrightCenter++;
+          // Sample front center-crown region (vertically spanning middle of ring projection)
+          let centerFG = 0;
+          let leftHoleBG = 0;
+          let rightHoleBG = 0;
+          let leftSplitHits = 0;
+          let rightSplitHits = 0;
+
+          const scanTop = Math.round(minY + bh * 0.18);
+          const scanBot = Math.round(minY + bh * 0.78);
+          for (let y = scanTop; y <= scanBot; y++) {
+            const cIdx = (y * w + cx) * 4;
+            if (isForegroundPixel(data, cIdx, hasOpaqueWhiteBg)) centerFG++;
+
+            const lx = Math.round(cx - bw * 0.18);
+            const rx = Math.round(cx + bw * 0.18);
+            const lIdx = (y * w + lx) * 4;
+            const rIdx = (y * w + rx) * 4;
+            if (!isForegroundPixel(data, lIdx, hasOpaqueWhiteBg)) leftHoleBG++;
+            else leftSplitHits++;
+            if (!isForegroundPixel(data, rIdx, hasOpaqueWhiteBg)) rightHoleBG++;
+            else rightSplitHits++;
+          }
+
+          const scanH = Math.max(1, scanBot - scanTop);
+          const centerFillRatio = centerFG / scanH;
+
+          // Topological figure-8 crossing check: horizontal scanlines across crown hit >= 3 FG segments
+          let multiLoopRows = 0;
+          const buckets = new Set();
+          for (let y = Math.round(minY + bh * 0.14); y <= Math.round(minY + bh * 0.68); y += 2) {
+            let segments = 0;
+            let inSeg = false;
+            for (let x = minX; x <= maxX; x++) {
+              const pIdx = (y * w + x) * 4;
+              const fg = isForegroundPixel(data, pIdx, hasOpaqueWhiteBg);
+              if (fg && !inSeg) {
+                segments++;
+                inSeg = true;
+              } else if (!fg && inSeg) {
+                inSeg = false;
+              }
+              if (fg && x % 2 === 0) {
+                const mx = Math.max(data[pIdx], data[pIdx + 1], data[pIdx + 2]);
+                const mn = Math.min(data[pIdx], data[pIdx + 1], data[pIdx + 2]);
+                if (mx > 170 && mx - mn < 26) {
+                  buckets.add(Math.floor(((x - minX) / Math.max(1, bw)) * 10));
+                }
               }
             }
-            if (Math.abs(x - cx) <= bw * 0.1 && colHits > 0) {
-              upperHeightPixels += colHits;
-              centerColsCount++;
-            }
+            if (segments >= 3) multiLoopRows++;
           }
 
-          if (centerColsCount > 0) {
-            const avgCenterH = upperHeightPixels / centerColsCount;
-            crownAspect = Math.max(0.85, Math.min(1.5, avgCenterH / Math.max(8, bw * 0.18)));
+          if (isCoolMetal && (multiLoopRows >= 5 || buckets.size >= 3)) {
+            hasInfinityLoops = true;
           }
 
-          // Detect dark hollow split opening inside upper shoulder arcs
-          const holeSampleY = Math.round(minY + bh * 0.28);
-          const holeLeftX = Math.round(cx - bw * 0.2);
-          const holeRightX = Math.round(cx + bw * 0.2);
-          const leftAlpha = data[(holeSampleY * w + holeLeftX) * 4 + 3] || 0;
-          const rightAlpha = data[(holeSampleY * w + holeRightX) * 4 + 3] || 0;
-          if (leftAlpha < 100 && rightAlpha < 100 && shoulderBrightCenter > 15) {
-            hasSplitVisual = true;
-          }
-
-          if (shoulderBrightLeft > 8 && shoulderBrightRight > 8 && shoulderBrightCenter > 14) {
-            hasSideStones = true;
-          }
-
-          // Wide band with strong symmetrical dual-rail glints -> infinity / pavé
+          // Oval split-shank solitaire: tall solid center oval diamond + open side splits + warm/white metal
           if (
-            isCoolMetal &&
-            shoulderBrightLeft > 16 &&
-            shoulderBrightRight > 16 &&
-            shoulderBrightCenter > 12 &&
-            bh > bw * 0.85
+            !isCoolMetal &&
+            centerFillRatio > 0.5 &&
+            leftHoleBG / scanH > 0.35 &&
+            rightHoleBG / scanH > 0.35 &&
+            leftSplitHits > 4 &&
+            rightSplitHits > 4
           ) {
-            hasInfinityCrossVisual = true;
+            hasOvalSplitSilhouette = true;
+            crownAspect = 1.38;
           }
         }
 
         const style = detectStyle(piece?.name, metalText, descText, {
-          hasSplitVisual,
-          hasSideStones,
-          hasInfinityCrossVisual,
-          crownTallness: crownAspect,
+          hasInfinityLoops,
+          hasOvalSplitSilhouette,
         });
 
         resolve({
           metalHex,
-          gemHex: detectGemHex({ emerald, ruby, sapphire, total: gemTotal }),
+          gemHex: detectGemHex({ emerald, ruby, sapphire, total: gemTotal }, piece?.name, metalText),
           style,
-          hasSideStones: hasSideStones || style === 'oval-solitaire-split',
-          crownAspect: style === 'oval-solitaire-split' ? Math.max(1.28, crownAspect) : 1.0,
+          crownAspect: style === 'oval-solitaire-split' ? Math.max(1.32, crownAspect) : 1.0,
         });
       } catch {
         resolve(fallback);
       }
     };
 
-    img.onerror = () => resolve(fallback);
-    img.src = imageUrl;
+    img.onload = analyzeLoadedImage;
+    img.onerror = () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
+      }
+      resolve(fallback);
+    };
+
+    if (typeof fetch === 'function' && typeof URL?.createObjectURL === 'function') {
+      fetch(imageUrl, { mode: 'cors', cache: 'no-store' })
+        .then((res) => (res.ok ? res.blob() : Promise.reject()))
+        .then((blob) => {
+          objectUrl = URL.createObjectURL(blob);
+          img.src = objectUrl;
+        })
+        .catch(() => {
+          img.src = imageUrl.includes('?') ? `${imageUrl}&cors=1` : `${imageUrl}?cors=1`;
+        });
+    } else {
+      img.src = imageUrl.includes('?') ? `${imageUrl}&cors=1` : `${imageUrl}?cors=1`;
+    }
   });
 
   analysisCache.set(cacheKey, promise);
