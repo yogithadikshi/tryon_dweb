@@ -103,6 +103,8 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   const [uploadActionMode, setUploadActionMode] = useState(null); // 'remove' | 'keep' | null
   const [brokenImageIds, setBrokenImageIds] = useState({});
   const uploadInputRef = useRef(null);
+  const editFormRef = useRef(null);
+  const imageDrawerRef = useRef(null);
 
   const formFilePreviews = useMemo(
     () =>
@@ -381,12 +383,18 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   };
 
   // --- ProductImages handlers ---
-  const openImageManager = async (product) => {
+  const openImageManager = async (product, { scroll = false } = {}) => {
     setImageManagerProduct(product);
+    setProductImages(Array.isArray(product?.images) ? product.images : []);
     setSelectedFiles([]);
     setBrokenImageIds({});
     if (uploadInputRef.current) {
       uploadInputRef.current.value = '';
+    }
+    if (scroll) {
+      setTimeout(() => {
+        imageDrawerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
     }
     try {
       const imgs = await productImagesApi.getByProduct(product.productId);
@@ -426,11 +434,12 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   };
 
   const handleSetPrimaryImage = async (imageId) => {
-    if (!imageManagerProduct) return;
+    const targetProductId = imageManagerProduct?.productId || editingProductId;
+    if (!targetProductId) return;
     setBusy(true);
     try {
-      await productImagesApi.setPrimary(imageManagerProduct.productId, imageId);
-      const imgs = await productImagesApi.getByProduct(imageManagerProduct.productId);
+      await productImagesApi.setPrimary(targetProductId, imageId);
+      const imgs = await productImagesApi.getByProduct(targetProductId);
       setProductImages(imgs || []);
       showSuccess('Primary product image updated.');
       await refreshAll();
@@ -442,11 +451,12 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   };
 
   const handleDeleteImage = async (imageId) => {
-    if (!imageManagerProduct) return;
+    const targetProductId = imageManagerProduct?.productId || editingProductId;
+    if (!targetProductId) return;
     setBusy(true);
     try {
-      await productImagesApi.remove(imageManagerProduct.productId, imageId);
-      const imgs = await productImagesApi.getByProduct(imageManagerProduct.productId);
+      await productImagesApi.remove(targetProductId, imageId);
+      const imgs = await productImagesApi.getByProduct(targetProductId);
       setProductImages(imgs || []);
       showSuccess('Product image removed.');
       await refreshAll();
@@ -643,6 +653,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Product Create / Edit Form */}
           <form
+            ref={editFormRef}
             noValidate
             onSubmit={handleProductSubmit}
             className="lg:col-span-4 rounded-2xl bg-[#091933] text-white p-5 border border-white/10 shadow-lg space-y-3.5 h-fit"
@@ -804,6 +815,86 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                   </button>
                 </div>
               </div>
+
+              {editingProductId && (
+                <div className="space-y-2 pb-1">
+                  <p className="text-[11px] font-semibold text-gold-300">
+                    Existing Product Images ({productImages.length})
+                  </p>
+                  {productImages.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">
+                      No uploaded images yet. Select file(s) below and click Update Product.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {productImages.map((img, idx) => {
+                        const isBroken = Boolean(brokenImageIds[img.imageId]);
+                        return (
+                          <div
+                            key={img.imageId}
+                            className={`rounded-xl p-2 border ${
+                              img.isPrimary
+                                ? 'border-gold-300 bg-[#102A52]'
+                                : 'border-white/15 bg-white/[0.03]'
+                            }`}
+                          >
+                            <div className="h-24 rounded-lg bg-[#091933] flex items-center justify-center overflow-hidden p-1.5">
+                              {isBroken ? (
+                                <span className="text-[10px] text-amber-200 text-center">
+                                  Image missing
+                                </span>
+                              ) : (
+                                <img
+                                  src={resolveImageUrl(img.imagePath)}
+                                  alt={productForm.productName || 'Product'}
+                                  onError={() =>
+                                    setBrokenImageIds((prev) => ({
+                                      ...prev,
+                                      [img.imageId]: true,
+                                    }))
+                                  }
+                                  style={{
+                                    filter: 'brightness(1.14) contrast(1.10) saturate(1.12)',
+                                  }}
+                                  className="w-full h-full object-contain"
+                                />
+                              )}
+                            </div>
+                            <p className="text-[10px] text-gold-300 font-semibold mt-1 truncate">
+                              {getViewLabel(idx)}
+                            </p>
+                            <div className="flex items-center justify-between gap-1 mt-1">
+                              {img.isPrimary ? (
+                                <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-gold-400 text-[#091933] font-bold">
+                                  Primary
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleSetPrimaryImage(img.imageId)}
+                                  className="text-[10px] text-gold-200 underline disabled:opacity-50"
+                                >
+                                  Make Primary
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleDeleteImage(img.imageId)}
+                                className="text-[10px] text-rose-300 hover:underline disabled:opacity-50"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <input
                 ref={formUploadInputRef}
                 type="file"
@@ -991,9 +1082,14 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                       key={p.productId}
                       className="py-3.5 flex flex-wrap items-center justify-between gap-3"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-12 h-12 rounded-xl bg-[#091933] border border-[#E2D6BE] flex items-center justify-center shrink-0 overflow-hidden">
-                          <JewelleryVisual piece={visualPiece} className="w-10 h-10" />
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-20 h-20 sm:w-24 sm:h-24 p-1.5 rounded-xl bg-[#091933] border border-[#E2D6BE] flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
+                          <JewelleryVisual
+                            piece={visualPiece}
+                            enhanceClarity
+                            tightCrop
+                            className="w-full h-full"
+                          />
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -1020,7 +1116,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                         </button>
                         <button
                           type="button"
-                          onClick={() => openImageManager(p)}
+                          onClick={() => openImageManager(p, { scroll: true })}
                           className="rounded-full px-3 py-1 text-xs font-medium bg-ivory-200 text-[#091933]"
                         >
                           Images
@@ -1043,6 +1139,10 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                               description: p.description || '',
                             });
                             openImageManager(p);
+                            editFormRef.current?.scrollIntoView?.({
+                              behavior: 'smooth',
+                              block: 'start',
+                            });
                           }}
                           className="rounded-full px-3 py-1 text-xs font-medium border border-slate-300"
                         >
@@ -1101,7 +1201,10 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
 
             {/* Product Images Manager Panel */}
             {imageManagerProduct && (
-              <div className="rounded-2xl bg-[#091933] text-white p-5 border border-white/10 shadow-lg space-y-4">
+              <div
+                ref={imageDrawerRef}
+                className="rounded-2xl bg-[#091933] text-white p-5 border border-white/10 shadow-lg space-y-4"
+              >
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-[11px] uppercase tracking-[0.16em] text-gold-300">
@@ -1203,7 +1306,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                             : 'bg-white/[0.04] border-white/10'
                         }`}
                       >
-                        <div className="h-24 rounded-lg bg-[#050F21] flex items-center justify-center overflow-hidden mb-2 px-2 text-center">
+                        <div className="h-32 sm:h-36 rounded-lg bg-[#050F21] flex items-center justify-center overflow-hidden mb-2 p-2 text-center">
                           {isBroken ? (
                             <span className="text-[10px] text-amber-200">
                               Image file missing on server
@@ -1215,7 +1318,10 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                               onError={() =>
                                 setBrokenImageIds((prev) => ({ ...prev, [img.imageId]: true }))
                               }
-                              className="max-h-full max-w-full object-contain"
+                              style={{
+                                filter: 'brightness(1.14) contrast(1.10) saturate(1.12)',
+                              }}
+                              className="w-full h-full object-contain"
                             />
                           )}
                         </div>

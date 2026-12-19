@@ -628,12 +628,17 @@ function finalizeStudCenteredEarring(canvas) {
 
   const fgW = maxX - minX + 1;
   const fgH = maxY - minY + 1;
+  const isCompactStud = fgH <= fgW * 1.28;
 
-  // Measure horizontal centroid of the top stud/hook (~top 16%) so the earring hangs straight from the earlobe
-  const hookEndY = Math.min(maxY, minY + Math.max(3, Math.floor(fgH * 0.16)));
+  // Compact studs attach at their center post; drop/jhumka earrings attach at the top stud/hook (~16%)
+  const bandStartY = isCompactStud ? minY + Math.floor(fgH * 0.18) : minY;
+  const bandEndY = isCompactStud
+    ? maxY - Math.floor(fgH * 0.18)
+    : Math.min(maxY, minY + Math.max(3, Math.floor(fgH * 0.16)));
+
   let hookSumX = 0;
   let hookWeight = 0;
-  for (let y = minY; y <= hookEndY; y++) {
+  for (let y = bandStartY; y <= bandEndY; y++) {
     const off = y * w * 4;
     for (let x = minX; x <= maxX; x++) {
       const alpha = data[off + x * 4 + 3];
@@ -644,8 +649,10 @@ function finalizeStudCenteredEarring(canvas) {
     }
   }
   const hookX = hookWeight > 0 ? hookSumX / hookWeight : (minX + maxX) * 0.5;
-  const padX = Math.max(2, Math.round(fgW * 0.08));
-  const halfOutW = Math.max(hookX - minX, maxX - hookX) + padX;
+  const padX = Math.max(2, Math.round(fgW * (isCompactStud ? 0.04 : 0.08)));
+  const halfOutW = isCompactStud
+    ? fgW * 0.5 + padX
+    : Math.max(hookX - minX, maxX - hookX) + padX;
   const outW = Math.max(1, Math.ceil(halfOutW * 2));
   const padTop = Math.max(1, Math.round(fgH * 0.025));
   const padBottom = Math.max(2, Math.round(fgH * 0.04));
@@ -657,10 +664,15 @@ function finalizeStudCenteredEarring(canvas) {
   const octx = outCanvas.getContext('2d');
   if (!octx) return null;
 
-  const drawX = Math.round(outW * 0.5 - hookX);
+  const drawX = isCompactStud ? padX - minX : Math.round(outW * 0.5 - hookX);
   const drawY = padTop - minY;
   octx.drawImage(canvas, drawX, drawY);
-  return outCanvas.toDataURL('image/png');
+  return {
+    url: outCanvas.toDataURL('image/png'),
+    aspect: outW / Math.max(1, outH),
+    anchorYRatio: isCompactStud ? 0.48 : 0.11,
+    isStud: isCompactStud,
+  };
 }
 
 function renderClusterToDataUrl(
@@ -852,7 +864,7 @@ export function splitEarringPairImage(imageUrl) {
                 )
               : null;
 
-          const leftUrl = renderClusterToDataUrl(
+          const leftRes = renderClusterToDataUrl(
             img,
             roi,
             w,
@@ -862,7 +874,7 @@ export function splitEarringPairImage(imageUrl) {
             0,
             fgInfo
           );
-          const rightUrl = renderClusterToDataUrl(
+          const rightRes = renderClusterToDataUrl(
             img,
             roi,
             w,
@@ -873,13 +885,19 @@ export function splitEarringPairImage(imageUrl) {
             fgInfo
           );
 
-          if (leftUrl && rightUrl) {
-            return { isPair: true, leftUrl, rightUrl };
+          if (leftRes?.url && rightRes?.url) {
+            return {
+              isPair: true,
+              leftUrl: leftRes.url,
+              rightUrl: rightRes.url,
+              leftMeta: leftRes,
+              rightMeta: rightRes,
+            };
           }
         }
 
         if (analysis.singleCluster) {
-          const singleUrl = renderClusterToDataUrl(
+          const singleRes = renderClusterToDataUrl(
             img,
             roi,
             w,
@@ -889,7 +907,11 @@ export function splitEarringPairImage(imageUrl) {
             0,
             fgInfo
           );
-          return { isPair: false, singleUrl: singleUrl || imageUrl };
+          return {
+            isPair: false,
+            singleUrl: singleRes?.url || imageUrl,
+            singleMeta: singleRes || null,
+          };
         }
 
         return { isPair: false, singleUrl: imageUrl };
@@ -904,5 +926,108 @@ export function splitEarringPairImage(imageUrl) {
     });
 
   earringSplitCache.set(imageUrl, promise);
+  return promise;
+}
+
+const trimCache = new Map();
+
+/**
+ * Crops excess transparent margins from a PNG product image so jewellery fills
+ * catalogue and admin thumbnails clearly instead of appearing tiny.
+ * Returns null if the image has no significant transparent border or cannot be read.
+ */
+export function trimTransparentMarginUrl(imageUrl) {
+  if (!imageUrl || typeof document === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (trimCache.has(imageUrl)) {
+    return trimCache.get(imageUrl);
+  }
+
+  const promise = loadCorsImage(imageUrl)
+    .then((img) => {
+      if (!img) {
+        trimCache.delete(imageUrl);
+        return null;
+      }
+      try {
+        const natW = img.naturalWidth || img.width;
+        const natH = img.naturalHeight || img.height;
+        if (!natW || !natH) return null;
+
+        const maxDim = 256;
+        const ratio = Math.min(1, maxDim / Math.max(natW, natH));
+        const w = Math.max(16, Math.round(natW * ratio));
+        const h = Math.max(16, Math.round(natH * ratio));
+
+        const scan = document.createElement('canvas');
+        scan.width = w;
+        scan.height = h;
+        const sctx = scan.getContext('2d');
+        if (!sctx) return null;
+
+        sctx.drawImage(img, 0, 0, w, h);
+        const { data } = sctx.getImageData(0, 0, w, h);
+
+        let hasAlpha = false;
+        let minX = w;
+        let maxX = -1;
+        let minY = h;
+        let maxY = -1;
+
+        for (let y = 0; y < h; y++) {
+          const row = y * w * 4;
+          for (let x = 0; x < w; x++) {
+            const a = data[row + x * 4 + 3];
+            if (a < 245) hasAlpha = true;
+            if (a > 18) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+
+        if (!hasAlpha || maxX < minX || maxY < minY) {
+          return imageUrl;
+        }
+
+        const spanW = maxX - minX + 1;
+        const spanH = maxY - minY + 1;
+        // Skip re-encoding if jewellery already fills >= 82% of both axes
+        if (spanW >= w * 0.82 && spanH >= h * 0.82) {
+          return imageUrl;
+        }
+
+        const scaleX = natW / w;
+        const scaleY = natH / h;
+        const sx0 = Math.max(0, Math.floor(minX * scaleX));
+        const sx1 = Math.min(natW - 1, Math.ceil((maxX + 1) * scaleX));
+        const sy0 = Math.max(0, Math.floor(minY * scaleY));
+        const sy1 = Math.min(natH - 1, Math.ceil((maxY + 1) * scaleY));
+
+        const cw = Math.max(1, sx1 - sx0 + 1);
+        const ch = Math.max(1, sy1 - sy0 + 1);
+        const pad = Math.max(4, Math.round(Math.max(cw, ch) * 0.05));
+        const rx = Math.max(0, sx0 - pad);
+        const ry = Math.max(0, sy0 - pad);
+        const rw = Math.min(natW - rx, cw + pad * 2);
+        const rh = Math.min(natH - ry, ch + pad * 2);
+
+        const out = document.createElement('canvas');
+        out.width = rw;
+        out.height = rh;
+        const octx = out.getContext('2d');
+        if (!octx) return imageUrl;
+        octx.drawImage(img, rx, ry, rw, rh, 0, 0, rw, rh);
+        return out.toDataURL('image/png');
+      } catch (_err) {
+        return imageUrl;
+      }
+    })
+    .catch(() => null);
+
+  trimCache.set(imageUrl, promise);
   return promise;
 }

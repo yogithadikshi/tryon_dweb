@@ -592,13 +592,9 @@ export function computeFaceAnchors(
       if (!isFacingEar) {
         return basePct * clamp(1 - absYaw / 0.2, 0, 1);
       }
-      const pinnaProjectionPx = faceHeightPx * 0.24 * absYaw;
+      const pinnaProjectionPx = faceHeightPx * 0.11 * absYaw;
       return basePct + (pinnaProjectionPx / safeBoxW) * 100;
     };
-
-    const absYaw = Math.abs(yawOffset);
-    const yawLobeDropPct =
-      absYaw > 0.08 ? faceHeight * 0.03 * clamp((absYaw - 0.08) / 0.32, 0, 1) : 0;
 
     const leftFacing = leftOutward * yawOffset < 0;
     const rightFacing = rightOutward * yawOffset < 0;
@@ -612,11 +608,7 @@ export function computeFaceAnchors(
         2,
         98
       ),
-      y: clamp(
-        leftCheek.y * 0.50 + leftJaw.y * 0.50 + (leftFacing ? yawLobeDropPct : 0),
-        6,
-        94
-      ),
+      y: clamp(leftCheek.y * 0.50 + leftJaw.y * 0.50, 6, 94),
       scale: earScale * (leftFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.14,
       rotateX: clamp(pitchDeg * 0.35, -5, 5),
@@ -632,11 +624,7 @@ export function computeFaceAnchors(
         2,
         98
       ),
-      y: clamp(
-        rightCheek.y * 0.50 + rightJaw.y * 0.50 + (rightFacing ? yawLobeDropPct : 0),
-        6,
-        94
-      ),
+      y: clamp(rightCheek.y * 0.50 + rightJaw.y * 0.50, 6, 94),
       scale: earScale * (rightFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.14,
       rotateX: clamp(pitchDeg * 0.35, -5, 5),

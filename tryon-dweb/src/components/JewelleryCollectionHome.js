@@ -160,6 +160,7 @@ export default function JewelleryCollectionHome({
                   <JewelleryVisual
                     piece={piece}
                     enhanceClarity
+                    tightCrop
                     className="w-full h-full max-w-[190px] max-h-[160px] transition-transform duration-300 group-hover:scale-105"
                   />
                 </div>

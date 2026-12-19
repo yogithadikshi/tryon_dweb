@@ -1,9 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import {
-  analyzeRingProductAsset,
-  prepareRingTextureSet,
-} from '../services/ringAssetAnalyzer';
+import { analyzeRingProductAsset } from '../services/ringAssetAnalyzer';
 
 /**
  * Generates an equirectangular studio + warm-skin reflection map so gold and silver
@@ -595,6 +592,8 @@ function buildTexturedRingMeshes(
 export default function RingTryOnCanvas({
   piece,
   ringPose,
+  ringView = 'front',
+  rawRingImage = false,
   hideWhenUntracked = false,
   manualOffset = { x: 0, y: 0 },
   scaleMultiplier = 1,
@@ -816,6 +815,7 @@ export default function RingTryOnCanvas({
       gemMat,
       coreMat,
       gemGeo,
+      productRingMat: null,
     };
 
     let rafId = null;
@@ -895,6 +895,14 @@ export default function RingTryOnCanvas({
 
         // Match scene lighting & tone exposure cleanly so metal & gems remain bright and crisp
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+        if (st.productRingMat) {
+          const lumGain = Math.min(1.10, Math.max(0.86, 0.84 + amb.luminance * 0.28));
+          st.productRingMat.color.setRGB(
+            lumGain * (0.94 + amb.r * 0.06),
+            lumGain * (0.94 + amb.g * 0.06),
+            lumGain * (0.94 + amb.b * 0.06)
+          );
+        }
         st.hemiLight.color.setRGB(
           0.72 + amb.r * 0.28,
           0.72 + amb.g * 0.28,
@@ -955,7 +963,9 @@ export default function RingTryOnCanvas({
     };
   }, []);
 
-  // Rebuild 3D ring design + materials from selected SQL Server ProductImages piece
+  // Rebuild 3D ring appearance from the selected SQL Server ProductImages piece
+  const activePieceImage =
+    piece?.primaryImageUrl || piece?.images?.[0]?.url || '';
   useEffect(() => {
     let cancelled = false;
 
@@ -963,14 +973,12 @@ export default function RingTryOnCanvas({
       const st = threeStateRef.current;
       if (!st || !piece) return;
 
-      const [appearance, textureSet] = await Promise.all([
-        analyzeRingProductAsset(piece),
-        prepareRingTextureSet(piece),
-      ]);
+      const appearance = await analyzeRingProductAsset(piece);
       if (cancelled || !threeStateRef.current) return;
 
       st.metalMat.color.set(appearance.metalHex);
       st.gemMat.color.set(appearance.gemHex);
+      st.gemShadowMesh.visible = appearance.style !== 'band';
 
       ringDisposablesRef.current.forEach((d) => d?.dispose?.());
       ringDisposablesRef.current = [];
@@ -1004,7 +1012,16 @@ export default function RingTryOnCanvas({
     return () => {
       cancelled = true;
     };
-  }, [piece]);
+  }, [
+    piece,
+    piece?.id,
+    activePieceImage,
+    piece?.name,
+    piece?.metal,
+    piece?.metalType,
+    ringView,
+    rawRingImage,
+  ]);
 
   return (
     <div
