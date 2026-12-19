@@ -553,6 +553,8 @@ test('clicking Try On on a homepage product card opens Live Studio with selected
   expect(within(fingerBar).getByRole('button', { name: 'Middle' })).toBeInTheDocument();
   expect(within(fingerBar).getByRole('button', { name: 'Pinky' })).toBeInTheDocument();
   expect(within(fingerBar).getByRole('button', { name: 'Thumb' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Front Side' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Back Side' })).toBeInTheDocument();
 });
 
 test('analyzeEarringColumns splits two-earring pair images and preserves single-earring images', () => {
@@ -909,6 +911,13 @@ test('CatalogAdmin Create Product validates missing fields, surfaces backend err
     // 5) Image Manager drawer offers both Remove BG and Don't Remove BG upload options
     expect(screen.getByRole('button', { name: /Upload & Remove BG/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Upload Original \(Don't Remove BG\)/i })).toBeInTheDocument();
+
+    // 6) Clicking Edit on a product row displays its existing images inside the Edit Product form
+    const editButtons = screen.getAllByRole('button', { name: 'Edit' });
+    fireEvent.click(editButtons[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Existing Product Images \(/i)).toBeInTheDocument();
+    });
   } finally {
     global.URL.createObjectURL = origCreateObjectUrl;
     global.URL.revokeObjectURL = origRevokeObjectUrl;

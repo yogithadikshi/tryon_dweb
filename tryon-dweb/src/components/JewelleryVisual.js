@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { resolveImageUrl } from '../services/api';
-import { splitEarringPairImage } from '../services/earringImageService';
+import {
+  splitEarringPairImage,
+  trimTransparentMarginUrl,
+} from '../services/earringImageService';
 import { splitMaangTikkaImage } from '../services/maangTikkaService';
 
 /**
@@ -17,6 +20,7 @@ export default function JewelleryVisual({
   earSide = null,
   foldMaangTikka = false,
   enhanceClarity = false,
+  tightCrop = false,
 }) {
   const candidateUrls = useMemo(() => {
     const raw = [
@@ -30,6 +34,7 @@ export default function JewelleryVisual({
   const [splitResult, setSplitResult] = useState(null);
   const [isSplitting, setIsSplitting] = useState(false);
   const [tikkaParts, setTikkaParts] = useState(null);
+  const [trimmedUrl, setTrimmedUrl] = useState(null);
   const candidateKey = `${piece?.id ?? ''}|${candidateUrls.join('|')}`;
 
   useEffect(() => {
@@ -79,23 +84,67 @@ export default function JewelleryVisual({
     };
   }, [activeUrl, foldMaangTikka]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setTrimmedUrl(null);
+
+    if (!tightCrop || singleEarring || foldMaangTikka || !activeUrl) {
+      return undefined;
+    }
+
+    trimTransparentMarginUrl(activeUrl).then((url) => {
+      if (!cancelled && url) {
+        setTrimmedUrl(url);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUrl, tightCrop, singleEarring, foldMaangTikka]);
+
   const resolvedImgUrl = useMemo(() => {
     if (!activeUrl) return null;
-    if (!singleEarring) return activeUrl;
+    if (!singleEarring) return trimmedUrl || activeUrl;
     if (isSplitting) return null;
     if (!splitResult) return activeUrl;
     if (splitResult.isPair) {
       return earSide === 'right' ? splitResult.rightUrl : splitResult.leftUrl;
     }
     return splitResult.singleUrl || activeUrl;
-  }, [activeUrl, singleEarring, isSplitting, splitResult, earSide]);
+  }, [activeUrl, trimmedUrl, singleEarring, isSplitting, splitResult, earSide]);
 
-  const clarityStyle = enhanceClarity
-    ? {
-        filter: 'brightness(1.16) contrast(1.13) saturate(1.15)',
-        imageRendering: '-webkit-optimize-contrast',
-      }
-    : undefined;
+  const activeEarringMeta = useMemo(() => {
+    if (!singleEarring || !splitResult) return null;
+    if (splitResult.isPair) {
+      return earSide === 'right' ? splitResult.rightMeta : splitResult.leftMeta;
+    }
+    return splitResult.singleMeta || null;
+  }, [singleEarring, splitResult, earSide]);
+
+  const clarityStyle = useMemo(() => {
+    const base = enhanceClarity
+      ? {
+          filter: 'brightness(1.16) contrast(1.13) saturate(1.15)',
+          imageRendering: '-webkit-optimize-contrast',
+        }
+      : {};
+
+    if (!singleEarring || !activeEarringMeta?.aspect) {
+      return Object.keys(base).length ? base : undefined;
+    }
+
+    // Align the earring's actual piercing post (center for studs, top stud for drops) with TryOnStudio's 9% ear anchor
+    const hFrac = Math.min(1, 1 / (1.5 * Math.max(0.35, activeEarringMeta.aspect)));
+    const postYFrac = hFrac * (activeEarringMeta.anchorYRatio ?? 0.11);
+    const shiftPct = (0.09 - postYFrac) * 100;
+    const studScale = activeEarringMeta.isStud ? 'scale(0.58) ' : '';
+    return {
+      ...base,
+      transformOrigin: '50% 9%',
+      transform: `${studScale}translateY(${shiftPct.toFixed(1)}%)`,
+    };
+  }, [enhanceClarity, singleEarring, activeEarringMeta]);
 
   if (foldMaangTikka && resolvedImgUrl) {
     if (tikkaParts) {

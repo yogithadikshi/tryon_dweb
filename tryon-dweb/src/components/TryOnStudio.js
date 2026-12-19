@@ -67,6 +67,7 @@ export default function TryOnStudio({
   );
   const [pieceAdjustments, setPieceAdjustments] = useState({});
   const [selectedFinger, setSelectedFinger] = useState('ring');
+  const [ringView, setRingView] = useState('front');
   const [trackingStatus, setTrackingStatus] = useState('Standby');
   const [trackedAnchorsByZone, setTrackedAnchorsByZone] = useState({});
   const [ringPose, setRingPose] = useState(null);
@@ -187,13 +188,17 @@ export default function TryOnStudio({
     [selectedPiece, pieceAdjustments]
   );
 
-  // Reset ring pose smoothing when switching fingers
+  // Reset ring pose smoothing when switching fingers or ring products
   useEffect(() => {
     smoothedRingPoseRef.current = null;
     if (wornRingPiece?.id) {
       updatePieceAdj(wornRingPiece.id, { manualOffset: { x: 0, y: 0 } });
     }
   }, [selectedFinger, wornRingPiece?.id]);
+
+  useEffect(() => {
+    setRingView('front');
+  }, [wornRingPiece?.id]);
 
   const handleToggleLayerPiece = (piece) => {
     if (!piece) return;
@@ -1025,10 +1030,15 @@ export default function TryOnStudio({
             {wornRingPiece && (() => {
               const ringAdj = getPieceAdj(wornRingPiece);
               const ringVisual = getEffectivePiece(wornRingPiece);
+              const hasBackOrSideUpload =
+                Boolean(ringAdj.activeImageUrl) &&
+                ringAdj.activeImageUrl !== wornRingPiece.primaryImageUrl;
               return (
                 <RingTryOnCanvas
                   piece={ringVisual}
                   ringPose={autoTrack ? ringPose : null}
+                  ringView={ringView}
+                  rawRingImage={hasBackOrSideUpload}
                   hideWhenUntracked={autoTrack && activeMode !== 'preview'}
                   manualOffset={ringAdj.manualOffset}
                   scaleMultiplier={ringAdj.scaleMultiplier}
@@ -1164,13 +1174,18 @@ export default function TryOnStudio({
               <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 mr-1 shrink-0">
                 Angles:
               </span>
-              {selectedPiece.images.map((img) => {
+              {selectedPiece.images.map((img, idx) => {
                 const active = (activeImageUrl || selectedPiece.primaryImageUrl) === img.url;
                 return (
                   <button
                     key={img.imageId}
                     type="button"
-                    onClick={() => updatePieceAdj(selectedPiece?.id, { activeImageUrl: img.url })}
+                    onClick={() => {
+                      updatePieceAdj(selectedPiece?.id, { activeImageUrl: img.url });
+                      if (getPieceZone(selectedPiece) === 'ring') {
+                        setRingView(idx === 0 ? 'front' : 'back');
+                      }
+                    }}
                     className={`w-12 h-12 rounded-lg overflow-hidden border transition shrink-0 bg-[#091933] ${
                       active ? 'border-gold-400 ring-2 ring-gold-300/40' : 'border-slate-300/50 opacity-80 hover:opacity-100'
                     }`}
@@ -1241,30 +1256,72 @@ export default function TryOnStudio({
           {/* Fit Controls */}
           <div className="mt-3 rounded-2xl bg-[#091933] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-4 border border-white/10">
             {wornRingPiece && (
-              <div className="flex flex-wrap items-center gap-1.5 w-full pb-3 border-b border-white/10">
-                <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 mr-1.5 font-semibold">
-                  Finger:
-                </span>
-                {FINGER_OPTIONS.map((f) => {
-                  const isActive = selectedFinger === f.id;
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedFinger(f.id);
-                        onSelectPiece?.(wornRingPiece);
-                      }}
-                      className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
-                        isActive
-                          ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
-                          : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
-                      }`}
-                    >
-                      <span className="relative z-10">{f.label}</span>
-                    </button>
-                  );
-                })}
+              <div className="flex flex-wrap items-center justify-between gap-2 w-full pb-3 border-b border-white/10">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 mr-1.5 font-semibold">
+                    Finger:
+                  </span>
+                  {FINGER_OPTIONS.map((f) => {
+                    const isActive = selectedFinger === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedFinger(f.id);
+                          onSelectPiece?.(wornRingPiece);
+                        }}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
+                          isActive
+                            ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                            : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                        }`}
+                      >
+                        <span className="relative z-10">{f.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 mr-1 font-semibold">
+                    View:
+                  </span>
+                  {[
+                    { id: 'front', label: 'Front Side' },
+                    { id: 'back', label: 'Back Side' },
+                  ].map((v) => {
+                    const active = ringView === v.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => {
+                          setRingView(v.id);
+                          onSelectPiece?.(wornRingPiece);
+                          if (v.id === 'front') {
+                            updatePieceAdj(wornRingPiece.id, {
+                              activeImageUrl: wornRingPiece.primaryImageUrl || null,
+                            });
+                          } else if (wornRingPiece.images?.length > 1) {
+                            const backImg =
+                              wornRingPiece.images[wornRingPiece.images.length - 1];
+                            updatePieceAdj(wornRingPiece.id, {
+                              activeImageUrl: backImg?.url || wornRingPiece.primaryImageUrl,
+                            });
+                          }
+                        }}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
+                          active
+                            ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                            : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                        }`}
+                      >
+                        <span className="relative z-10">{v.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

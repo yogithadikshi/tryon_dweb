@@ -1,6 +1,54 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { analyzeRingProductAsset } from '../services/ringAssetAnalyzer';
+import {
+  analyzeRingProductAsset,
+  prepareRingProductTexture,
+} from '../services/ringAssetAnalyzer';
+
+/**
+ * Generates a 3D finger-wrapping curved shell geometry for the actual uploaded
+ * ring product image so its front design keeps exact photographic detail while
+ * curving naturally around the 3D finger and occluder.
+ */
+function createCurvedRingWrapGeometry(aspect = 2.0, segX = 44, segY = 12) {
+  const halfSpanX = 1.07;
+  const ringHeight = Math.min(1.95, Math.max(0.42, (halfSpanX * 2) / Math.max(0.65, aspect)));
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let iy = 0; iy <= segY; iy++) {
+    const v = iy / segY;
+    const y = (v - 0.5) * ringHeight;
+    for (let ix = 0; ix <= segX; ix++) {
+      const u = ix / segX;
+      const normX = u * 2 - 1;
+      const x = normX * halfSpanX;
+      const arcZ = Math.sqrt(Math.max(0, 1 - normX * normX));
+      const z = arcZ * 0.95 - 0.08;
+      positions.push(x, y, z);
+      uvs.push(u, v);
+    }
+  }
+
+  const rowStride = segX + 1;
+  for (let iy = 0; iy < segY; iy++) {
+    for (let ix = 0; ix < segX; ix++) {
+      const a = iy * rowStride + ix;
+      const b = a + 1;
+      const c = a + rowStride;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
 
 /**
  * Generates an equirectangular studio + warm-skin reflection map so gold and silver
@@ -460,6 +508,8 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
 export default function RingTryOnCanvas({
   piece,
   ringPose,
+  ringView = 'front',
+  rawRingImage = false,
   hideWhenUntracked = false,
   manualOffset = { x: 0, y: 0 },
   scaleMultiplier = 1,
@@ -681,6 +731,7 @@ export default function RingTryOnCanvas({
       gemMat,
       coreMat,
       gemGeo,
+      productRingMat: null,
     };
 
     let rafId = null;
@@ -760,6 +811,14 @@ export default function RingTryOnCanvas({
 
         // Match scene lighting & tone exposure cleanly so metal & gems remain bright and crisp
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+        if (st.productRingMat) {
+          const lumGain = Math.min(1.10, Math.max(0.86, 0.84 + amb.luminance * 0.28));
+          st.productRingMat.color.setRGB(
+            lumGain * (0.94 + amb.r * 0.06),
+            lumGain * (0.94 + amb.g * 0.06),
+            lumGain * (0.94 + amb.b * 0.06)
+          );
+        }
         st.hemiLight.color.setRGB(
           0.72 + amb.r * 0.28,
           0.72 + amb.g * 0.28,
@@ -820,7 +879,9 @@ export default function RingTryOnCanvas({
     };
   }, []);
 
-  // Rebuild 3D ring design + materials from selected SQL Server ProductImages piece
+  // Rebuild 3D ring appearance from the selected SQL Server ProductImages piece
+  const activePieceImage =
+    piece?.primaryImageUrl || piece?.images?.[0]?.url || '';
   useEffect(() => {
     let cancelled = false;
 
@@ -828,15 +889,50 @@ export default function RingTryOnCanvas({
       const st = threeStateRef.current;
       if (!st || !piece) return;
 
+      const productTex = await prepareRingProductTexture(piece, {
+        ringView,
+        rawImage: rawRingImage,
+      });
+      if (cancelled || !threeStateRef.current) return;
+
+      ringDisposablesRef.current.forEach((d) => d?.dispose?.());
+      ringDisposablesRef.current = [];
+      st.productRingMat = null;
+
+      if (productTex?.canvas) {
+        st.ringGroup.clear();
+        const tex = new THREE.CanvasTexture(productTex.canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        tex.needsUpdate = true;
+
+        const wrapGeo = createCurvedRingWrapGeometry(productTex.aspect);
+        const wrapMat = new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.03,
+          side: THREE.DoubleSide,
+          depthTest: true,
+          depthWrite: true,
+          toneMapped: false,
+        });
+        const wrapMesh = new THREE.Mesh(wrapGeo, wrapMat);
+        wrapMesh.renderOrder = 3;
+        st.ringGroup.add(wrapMesh);
+        st.productRingMat = wrapMat;
+        st.gemShadowMesh.visible = true;
+
+        ringDisposablesRef.current.push(tex, wrapGeo, wrapMat);
+        return;
+      }
+
+      // Fallback procedural 3D ring only when the product has no loadable image
       const appearance = await analyzeRingProductAsset(piece);
       if (cancelled || !threeStateRef.current) return;
 
       st.metalMat.color.set(appearance.metalHex);
       st.gemMat.color.set(appearance.gemHex);
       st.gemShadowMesh.visible = appearance.style !== 'band';
-
-      ringDisposablesRef.current.forEach((d) => d?.dispose?.());
-      ringDisposablesRef.current = [];
 
       buildRingStyleMeshes(
         st.ringGroup,
@@ -856,7 +952,16 @@ export default function RingTryOnCanvas({
     return () => {
       cancelled = true;
     };
-  }, [piece]);
+  }, [
+    piece,
+    piece?.id,
+    activePieceImage,
+    piece?.name,
+    piece?.metal,
+    piece?.metalType,
+    ringView,
+    rawRingImage,
+  ]);
 
   return (
     <div
