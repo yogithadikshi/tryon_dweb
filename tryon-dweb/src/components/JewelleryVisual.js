@@ -149,7 +149,7 @@ export default function JewelleryVisual({
   if (foldMaangTikka && resolvedImgUrl) {
     if (tikkaParts) {
       const chainPct = Math.round(
-        Math.min(135, Math.max(55, (tikkaParts.chainHeightRatio / tikkaParts.pendantHeightRatio) * 100))
+        Math.min(115, Math.max(55, (tikkaParts.chainHeightRatio / tikkaParts.pendantHeightRatio) * 100))
       );
       const chainWidthPct = Math.round(
         Math.min(100, Math.max(18, tikkaParts.chainWidthRatio * 100))
@@ -165,14 +165,14 @@ export default function JewelleryVisual({
               ...clarityStyle,
               height: `${chainPct}%`,
               width: `${chainWidthPct}%`,
-              bottom: '97%',
+              bottom: '88%',
               left: '50%',
               transformOrigin: 'bottom center',
-              transform: 'translateX(-50%) perspective(140px) rotateX(64deg) scaleY(0.52)',
+              transform: 'translateX(-50%) perspective(140px) rotateX(64deg) scaleY(0.46)',
               WebkitMaskImage:
-                'linear-gradient(to top, rgba(0,0,0,1) 42%, rgba(0,0,0,0.72) 72%, rgba(0,0,0,0) 100%)',
+                'linear-gradient(to top, rgba(0,0,0,0.94) 16%, rgba(0,0,0,0.52) 50%, rgba(0,0,0,0) 100%)',
               maskImage:
-                'linear-gradient(to top, rgba(0,0,0,1) 42%, rgba(0,0,0,0.72) 72%, rgba(0,0,0,0) 100%)',
+                'linear-gradient(to top, rgba(0,0,0,0.94) 16%, rgba(0,0,0,0.52) 50%, rgba(0,0,0,0) 100%)',
             }}
             className="absolute object-contain object-bottom pointer-events-none select-none"
           />
@@ -184,8 +184,11 @@ export default function JewelleryVisual({
               setFailedCount((prev) => prev + 1);
             }}
             draggable={false}
-            style={clarityStyle}
-            className="w-full h-full object-contain object-top select-none"
+            style={{
+              ...clarityStyle,
+              transform: 'translateY(10%)',
+            }}
+            className="w-full h-[82%] object-contain object-top select-none"
           />
         </div>
       );
@@ -220,7 +223,10 @@ export default function JewelleryVisual({
             setFailedCount((prev) => prev + 1);
           }}
           draggable={false}
-          style={{ ...clarityStyle, clipPath: 'inset(52% 0 0 0)' }}
+          style={{
+            ...clarityStyle,
+            clipPath: 'inset(52% 0 0 0)',
+          }}
           className="w-full h-full object-contain object-top select-none"
         />
       </div>

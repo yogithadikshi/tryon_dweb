@@ -189,10 +189,21 @@ test('renders DIKSHI header, shows jewellery collection catalogue on homepage, a
   expect(screen.getByText('Silver Ring')).toBeInTheDocument();
   expect(screen.getByText('Mens Gold Chain')).toBeInTheDocument();
 
-  // Header Try On icon opens full-screen Mirror Studio, and DIKSHI logo returns to homepage collection
+  // Header Try On icon opens full-screen Mirror Studio with no jewel worn until manually clicked
   const headerBanner = screen.getByRole('banner');
   fireEvent.click(within(headerBanner).getByRole('button', { name: 'Try On' }));
   expect(screen.getByText(/Mirror Studio/i)).toBeInTheDocument();
+  expect(
+    screen.getByText(/Select a piece from Collection Pieces to try on/i)
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Wearing \(/i)).not.toBeInTheDocument();
+
+  // Manually clicking Traditional Gold Necklace inside Collection Pieces applies it, and Remove clears it
+  fireEvent.click(screen.getByRole('button', { name: /Layer Traditional Gold Necklace onto look/i }));
+  expect(screen.getByText(/Wearing \(1\):/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Traditional Gold Necklace' }));
+  expect(screen.queryByText(/Wearing \(/i)).not.toBeInTheDocument();
+
   fireEvent.click(screen.getByRole('button', { name: /Exit Mirror/i }));
   fireEvent.click(within(headerBanner).getByRole('button', { name: /DIKSHI/i }));
   expect(screen.getByLabelText('Jewellery Collection Catalogue')).toBeInTheDocument();

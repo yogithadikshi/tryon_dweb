@@ -204,9 +204,7 @@ export default function TryOnStudio({
     if (!piece) return;
     const alreadyWorn = wornPieces.some((p) => p.id === piece.id);
     if (alreadyWorn) {
-      if (wornPieces.length > 1) {
-        handleRemoveWornPiece(piece);
-      }
+      handleRemoveWornPiece(piece);
       return;
     }
     if (!multiWear) {
@@ -225,13 +223,11 @@ export default function TryOnStudio({
   const handleRemoveWornPiece = (pieceToRemove) => {
     if (!pieceToRemove) return;
     const zoneRemoved = getPieceZone(pieceToRemove);
-    setWornPieces((prev) => {
-      const remaining = prev.filter((p) => p.id !== pieceToRemove.id);
-      if (selectedPiece?.id === pieceToRemove.id && remaining.length > 0) {
-        onSelectPiece?.(remaining[0]);
-      }
-      return remaining;
-    });
+    const remaining = wornPieces.filter((p) => p.id !== pieceToRemove.id);
+    setWornPieces(remaining);
+    if (selectedPiece?.id === pieceToRemove.id) {
+      onSelectPiece?.(remaining[0] || null);
+    }
     if (zoneRemoved === 'ring') {
       smoothedRingPoseRef.current = null;
       setRingPose(null);
@@ -1109,7 +1105,7 @@ export default function TryOnStudio({
                       ov.singleEarring
                         ? 'w-20 h-32 sm:w-24 sm:h-36 pointer-events-none'
                         : ov.foldMaangTikka
-                        ? 'w-20 h-24 sm:w-24 sm:h-28 pointer-events-none'
+                        ? 'w-16 h-20 sm:w-[74px] sm:h-[86px] pointer-events-none'
                         : 'w-44 h-44 sm:w-52 sm:h-52 pointer-events-none'
                     }
                   />
@@ -1124,7 +1120,7 @@ export default function TryOnStudio({
                   <span className="w-2 h-2 rounded-full bg-gold-300 animate-pulse" />
                   {wornPieces.length > 1
                     ? `${wornPieces.length} Ornaments · ${selectedPiece?.name || ''}`
-                    : selectedPiece?.name}
+                    : selectedPiece?.name || 'Select a piece from Collection Pieces to try on'}
                 </span>
 
                 {(cameraReady || displayImage) && (
@@ -1228,16 +1224,14 @@ export default function TryOnStudio({
                     >
                       {wp.category}: {wp.name}
                     </button>
-                    {wornPieces.length > 1 && (
-                      <button
-                        type="button"
-                        aria-label={`Remove ${wp.name}`}
-                        onClick={() => handleRemoveWornPiece(wp)}
-                        className="w-4 h-4 rounded-full bg-white/10 hover:bg-rose-500/70 text-[11px] leading-none flex items-center justify-center"
-                      >
-                        ×
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${wp.name}`}
+                      onClick={() => handleRemoveWornPiece(wp)}
+                      className="w-4 h-4 rounded-full bg-white/10 hover:bg-rose-500/70 text-[11px] leading-none flex items-center justify-center"
+                    >
+                      ×
+                    </button>
                   </div>
                 );
               })}
