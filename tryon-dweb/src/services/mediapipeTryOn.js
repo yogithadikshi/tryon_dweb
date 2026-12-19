@@ -9,11 +9,11 @@ const POSE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 export const FINGER_OPTIONS = [
-  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.40, adjRatio: 0.78 },
-  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.40, adjRatio: 0.80 },
-  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.40, adjRatio: 0.82 },
-  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.38, adjRatio: 0.68 },
-  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.52, adjRatio: 0.44 },
+  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.44, adjRatio: 0.84 },
+  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.44, adjRatio: 0.86 },
+  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.45, adjRatio: 0.88 },
+  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.41, adjRatio: 0.74 },
+  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.56, adjRatio: 0.48 },
 ];
 
 let visionModulePromise = null;
@@ -328,8 +328,8 @@ export function sampleFingerWidthAndLight(
         const lumaDrop = centerPxRgb.luma - sample.luma;
         // Detect external background edge or dark inter-finger crease while ignoring gentle skin shading
         if (
-          colorDiff > 48 ||
-          (lumaDrop > centerPxRgb.luma * 0.34 && sample.luma < prevLuma - 5)
+          colorDiff > 62 ||
+          (lumaDrop > centerPxRgb.luma * 0.40 && sample.luma < prevLuma - 7)
         ) {
           return distPx;
         }
@@ -340,15 +340,17 @@ export function sampleFingerWidthAndLight(
 
     const leftHalf = findHalfEdge(-1);
     const rightHalf = findHalfEdge(1);
-    // Use symmetric tightening if one side found a clear crease/edge while the other matched neighbor skin
+    // Only symmetrically tighten when the darker side edge still reflects a plausible finger half-width
     const symHalf = Math.min(leftHalf, rightHalf);
     const maxHalf = Math.max(leftHalf, rightHalf);
     const measuredWidthPx =
-      maxHalf > symHalf * 1.45 ? symHalf * 2.05 : leftHalf + rightHalf;
+      maxHalf > symHalf * 1.45 && symHalf >= estWidthPx * 0.44
+        ? symHalf * 2.05
+        : leftHalf + rightHalf;
 
     const lumaNorm = centerPxRgb.luma / 255;
     return {
-      widthPx: clamp(measuredWidthPx, estWidthPx * 0.82, estWidthPx * 1.24),
+      widthPx: clamp(measuredWidthPx, estWidthPx * 0.94, estWidthPx * 1.28),
       ambient: {
         r: centerPxRgb.r / 255,
         g: centerPxRgb.g / 255,
@@ -778,9 +780,9 @@ export function computeRing3DPose(
   const estFromLen = phalanxLength3D * finger.lengthRatio;
   const estFromAdj = adjDistPx * finger.adjRatio;
   let fingerWidthPx = clamp(
-    Math.min(estFromAdj * 1.06, Math.max(estFromLen, estFromAdj * 0.88)),
+    Math.min(estFromAdj * 1.12, Math.max(estFromLen, estFromAdj * 0.94)),
     14,
-    boxW * 0.24
+    boxW * 0.25
   );
 
   // Real-time perpendicular skin-edge & inter-finger crease refinement + ambient light match

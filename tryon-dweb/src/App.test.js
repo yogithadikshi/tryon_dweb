@@ -2,7 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import App from './App';
 import CatalogAdmin from './components/CatalogAdmin';
 import JewelleryVisual from './components/JewelleryVisual';
-import { createCurvedRingWrapGeometry } from './components/RingTryOnCanvas';
+import {
+  RING_OCCLUDER_SCALE,
+  RING_WRAP_ARC,
+  computeCurvedRingWrapVertices,
+  createCurvedRingWrapGeometry,
+} from './components/RingTryOnCanvas';
 import TryOnStudio from './components/TryOnStudio';
 import * as earringImageService from './services/earringImageService';
 import * as maangTikkaService from './services/maangTikkaService';
@@ -1146,8 +1151,36 @@ test('analyzeRingProductAsset identifies Gents Rings style and RingTryOnCanvas b
   });
   expect(grmAnalysis.style).toBe('signet');
 
-  const geo = createCurvedRingWrapGeometry(0.99, 0.845, 0.6, Math.PI, 0, true, 8);
+  const { startA, endA, visibleHalfW, rz } = RING_WRAP_ARC;
+  const rx = visibleHalfW / Math.cos(endA);
+  const geo = createCurvedRingWrapGeometry(rx, rz, 0.6, startA, endA, true, 16);
   expect(geo).toBeTruthy();
+
+  const { positions, uvs } = computeCurvedRingWrapVertices(
+    rx,
+    rz,
+    0.6,
+    startA,
+    endA,
+    true,
+    16
+  );
+  const xs = [];
+  const zs = [];
+  const us = [];
+  for (let i = 0; i < positions.length; i += 3) {
+    xs.push(positions[i]);
+    zs.push(positions[i + 2]);
+  }
+  for (let i = 0; i < uvs.length; i += 2) {
+    us.push(uvs[i]);
+  }
+  expect(Math.min(...xs)).toBeCloseTo(-visibleHalfW, 2);
+  expect(Math.max(...xs)).toBeCloseTo(visibleHalfW, 2);
+  expect(Math.max(...xs)).toBeGreaterThan(RING_OCCLUDER_SCALE.x);
+  expect(Math.min(...zs)).toBeGreaterThan(0.48);
+  expect(Math.min(...us)).toBeCloseTo(0, 3);
+  expect(Math.max(...us)).toBeCloseTo(1, 3);
 });
 
 test('selectPrimaryFaceLandmarks picks largest foreground face and per-ear dragging keeps opposite ear anchored', async () => {

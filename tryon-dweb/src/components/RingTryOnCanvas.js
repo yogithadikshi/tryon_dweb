@@ -460,12 +460,15 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
   targetGroup.add(solitaireStone);
 }
 
-/**
- * Builds a curved 3D cylindrical wrap around the finger with orthographic horizontal
- * UVs (u = 0.5 + 0.5 * cos(angle)) so the uploaded ring product photo maps cleanly
- * without stretching across the finger curvature.
- */
-export function createCurvedRingWrapGeometry(
+export const RING_OCCLUDER_SCALE = { x: 0.84, y: 1.0, z: 0.54 };
+export const RING_WRAP_ARC = {
+  startA: Math.PI * 0.80,
+  endA: Math.PI * 0.20,
+  visibleHalfW: 1.16,
+  rz: 0.86,
+};
+
+export function computeCurvedRingWrapVertices(
   rx,
   rz,
   height,
@@ -507,6 +510,33 @@ export function createCurvedRingWrapGeometry(
     indices.push(b0, b1, t0, t0, b1, t1);
   }
 
+  return { positions, uvs, indices };
+}
+
+/**
+ * Builds a curved 3D cylindrical wrap around the finger with orthographic horizontal
+ * UVs (u = 0.5 + 0.5 * cos(angle)) so the uploaded ring product photo maps cleanly
+ * without stretching across the finger curvature.
+ */
+export function createCurvedRingWrapGeometry(
+  rx,
+  rz,
+  height,
+  startAngle,
+  endAngle,
+  isFront = true,
+  segsX = 48
+) {
+  const { positions, uvs, indices } = computeCurvedRingWrapVertices(
+    rx,
+    rz,
+    height,
+    startAngle,
+    endAngle,
+    isFront,
+    segsX
+  );
+
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
@@ -523,16 +553,13 @@ function buildTexturedRingMeshes(
 ) {
   targetGroup.clear();
 
-  // Gentle front-arc (25deg..155deg) keeps both edges z=+0.38 in front of the finger occluder
-  // so 100% of the full ring photo is visible across the finger with zero side clipping.
-  const startA = Math.PI * 0.86;
-  const endA = Math.PI * 0.14;
-  const visibleHalfW = 1.04;
+  // Gentle front crown (36deg..144deg) extending cleanly past the finger silhouette (visibleHalfW=1.16)
+  // so 100% of the left/right ring shoulders stay outside the finger occluder without side clipping.
+  const { startA, endA, visibleHalfW, rz } = RING_WRAP_ARC;
   const rx = visibleHalfW / Math.cos(endA);
-  const rz = 0.90;
   const bandH = Math.min(
     1.95,
-    Math.max(0.42, (2 * visibleHalfW) / Math.max(0.65, textureSet.front.aspect))
+    Math.max(0.46, (2 * visibleHalfW) / Math.max(0.65, textureSet.front.aspect))
   );
 
   const frontTex = new THREE.CanvasTexture(textureSet.front.canvas);
@@ -581,11 +608,11 @@ function buildTexturedRingMeshes(
       side: THREE.DoubleSide,
     });
     const backGeo = createCurvedRingWrapGeometry(
-      rx * 0.995,
-      rz * 0.995,
+      rx * 0.91,
+      rz * 0.88,
       backH,
-      startA,
-      Math.PI * 2 + endA,
+      startA - 0.04,
+      Math.PI * 2 + endA + 0.04,
       false,
       36
     );
@@ -595,15 +622,17 @@ function buildTexturedRingMeshes(
     backMesh.renderOrder = 2;
     targetGroup.add(backMesh);
   } else {
-    // Matching metallic palm-side shank arc when only a front view image exists
+    // Matching metallic palm-side shank tucked cleanly inside the front edges so it never pokes past the textured shoulders
     const pts = [];
     const steps = 28;
+    const backStart = startA - 0.06;
+    const backEnd = Math.PI * 2 + endA + 0.06;
     for (let i = 0; i <= steps; i++) {
-      const a = startA + (i / steps) * (Math.PI * 2 + endA - startA);
-      pts.push(new THREE.Vector3(rx * 0.96 * Math.cos(a), 0, rz * 0.92 * Math.sin(a)));
+      const a = backStart + (i / steps) * (backEnd - backStart);
+      pts.push(new THREE.Vector3(rx * 0.86 * Math.cos(a), 0, rz * 0.82 * Math.sin(a)));
     }
     const backCurve = new THREE.CatmullRomCurve3(pts, false);
-    const backTubeGeo = new THREE.TubeGeometry(backCurve, steps, 0.052, 12, false);
+    const backTubeGeo = new THREE.TubeGeometry(backCurve, steps, 0.038, 12, false);
     disposables.push(backTubeGeo);
     const backTubeMesh = new THREE.Mesh(backTubeGeo, metalMat);
     backTubeMesh.renderOrder = 2;
@@ -717,7 +746,7 @@ export default function RingTryOnCanvas({
     const proximalGeo = new THREE.CylinderGeometry(0.87, 0.91, 2.8, 44, 1, false);
     const fingerOccluder = new THREE.Mesh(proximalGeo, occluderMat);
     fingerOccluder.renderOrder = 0;
-    fingerOccluder.scale.set(0.94, 1.0, 0.72);
+    fingerOccluder.scale.set(RING_OCCLUDER_SCALE.x, RING_OCCLUDER_SCALE.y, RING_OCCLUDER_SCALE.z);
     fingerAnchor.add(fingerOccluder);
 
     // Distal phalanx occluder pivoted around PIP joint so bent fingers still occlude naturally
@@ -729,7 +758,7 @@ export default function RingTryOnCanvas({
     const distalOccluder = new THREE.Mesh(distalGeo, occluderMat);
     distalOccluder.renderOrder = 0;
     distalOccluder.position.set(0, 1.0, 0);
-    distalOccluder.scale.set(0.94, 1.0, 0.72);
+    distalOccluder.scale.set(RING_OCCLUDER_SCALE.x, RING_OCCLUDER_SCALE.y, RING_OCCLUDER_SCALE.z);
     distalPivot.add(distalOccluder);
 
     // 2. Soft Skin Contact Shadow Band & Compact Gemstone Cast Shadow
@@ -737,28 +766,28 @@ export default function RingTryOnCanvas({
     const bandShadowMat = new THREE.MeshBasicMaterial({
       map: bandShadowTex,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.22,
       depthWrite: false,
       depthTest: true,
     });
     const bandShadowGeo = new THREE.CylinderGeometry(0.945, 0.945, 0.24, 44, 1, true);
     const bandShadowMesh = new THREE.Mesh(bandShadowGeo, bandShadowMat);
     bandShadowMesh.renderOrder = 1;
-    bandShadowMesh.scale.set(0.98, 1.0, 0.805);
+    bandShadowMesh.scale.set(0.86, 1.0, 0.62);
     fingerAnchor.add(bandShadowMesh);
 
     const gemShadowTex = createGemShadowTexture();
     const gemShadowMat = new THREE.MeshBasicMaterial({
       map: gemShadowTex,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.22,
       depthWrite: false,
       depthTest: true,
     });
     const gemShadowGeo = new THREE.PlaneGeometry(0.50, 0.50);
     const gemShadowMesh = new THREE.Mesh(gemShadowGeo, gemShadowMat);
     gemShadowMesh.renderOrder = 1;
-    gemShadowMesh.position.set(0, 0, 0.785);
+    gemShadowMesh.position.set(0, 0, 0.56);
     fingerAnchor.add(gemShadowMesh);
 
     // 3. Shared Photorealistic PBR Materials & Brilliant Cut Diamond Geometry
@@ -917,12 +946,11 @@ export default function RingTryOnCanvas({
         // Apply user's fine size & rotation adjustments; keep occluder inside ring when scaled down
         const clampedScale = Math.max(0.65, Math.min(1.6, sMult));
         const occFactor = Math.min(1, clampedScale);
-        st.fingerOccluder.scale.set(0.94 * occFactor, 1.0, 0.72 * occFactor);
-        st.distalOccluder.scale.set(0.94 * occFactor, 1.0, 0.72 * occFactor);
+        st.fingerOccluder.scale.set(RING_OCCLUDER_SCALE.x * occFactor, 1.0, RING_OCCLUDER_SCALE.z * occFactor);
+        st.distalOccluder.scale.set(RING_OCCLUDER_SCALE.x * occFactor, 1.0, RING_OCCLUDER_SCALE.z * occFactor);
         st.ringGroup.scale.setScalar(clampedScale);
-        st.ringGroup.rotation.y = THREE.MathUtils.degToRad(
-          (viewMode === 'back' ? 180 : 0) + rotDeg
-        );
+        const rotFlipDeg = !st.productRingMat && viewMode === 'back' ? 180 : 0;
+        st.ringGroup.rotation.y = THREE.MathUtils.degToRad(rotFlipDeg + rotDeg);
 
         // Match scene lighting & tone exposure cleanly so metal & gems remain bright and crisp
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
@@ -1020,11 +1048,25 @@ export default function RingTryOnCanvas({
       st.productRingMat = null;
 
       if (productTex?.canvas) {
+        let backTex = null;
+        if (!rawRingImage && ringView === 'front' && piece?.images?.length > 1) {
+          const lastUrl = piece.images[piece.images.length - 1]?.url;
+          if (lastUrl && lastUrl !== activePieceImage) {
+            const candidateBack = await prepareRingProductTexture(
+              { ...piece, primaryImageUrl: lastUrl },
+              { ringView: 'back', rawImage: true }
+            );
+            if (!cancelled && candidateBack?.canvas && candidateBack.aspect >= 1.8) {
+              backTex = candidateBack;
+            }
+          }
+        }
+        if (cancelled || !threeStateRef.current) return;
         const textureSet = {
           front: productTex,
-          back: null,
+          back: backTex,
         };
-        st.gemShadowMesh.visible = true;
+        st.gemShadowMesh.visible = false;
         st.productRingMat = buildTexturedRingMeshes(
           st.ringGroup,
           textureSet,
