@@ -460,13 +460,131 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
   targetGroup.add(solitaireStone);
 }
 
-export const RING_OCCLUDER_SCALE = { x: 0.84, y: 1.0, z: 0.54 };
+export const RING_OCCLUDER_SCALE = { x: 0.96, y: 1.0, z: 0.66 };
 export const RING_WRAP_ARC = {
-  startA: Math.PI * 0.80,
-  endA: Math.PI * 0.20,
-  visibleHalfW: 1.16,
-  rz: 0.86,
+  startA: Math.PI * 0.88,
+  endA: Math.PI * 0.12,
+  visibleHalfW: 1.07,
+  rz: 0.84,
 };
+
+/**
+ * Samples the ring photo's outer shoulder columns to generate a level, seamless
+ * side/back band texture and matching metal hex color in the exact same metal finish.
+ */
+function createMatchedShoulderBandTexture(frontCanvas) {
+  if (!frontCanvas || typeof document === 'undefined') return null;
+  const w = frontCanvas.width || 0;
+  const h = frontCanvas.height || 0;
+  if (w < 8 || h < 8) return null;
+
+  let ctx;
+  try {
+    ctx = frontCanvas.getContext('2d', { willReadFrequently: true });
+  } catch {
+    ctx = null;
+  }
+  if (!ctx) return null;
+
+  const { data } = ctx.getImageData(0, 0, w, h);
+  const sampleRanges = [
+    [Math.max(0, Math.floor(w * 0.05)), Math.max(1, Math.floor(w * 0.17))],
+    [Math.max(0, Math.floor(w * 0.83)), Math.min(w, Math.ceil(w * 0.95))],
+  ];
+
+  const colSpans = [];
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let rgbCount = 0;
+
+  for (const [xStart, xEnd] of sampleRanges) {
+    for (let x = xStart; x < xEnd; x++) {
+      let topY = h;
+      let botY = -1;
+      for (let y = 0; y < h; y++) {
+        const idx = (y * w + x) * 4;
+        if (data[idx + 3] > 96) {
+          if (y < topY) topY = y;
+          if (y > botY) botY = y;
+          sumR += data[idx];
+          sumG += data[idx + 1];
+          sumB += data[idx + 2];
+          rgbCount++;
+        }
+      }
+      if (botY > topY + 2) {
+        colSpans.push({ x, topY, botY, span: botY - topY + 1 });
+      }
+    }
+  }
+
+  if (colSpans.length === 0 || rgbCount === 0) return null;
+
+  const avgR = Math.round(sumR / rgbCount);
+  const avgG = Math.round(sumG / rgbCount);
+  const avgB = Math.round(sumB / rgbCount);
+  const metalHex = `#${[avgR, avgG, avgB]
+    .map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0'))
+    .join('')}`;
+
+  const sortedSpans = colSpans.map((c) => c.span).sort((a, b) => a - b);
+  const medianSpan = sortedSpans[Math.floor(sortedSpans.length * 0.5)];
+  const edgeHeightRatio = Math.max(0.36, Math.min(0.86, medianSpan / Math.max(1, h)));
+
+  // Build a smooth vertical shading profile (64 rows) from the actual shoulder pixels
+  const outH = 64;
+  const outW = 128;
+  const profR = new Float32Array(outH);
+  const profG = new Float32Array(outH);
+  const profB = new Float32Array(outH);
+  const profW = new Float32Array(outH);
+
+  for (const col of colSpans) {
+    for (let oy = 0; oy < outH; oy++) {
+      const sy = Math.min(
+        h - 1,
+        Math.max(0, Math.round(col.topY + (oy / (outH - 1)) * (col.span - 1)))
+      );
+      const idx = (sy * w + col.x) * 4;
+      const a = data[idx + 3] / 255;
+      if (a > 0.2) {
+        profR[oy] += data[idx] * a;
+        profG[oy] += data[idx + 1] * a;
+        profB[oy] += data[idx + 2] * a;
+        profW[oy] += a;
+      }
+    }
+  }
+
+  // Fallback shading tint if a back view image also provides metal reference
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const octx = outCanvas.getContext('2d');
+  if (!octx) return null;
+
+  const imgOut = octx.createImageData(outW, outH);
+  for (let oy = 0; oy < outH; oy++) {
+    const wt = profW[oy] || 1;
+    const baseR = profW[oy] > 0 ? profR[oy] / wt : avgR;
+    const baseG = profW[oy] > 0 ? profG[oy] / wt : avgG;
+    const baseB = profW[oy] > 0 ? profB[oy] / wt : avgB;
+    for (let ox = 0; ox < outW; ox++) {
+      // Gentle cylindrical shading from side rims toward palm underside while keeping the ring's real metal hue
+      const u = ox / (outW - 1);
+      const shade = 0.86 + 0.14 * Math.cos((u - 0.5) * Math.PI);
+      const pIdx = (oy * outW + ox) * 4;
+      imgOut.data[pIdx] = Math.min(255, Math.round(baseR * shade));
+      imgOut.data[pIdx + 1] = Math.min(255, Math.round(baseG * shade));
+      imgOut.data[pIdx + 2] = Math.min(255, Math.round(baseB * shade));
+      imgOut.data[pIdx + 3] = 255;
+    }
+  }
+  octx.putImageData(imgOut, 0, 0);
+
+  return { canvas: outCanvas, edgeHeightRatio, metalHex };
+}
 
 export function computeCurvedRingWrapVertices(
   rx,
@@ -554,44 +672,65 @@ function buildTexturedRingMeshes(
 ) {
   targetGroup.clear();
 
-  // Gentle front crown (36deg..144deg) extending cleanly past the finger silhouette (visibleHalfW=1.16)
-  // so 100% of the left/right ring shoulders stay outside the finger occluder without side clipping.
+  // Front crown hugging the finger contour (visibleHalfW=1.07) with zero side air gap
   const { startA, endA, visibleHalfW, rz } = RING_WRAP_ARC;
   const rx = visibleHalfW / Math.cos(endA);
   const usePlainBackLoop = ringView === 'back' && !showBackTex;
 
-  // Palm-side metallic shank tucked cleanly behind the front crown (or closed 360° loop on plain Back Side view)
-  const arcPts = [];
-  const arcSteps = 40;
-  const arcStart = usePlainBackLoop ? 0 : startA - 0.06;
-  const arcEnd = usePlainBackLoop ? Math.PI * 2 : Math.PI * 2 + endA + 0.06;
-  const loopRx = usePlainBackLoop ? visibleHalfW : rx * 0.86;
-  const loopRz = usePlainBackLoop ? rz : rz * 0.82;
-  for (let i = 0; i < (usePlainBackLoop ? arcSteps : arcSteps + 1); i++) {
-    const a = arcStart + (i / arcSteps) * (arcEnd - arcStart);
-    arcPts.push(new THREE.Vector3(loopRx * Math.cos(a), 0, loopRz * Math.sin(a)));
-  }
-  const loopCurve = new THREE.CatmullRomCurve3(arcPts, usePlainBackLoop);
-  const loopGeo = new THREE.TubeGeometry(
-    loopCurve,
-    48,
-    usePlainBackLoop ? 0.056 : 0.038,
-    14,
-    usePlainBackLoop
-  );
-  disposables.push(loopGeo);
-  const loopMesh = new THREE.Mesh(loopGeo, metalMat);
-  loopMesh.renderOrder = 2;
-  targetGroup.add(loopMesh);
-
-  if (usePlainBackLoop) {
-    return null;
+  const matchedBand = createMatchedShoulderBandTexture(textureSet.front?.canvas);
+  if (matchedBand?.metalHex) {
+    metalMat.color.set(matchedBand.metalHex);
   }
 
   const bandH = Math.min(
     1.95,
     Math.max(0.46, (2 * visibleHalfW) / Math.max(0.65, textureSet.front.aspect))
   );
+  const sideBandH = bandH * (matchedBand?.edgeHeightRatio || 0.62);
+
+  if (usePlainBackLoop) {
+    if (matchedBand?.canvas) {
+      const bandTex = new THREE.CanvasTexture(matchedBand.canvas);
+      bandTex.colorSpace = THREE.SRGBColorSpace;
+      bandTex.anisotropy = 4;
+      bandTex.needsUpdate = true;
+      const bandMat = new THREE.MeshBasicMaterial({
+        map: bandTex,
+        side: THREE.DoubleSide,
+        depthTest: true,
+        depthWrite: true,
+        toneMapped: false,
+      });
+      const fullGeo = createCurvedRingWrapGeometry(
+        visibleHalfW * 0.99,
+        rz * 0.92,
+        sideBandH,
+        0,
+        Math.PI * 2,
+        true,
+        48
+      );
+      disposables.push(bandTex, bandMat, fullGeo);
+      const fullMesh = new THREE.Mesh(fullGeo, bandMat);
+      fullMesh.renderOrder = 2;
+      targetGroup.add(fullMesh);
+      return bandMat;
+    }
+
+    const arcPts = [];
+    const arcSteps = 40;
+    for (let i = 0; i < arcSteps; i++) {
+      const a = (i / arcSteps) * Math.PI * 2;
+      arcPts.push(new THREE.Vector3(visibleHalfW * Math.cos(a), 0, rz * Math.sin(a)));
+    }
+    const loopCurve = new THREE.CatmullRomCurve3(arcPts, true);
+    const loopGeo = new THREE.TubeGeometry(loopCurve, 48, 0.056, 14, true);
+    disposables.push(loopGeo);
+    const loopMesh = new THREE.Mesh(loopGeo, metalMat);
+    loopMesh.renderOrder = 2;
+    targetGroup.add(loopMesh);
+    return null;
+  }
 
   const frontTex = new THREE.CanvasTexture(textureSet.front.canvas);
   frontTex.colorSpace = THREE.SRGBColorSpace;
@@ -622,39 +761,51 @@ function buildTexturedRingMeshes(
   frontMesh.renderOrder = 3;
   targetGroup.add(frontMesh);
 
-  if (showBackTex && textureSet.back?.canvas) {
-    const backH = Math.min(
-      bandH,
-      Math.max(0.28, (2 * visibleHalfW) / Math.max(0.65, textureSet.back.aspect))
-    );
-    const backTex = new THREE.CanvasTexture(textureSet.back.canvas);
-    backTex.colorSpace = THREE.SRGBColorSpace;
-    backTex.anisotropy = 4;
-    backTex.needsUpdate = true;
+  // Seamless side-and-back shank in the ring's own metal & shoulder height (no thin wire or protruding tab)
+  const backSpanRx = visibleHalfW * 0.985;
+  const backSpanRz = 0.78;
+  if (matchedBand?.canvas) {
+    const backBandTex = new THREE.CanvasTexture(matchedBand.canvas);
+    backBandTex.colorSpace = THREE.SRGBColorSpace;
+    backBandTex.anisotropy = 4;
+    backBandTex.needsUpdate = true;
 
-    const backMat = new THREE.MeshBasicMaterial({
-      map: backTex,
-      transparent: true,
-      alphaTest: 0.03,
+    const backBandMat = new THREE.MeshBasicMaterial({
+      map: backBandTex,
       side: THREE.DoubleSide,
       depthTest: true,
       depthWrite: true,
       toneMapped: false,
     });
-    const backGeo = createCurvedRingWrapGeometry(
-      rx * 0.91,
-      rz * 0.88,
-      backH,
-      startA - 0.04,
-      Math.PI * 2 + endA + 0.04,
+    const backBandGeo = createCurvedRingWrapGeometry(
+      backSpanRx,
+      backSpanRz,
+      sideBandH,
+      startA - 0.05,
+      Math.PI * 2 + endA + 0.05,
       false,
       40
     );
-    disposables.push(backTex, backMat, backGeo);
+    disposables.push(backBandTex, backBandMat, backBandGeo);
 
-    const backMesh = new THREE.Mesh(backGeo, backMat);
-    backMesh.renderOrder = 3;
-    targetGroup.add(backMesh);
+    const backBandMesh = new THREE.Mesh(backBandGeo, backBandMat);
+    backBandMesh.renderOrder = 2;
+    targetGroup.add(backBandMesh);
+  } else {
+    const arcPts = [];
+    const arcSteps = 40;
+    const arcStart = startA - 0.05;
+    const arcEnd = Math.PI * 2 + endA + 0.05;
+    for (let i = 0; i <= arcSteps; i++) {
+      const a = arcStart + (i / arcSteps) * (arcEnd - arcStart);
+      arcPts.push(new THREE.Vector3(backSpanRx * Math.cos(a), 0, backSpanRz * Math.sin(a)));
+    }
+    const loopCurve = new THREE.CatmullRomCurve3(arcPts, false);
+    const loopGeo = new THREE.TubeGeometry(loopCurve, 44, 0.048, 12, false);
+    disposables.push(loopGeo);
+    const loopMesh = new THREE.Mesh(loopGeo, metalMat);
+    loopMesh.renderOrder = 2;
+    targetGroup.add(loopMesh);
   }
   return frontMat;
 }

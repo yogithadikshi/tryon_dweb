@@ -77,13 +77,20 @@
   z-index: 0;
   pointer-events: none;
   box-shadow: 0 0 5px rgba(212, 175, 99, 0.18);
-  transition: box-shadow 220ms ease;
+  transition: inset 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms ease;
+}
+
+.gold-nav-icon-wrap[data-active='true']::before {
+  box-shadow: 0 0 10px 1px rgba(244, 184, 134, 0.45);
 }
 
 .group:hover .gold-nav-icon-wrap::before,
-.group:focus-visible .gold-nav-icon-wrap::before,
-.gold-nav-icon-wrap[data-active='true']::before {
-  box-shadow: 0 0 10px 1px rgba(247, 231, 184, 0.45);
+.group:focus-visible .gold-nav-icon-wrap::before {
+  inset: 1px;
+  box-shadow: 0 0 12px 2px rgba(244, 178, 128, 0.58),
+    0 0 22px 2px rgba(232, 168, 96, 0.32);
 }
 
 .gold-nav-icon-img {
@@ -340,25 +347,10 @@
   animation: cameraSparkleTwinkle 0.8s ease-out forwards;
 }
 
-/* Women's Icon (Hover-Only): Jewelry Sparkle + Warm Hair Shimmer + Gentle Lift & Rose-Gold Halo */
-.womens-icon-wrap::before {
-  inset: 2px;
-  box-shadow: 0 0 5px rgba(212, 175, 99, 0.18);
-  transition: inset 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 240ms ease;
-}
-
-.womens-icon-wrap[data-active='true']::before {
-  box-shadow: 0 0 10px 1px rgba(244, 184, 134, 0.45);
-}
-
+/* Women's Icon (Hover-Only): Jewelry Sparkle + Warm Hair Shimmer + Gentle Lift */
 .group:hover .womens-icon-wrap::before,
 .group:focus-visible .womens-icon-wrap::before {
-  inset: 1px;
   transform: translateY(-1px);
-  box-shadow: 0 0 12px 2px rgba(244, 178, 128, 0.55),
-    0 0 20px 2px rgba(232, 168, 96, 0.28);
 }
 
 .womens-icon-img {
@@ -520,21 +512,9 @@
   }
 }
 
-.mens-icon-wrap::before {
-  inset: 2px;
-  box-shadow: 0 0 5px rgba(212, 175, 99, 0.18);
-  transition: transform 200ms ease, box-shadow 200ms ease;
-}
-
-.mens-icon-wrap[data-active='true']::before {
-  box-shadow: 0 0 10px 1px rgba(255, 224, 66, 0.45);
-}
-
 .group:hover .mens-icon-wrap::before,
 .group:focus-visible .mens-icon-wrap::before {
   animation: mensRingSnap 0.62s cubic-bezier(0.22, 1.4, 0.36, 1) forwards;
-  box-shadow: 0 0 10px 2px rgba(255, 224, 66, 0.68),
-    0 0 18px 2px rgba(255, 196, 36, 0.35);
 }
 
 .mens-icon-img {
