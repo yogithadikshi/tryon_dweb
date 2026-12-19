@@ -1,9 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import {
-  analyzeRingProductAsset,
-  prepareRingProductTexture,
-} from '../services/ringAssetAnalyzer';
+import { analyzeRingProductAsset } from '../services/ringAssetAnalyzer';
 
 /**
  * Generates an equirectangular studio + warm-skin reflection map so gold and silver
@@ -596,14 +593,13 @@ function buildTexturedRingMeshes(
     backTubeMesh.renderOrder = 2;
     targetGroup.add(backTubeMesh);
   }
-  return frontMat;
 }
 
 export default function RingTryOnCanvas({
   piece,
   ringPose,
   ringView = 'front',
-  rawRingImage = false,
+  rawRingImage: _rawRingImage = false,
   hideWhenUntracked = false,
   manualOffset = { x: 0, y: 0 },
   scaleMultiplier = 1,
@@ -618,6 +614,7 @@ export default function RingTryOnCanvas({
   const ringDisposablesRef = useRef([]);
   const latestPropsRef = useRef({
     ringPose,
+    ringView,
     hideWhenUntracked,
     manualOffset,
     scaleMultiplier,
@@ -627,6 +624,7 @@ export default function RingTryOnCanvas({
 
   latestPropsRef.current = {
     ringPose,
+    ringView,
     hideWhenUntracked,
     manualOffset,
     scaleMultiplier,
@@ -844,6 +842,7 @@ export default function RingTryOnCanvas({
 
       const {
         ringPose: pose,
+        ringView: viewMode,
         hideWhenUntracked: hideUntracked,
         manualOffset: mOff,
         scaleMultiplier: sMult,
@@ -901,7 +900,9 @@ export default function RingTryOnCanvas({
         // Apply user's fine size & rotation adjustments
         const clampedScale = Math.max(0.65, Math.min(1.6, sMult));
         st.ringGroup.scale.setScalar(clampedScale);
-        st.ringGroup.rotation.y = THREE.MathUtils.degToRad(rotDeg);
+        st.ringGroup.rotation.y = THREE.MathUtils.degToRad(
+          (viewMode === 'back' ? 180 : 0) + rotDeg
+        );
 
         // Match scene lighting & tone exposure cleanly so metal & gems remain bright and crisp
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
@@ -983,36 +984,26 @@ export default function RingTryOnCanvas({
       const st = threeStateRef.current;
       if (!st || !piece) return;
 
-      const productTex = await prepareRingProductTexture(piece, {
-        ringView,
-        rawImage: rawRingImage,
-      });
+      const appearance = await analyzeRingProductAsset(piece);
       if (cancelled || !threeStateRef.current) return;
 
-      const appearance = productTex?.canvas
-        ? null
-        : await analyzeRingProductAsset(piece);
-      if (cancelled || !threeStateRef.current) return;
+      st.metalMat.color.set(appearance.metalHex);
+      st.gemMat.color.set(appearance.gemHex);
+      st.gemShadowMesh.visible = appearance.style !== 'band';
 
       ringDisposablesRef.current.forEach((d) => d?.dispose?.());
       ringDisposablesRef.current = [];
       st.productRingMat = null;
 
-      if (productTex?.canvas) {
-        const textureSet = {
-          front: productTex,
-          back: null,
-        };
-        st.gemShadowMesh.visible = true;
-        st.productRingMat = buildTexturedRingMeshes(
+      if (textureSet?.front?.canvas) {
+        st.gemShadowMesh.visible = false;
+        buildTexturedRingMeshes(
           st.ringGroup,
           textureSet,
           st.metalMat,
           ringDisposablesRef.current
         );
       } else {
-        st.metalMat.color.set(appearance.metalHex);
-        st.gemMat.color.set(appearance.gemHex);
         st.gemShadowMesh.visible = appearance.style !== 'band';
         buildRingStyleMeshes(
           st.ringGroup,
@@ -1041,7 +1032,6 @@ export default function RingTryOnCanvas({
     piece?.metal,
     piece?.metalType,
     ringView,
-    rawRingImage,
   ]);
 
   return (
