@@ -380,11 +380,14 @@ export function computeNecklaceBodyAnchor(
   const shoulderMidX = (sLeft.x + sRight.x) * 0.5;
   const shoulderMidY = (sLeft.y + sRight.y) * 0.5;
 
-  // Body roll follows shoulders/torso only, never head roll
+  // Body roll & yaw follow shoulders/torso only, never head motion
   let bodyRoll = (Math.atan2(sRight.y - sLeft.y, sRight.x - sLeft.x) * 180) / Math.PI;
   if (bodyRoll > 90) bodyRoll -= 180;
   if (bodyRoll < -90) bodyRoll += 180;
   bodyRoll = clamp(bodyRoll, -38, 38);
+
+  const torsoDz = (p12.z || 0) - (p11.z || 0);
+  const bodyYaw = clamp((mirrored ? torsoDz : -torsoDz) * 70, -20, 20);
 
   // Unit vector perpendicular to shoulder line pointing down the chest
   const sdx = (sRight.x - sLeft.x) / shoulderWidth;
@@ -411,6 +414,8 @@ export function computeNecklaceBodyAnchor(
         y: clamp(anchorY, 10, 94),
         scale: clamp(shoulderWidth / 40, 0.52, 1.85),
         rotation: bodyRoll,
+        rotateX: 10,
+        rotateY: bodyYaw,
       },
     ],
   };
@@ -523,10 +528,15 @@ export function computeFaceAnchors(
   const ux = (chin.x - forehead.x) / axisLen;
   const uy = (chin.y - forehead.y) / axisLen;
 
-  // Estimate horizontal head yaw (-0.52 turned to one side, 0 centered, +0.52 other side)
+  // Estimate horizontal head yaw (-0.52 turned to one side, 0 centered, +0.52 other side) & pitch
   const faceSpanX = Math.max(4, Math.abs(rightCheek.x - leftCheek.x));
   const faceMinX = Math.min(leftCheek.x, rightCheek.x);
   const yawOffset = clamp((noseTip.x - faceMinX) / faceSpanX - 0.5, -0.52, 0.52);
+  const eyeMidY = (leftEye.y + rightEye.y) * 0.5;
+  const pitchOffset = clamp((noseTip.y - eyeMidY) / faceHeight - 0.32, -0.35, 0.35);
+  const yawDeg = clamp(yawOffset * 52, -28, 28);
+  const pitchDeg = clamp(pitchOffset * 28, -12, 12);
+
   const neutralWidthPct = Math.max(
     faceWidth,
     ((faceHeightPx * 0.62) / safeBoxW) * 100
@@ -560,6 +570,9 @@ export function computeFaceAnchors(
       return basePct + (pinnaProjectionPx / safeBoxW) * 100;
     };
 
+    const leftFacing = leftOutward * yawOffset < 0;
+    const rightFacing = rightOutward * yawOffset < 0;
+
     const leftAnchor = {
       key: 'ear-left',
       x: clamp(
@@ -570,8 +583,10 @@ export function computeFaceAnchors(
         96
       ),
       y: clamp(leftCheek.y * 0.50 + leftJaw.y * 0.50, 6, 94),
-      scale: earScale,
-      rotation: roll * 0.2,
+      scale: earScale * (leftFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
+      rotation: roll * 0.14,
+      rotateX: clamp(pitchDeg * 0.35, -5, 5),
+      rotateY: yawDeg,
       opacity: leftEarHidden ? 0 : 1,
     };
     const rightAnchor = {
@@ -584,8 +599,10 @@ export function computeFaceAnchors(
         96
       ),
       y: clamp(rightCheek.y * 0.50 + rightJaw.y * 0.50, 6, 94),
-      scale: earScale,
-      rotation: roll * 0.2,
+      scale: earScale * (rightFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
+      rotation: roll * 0.14,
+      rotateX: clamp(pitchDeg * 0.35, -5, 5),
+      rotateY: yawDeg,
       opacity: rightEarHidden ? 0 : 1,
     };
     return {
@@ -604,6 +621,8 @@ export function computeFaceAnchors(
           y: clamp(noseWing.y, 6, 94),
           scale: clamp(neutralWidthPct / 50, 0.32, 1.0),
           rotation: roll * 0.6,
+          rotateX: clamp(pitchDeg * 0.4, -8, 8),
+          rotateY: clamp(yawDeg * 0.8, -24, 24),
           opacity: 1,
         },
       ],
@@ -620,6 +639,8 @@ export function computeFaceAnchors(
           y: clamp(forehead.y - uy * faceHeight * 0.21, 4, 92),
           scale: clamp(neutralWidthPct / 34, 0.4, 1.25),
           rotation: roll,
+          rotateX: clamp(pitchDeg * 0.45, -10, 10),
+          rotateY: clamp(yawDeg * 0.85, -26, 26),
           opacity: 1,
         },
       ],
@@ -642,6 +663,8 @@ export function computeFaceAnchors(
         y: clamp(chin.y + faceHeight * neckDrop, 8, 94),
         scale: clamp(neutralWidthPct / 20, 0.55, 1.85),
         rotation: 0,
+        rotateX: 10,
+        rotateY: clamp(yawDeg * 0.55, -18, 18),
       },
     ],
   };
@@ -928,14 +951,38 @@ export function smoothAnchors(prevAnchors, nextAnchors) {
   return nextAnchors.map((next, idx) => {
     const prev = prevAnchors[idx];
     if (!prev || prev.key !== next.key) return next;
-    const movePct = Math.hypot(next.x - prev.x, next.y - prev.y);
+    const dx = next.x - prev.x;
+    const movePct = Math.hypot(dx, next.y - prev.y);
     const alpha = movePct > 1.8 ? 0.88 : movePct > 0.5 ? 0.65 : 0.42;
+    const rotAlpha = Math.min(0.92, alpha + 0.1);
+
+    const prevBaseRot = prev.baseRotation ?? prev.rotation ?? 0;
+    const nextBaseRot = next.rotation ?? 0;
+    const baseRotation = prevBaseRot + (nextBaseRot - prevBaseRot) * rotAlpha;
+
+    // Damped pendulum swing for hanging earrings responding naturally to head motion
+    const isEar = next.key === 'ear-left' || next.key === 'ear-right';
+    let swingAngle = 0;
+    if (isEar) {
+      const targetSwing = clamp(-dx * 3.8, -15, 15);
+      swingAngle = (prev.swingAngle || 0) * 0.68 + targetSwing * 0.32;
+    }
+
+    const prevRx = prev.rotateX ?? 0;
+    const nextRx = next.rotateX ?? 0;
+    const prevRy = prev.rotateY ?? 0;
+    const nextRy = next.rotateY ?? 0;
+
     return {
       ...next,
-      x: prev.x + (next.x - prev.x) * alpha,
+      x: prev.x + dx * alpha,
       y: prev.y + (next.y - prev.y) * alpha,
       scale: prev.scale + (next.scale - prev.scale) * alpha,
-      rotation: prev.rotation + (next.rotation - prev.rotation) * alpha,
+      baseRotation,
+      swingAngle,
+      rotation: baseRotation + swingAngle,
+      rotateX: prevRx + (nextRx - prevRx) * rotAlpha,
+      rotateY: prevRy + (nextRy - prevRy) * rotAlpha,
     };
   });
 }

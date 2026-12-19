@@ -159,6 +159,7 @@ export default function JewelleryCollectionHome({
                 <div className="relative aspect-[4/3] bg-gradient-to-b from-[#0C2144] to-[#050F21] border-b border-white/10 p-4 flex items-center justify-center overflow-hidden">
                   <JewelleryVisual
                     piece={piece}
+                    enhanceClarity
                     className="w-full h-full max-w-[190px] max-h-[160px] transition-transform duration-300 group-hover:scale-105"
                   />
                 </div>

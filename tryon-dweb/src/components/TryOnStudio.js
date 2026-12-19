@@ -780,6 +780,8 @@ export default function TryOnStudio({
         y: anchor.y + adj.manualOffset.y,
         scale: anchor.scale * adj.scaleMultiplier,
         rotation: anchor.rotation + adj.rotation,
+        rotateX: anchor.rotateX || 0,
+        rotateY: anchor.rotateY || 0,
         opacity: anchor.opacity ?? 1,
         singleEarring: zone === 'earrings',
         foldMaangTikka: zone === 'maang-tikka',
@@ -804,6 +806,8 @@ export default function TryOnStudio({
             y: adj.overlayPos.y,
             scale: adj.overlayPos.scale * adj.scaleMultiplier,
             rotation: adj.rotation,
+            rotateX: 0,
+            rotateY: 0,
             opacity: 1,
             singleEarring: zone === 'earrings',
             foldMaangTikka: zone === 'maang-tikka',
@@ -824,6 +828,8 @@ export default function TryOnStudio({
         y: adj.overlayPos.y,
         scale: adj.overlayPos.scale * adj.scaleMultiplier,
         rotation: adj.rotation,
+        rotateX: 0,
+        rotateY: 0,
         opacity: 1,
         singleEarring: zone === 'earrings' && activeMode !== 'preview',
         foldMaangTikka: zone === 'maang-tikka',
@@ -1010,54 +1016,66 @@ export default function TryOnStudio({
               );
             })()}
 
-            {activeOverlays.map((ov) => (
-              <div
-                key={ov.key}
-                role="presentation"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onSelectPiece?.(ov.piece);
-                  setDraggingPieceId(ov.piece.id);
-                  setIsDragging(true);
-                }}
-                style={{
-                  left: `${ov.x}%`,
-                  top: `${ov.y}%`,
-                  opacity: ov.opacity ?? 1,
-                  zIndex: ov.isFocused ? 20 : 12,
-                  transition: 'opacity 120ms ease',
-                  transformOrigin: ov.singleEarring
-                    ? '50% 9%'
-                    : ov.foldMaangTikka
-                    ? '50% 0%'
-                    : 'center center',
-                  transform: `${
-                    ov.singleEarring
-                      ? 'translate(-50%, -9%)'
+            {activeOverlays.map((ov) => {
+              // Compensate scale for larger crisp high-res overlay containers so browsers downsample sharply instead of blurring up
+              const hiResScale = ov.singleEarring
+                ? ov.scale * 0.64
+                : ov.foldMaangTikka
+                ? ov.scale * 0.72
+                : ov.scale * 0.85;
+              const rx = ov.rotateX || 0;
+              const ry = ov.rotateY || 0;
+              return (
+                <div
+                  key={ov.key}
+                  role="presentation"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onSelectPiece?.(ov.piece);
+                    setDraggingPieceId(ov.piece.id);
+                    setIsDragging(true);
+                  }}
+                  style={{
+                    left: `${ov.x}%`,
+                    top: `${ov.y}%`,
+                    opacity: ov.opacity ?? 1,
+                    zIndex: ov.isFocused ? 20 : 12,
+                    transition: 'opacity 100ms ease',
+                    willChange: 'transform',
+                    transformOrigin: ov.singleEarring
+                      ? '50% 9%'
                       : ov.foldMaangTikka
-                      ? 'translate(-50%, 0%)'
-                      : 'translate(-50%, -50%)'
-                  } scale(${ov.scale}) rotate(${ov.rotation}deg)`,
-                }}
-                className="absolute cursor-grab active:cursor-grabbing drop-shadow-[0_10px_24px_rgba(0,0,0,0.45)] touch-none"
-                title={`Drag to fine-tune ${ov.piece.name}`}
-              >
-                <JewelleryVisual
-                  piece={ov.pieceVisual}
-                  singleEarring={ov.singleEarring}
-                  earSide={ov.earSide}
-                  foldMaangTikka={ov.foldMaangTikka}
-                  className={
-                    ov.singleEarring
-                      ? 'w-12 h-20 sm:w-14 sm:h-24 pointer-events-none'
-                      : ov.foldMaangTikka
-                      ? 'w-14 h-16 sm:w-16 sm:h-20 pointer-events-none'
-                      : 'w-36 h-36 sm:w-44 sm:h-44 pointer-events-none'
-                  }
-                />
-              </div>
-            ))}
+                      ? '50% 0%'
+                      : 'center center',
+                    transform: `perspective(560px) ${
+                      ov.singleEarring
+                        ? 'translate(-50%, -9%)'
+                        : ov.foldMaangTikka
+                        ? 'translate(-50%, 0%)'
+                        : 'translate(-50%, -50%)'
+                    } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
+                  }}
+                  className="absolute cursor-grab active:cursor-grabbing drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)] touch-none"
+                  title={`Drag to fine-tune ${ov.piece.name}`}
+                >
+                  <JewelleryVisual
+                    piece={ov.pieceVisual}
+                    singleEarring={ov.singleEarring}
+                    earSide={ov.earSide}
+                    foldMaangTikka={ov.foldMaangTikka}
+                    enhanceClarity
+                    className={
+                      ov.singleEarring
+                        ? 'w-20 h-32 sm:w-24 sm:h-36 pointer-events-none'
+                        : ov.foldMaangTikka
+                        ? 'w-20 h-24 sm:w-24 sm:h-28 pointer-events-none'
+                        : 'w-44 h-44 sm:w-52 sm:h-52 pointer-events-none'
+                    }
+                  />
+                </div>
+              );
+            })}
 
             {/* Top Overlay Badges */}
             <div className="absolute top-4 left-4 right-4 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">

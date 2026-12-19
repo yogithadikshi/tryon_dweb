@@ -16,6 +16,7 @@ export default function JewelleryVisual({
   singleEarring = false,
   earSide = null,
   foldMaangTikka = false,
+  enhanceClarity = false,
 }) {
   const candidateUrls = useMemo(() => {
     const raw = [
@@ -89,6 +90,13 @@ export default function JewelleryVisual({
     return splitResult.singleUrl || activeUrl;
   }, [activeUrl, singleEarring, isSplitting, splitResult, earSide]);
 
+  const clarityStyle = enhanceClarity
+    ? {
+        filter: 'brightness(1.16) contrast(1.13) saturate(1.15)',
+        imageRendering: '-webkit-optimize-contrast',
+      }
+    : undefined;
+
   if (foldMaangTikka && resolvedImgUrl) {
     if (tikkaParts) {
       const chainPct = Math.round(
@@ -105,6 +113,7 @@ export default function JewelleryVisual({
             aria-hidden="true"
             draggable={false}
             style={{
+              ...clarityStyle,
               height: `${chainPct}%`,
               width: `${chainWidthPct}%`,
               bottom: '97%',
@@ -126,6 +135,7 @@ export default function JewelleryVisual({
               setFailedCount((prev) => prev + 1);
             }}
             draggable={false}
+            style={clarityStyle}
             className="w-full h-full object-contain object-top select-none"
           />
         </div>
@@ -161,7 +171,7 @@ export default function JewelleryVisual({
             setFailedCount((prev) => prev + 1);
           }}
           draggable={false}
-          style={{ clipPath: 'inset(52% 0 0 0)' }}
+          style={{ ...clarityStyle, clipPath: 'inset(52% 0 0 0)' }}
           className="w-full h-full object-contain object-top select-none"
         />
       </div>
@@ -182,6 +192,7 @@ export default function JewelleryVisual({
           setFailedCount((prev) => prev + 1);
         }}
         draggable={false}
+        style={clarityStyle}
         className={`${className} object-contain ${
           singleEarring ? 'object-top' : ''
         } select-none`}

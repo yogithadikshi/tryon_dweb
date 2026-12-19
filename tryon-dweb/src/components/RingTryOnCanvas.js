@@ -758,16 +758,16 @@ export default function RingTryOnCanvas({
         st.ringGroup.scale.setScalar(clampedScale);
         st.ringGroup.rotation.y = THREE.MathUtils.degToRad(rotDeg);
 
-        // Match scene lighting & tone exposure to camera skin/ambient luminance
+        // Match scene lighting & tone exposure cleanly so metal & gems remain bright and crisp
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
         st.hemiLight.color.setRGB(
-          0.62 + amb.r * 0.38,
-          0.62 + amb.g * 0.38,
-          0.62 + amb.b * 0.38
+          0.72 + amb.r * 0.28,
+          0.72 + amb.g * 0.28,
+          0.72 + amb.b * 0.28
         );
-        st.hemiLight.intensity = 0.7 + amb.luminance * 0.62;
-        st.keyLight.intensity = 1.2 + amb.luminance * 0.95;
-        st.renderer.toneMappingExposure = 1.0 + amb.luminance * 0.36;
+        st.hemiLight.intensity = 0.88 + amb.luminance * 0.62;
+        st.keyLight.intensity = 1.48 + amb.luminance * 0.92;
+        st.renderer.toneMappingExposure = 1.16 + amb.luminance * 0.34;
       } else if (hideUntracked) {
         // Never leave the ring floating in mid-air when no hand/finger is tracked
         st.fingerAnchor.visible = false;
