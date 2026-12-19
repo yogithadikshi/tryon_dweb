@@ -855,6 +855,10 @@ test('CatalogAdmin Create Product validates missing fields, surfaces backend err
       expect(screen.getByRole('status')).toHaveTextContent(/Product updated successfully\./i);
     });
     expect(onCatalogMutated).toHaveBeenCalled();
+
+    // 5) Image Manager drawer offers both Remove BG and Don't Remove BG upload options
+    expect(screen.getByRole('button', { name: /Upload & Remove BG/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Upload Original \(Don't Remove BG\)/i })).toBeInTheDocument();
   } finally {
     global.URL.createObjectURL = origCreateObjectUrl;
     global.URL.revokeObjectURL = origRevokeObjectUrl;

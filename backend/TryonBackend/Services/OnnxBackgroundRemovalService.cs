@@ -1,13 +1,14 @@
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using SkiaSharp;
+using System.Runtime.InteropServices;
 
 namespace TryonBackend.Services;
 
 /// <summary>
-/// High-precision commercial (MIT-licensed) BEN2 Confidence-Guided Matting pipeline
-/// paired with aspect-preserving multi-scale ROI refinement, He et al. guided edge matting,
-/// and matte color unmixing tailored for delicate gold/diamond/gemstone jewellery.
+/// Commercial (MIT-licensed) BEN2 Confidence-Guided Matting pipeline with startup model warm-up,
+/// tight edge-aware Guided Filter refinement, enclosed diamond/pearl crystal lock, isolated dust cleanup,
+/// and multi-threaded matte color unmixing for clean studio-grade transparent jewellery PNGs.
 /// </summary>
 public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, IDisposable
 {
@@ -33,6 +34,19 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         _logger = logger;
     }
 
+    public async Task WarmUpAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await GetOrCreateSessionAsync(cancellationToken);
+            _logger.LogInformation("BEN2 background removal model pre-warmed and ready.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Deferred BEN2 background removal warm-up until first upload.");
+        }
+    }
+
     public async Task<byte[]> RemoveBackgroundToPngAsync(
         Stream imageStream,
         CancellationToken cancellationToken = default)
@@ -48,10 +62,9 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         int origW = original.Width;
         int origH = original.Height;
 
-        // Preserve any pre-existing alpha channel if an already partially masked PNG is uploaded
         byte[]? origAlpha = CapturePreexistingAlphaIfAny(original, origW * origH);
 
-        // STEP 2: Aspect-preserving BEN2 segmentation + adaptive high-res ROI zoom pass
+        // STEP 2: High-resolution BEN2 segmentation (zooms into small jewellery in >1350px photos only)
         float[] alpha = await RunMultiScaleSegmentationAsync(
             session,
             original,
@@ -59,7 +72,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
             origH,
             cancellationToken);
 
-        // STEP 3-5: Guided edge matting, matte color unmixing, RGBA PNG encode, and validation
+        // STEP 3-5: Crystal-lock matting, dust cleanup, parallel halo unmixing, RGBA PNG encode & verify
         return FinalizeAndEncodePng(original, alpha, origAlpha, origW, origH);
     }
 
@@ -76,23 +89,26 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         int origW,
         int origH)
     {
-        var rgba = original.GetPixelSpan();
+        var rgbaSpan = original.GetPixelSpan();
+        byte[] workRgba = rgbaSpan.ToArray();
 
-        // STEP 3: Edge-aware Guided Image Matting & non-destructive detail preservation
-        RefineAlphaWithGuidedMatting(rgba, alpha, origW, origH);
+        // Edge-aware 3x3 Guided Filter + enclosed pearl/diamond interior lock + S-curve crispness
+        RefineAlphaGeminiGrade(workRgba, alpha, origW, origH);
 
-        // STEP 4: Matte color unmixing (I = alpha*F + (1-alpha)*B) to strip edge halos without blurring
-        UnmixEdgeColorsAndApplyAlpha(rgba, alpha, origAlpha, origW, origH);
+        // Strip tiny isolated floating dust specks without touching hanging beads/studs
+        RemoveIsolatedDustSpecks(alpha, origW, origH);
 
-        // STEP 5: Encode lossless full-resolution transparent RGBA PNG
+        // Multi-threaded matte color unmixing (I = alpha*F + (1-alpha)*B_local)
+        UnmixEdgeColorsParallel(workRgba, alpha, origAlpha, origW, origH);
+
+        workRgba.CopyTo(rgbaSpan);
+
         using var skImage = SKImage.FromBitmap(original);
         using var encoded = skImage.Encode(SKEncodedImageFormat.Png, 100)
             ?? throw new InvalidOperationException("Failed to encode transparent PNG output.");
         byte[] pngBytes = encoded.ToArray();
 
-        // Validate output quality & resolution integrity before persisting to disk/SQL
-        ValidateProcessedOutput(rgba, pngBytes, origW, origH);
-
+        ValidateProcessedOutput(rgbaSpan, pngBytes, origW, origH);
         return pngBytes;
     }
 
@@ -121,6 +137,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                 await remoteStream.CopyToAsync(fileStream, cancellationToken);
             }
 
+            // Disable CPU MemArena & MemoryPattern to avoid >1GB pagefile thrashing on 8GB machines
             var options = new Microsoft.ML.OnnxRuntime.SessionOptions
             {
                 GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
@@ -144,15 +161,13 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         int origH,
         CancellationToken cancellationToken)
     {
-        // Pass 1: Full-frame aspect-preserving letterbox segmentation
         float[] globalAlpha = await RunSinglePassAsync(session, original, cancellationToken);
 
-        // If the jewellery occupies a small region inside a high-res photo, zoom onto the subject
-        // for a second 1024x1024 pass to preserve sub-millimeter chain links, hooks, and stones.
-        if (Math.Max(origW, origH) > ModelSize &&
+        // Run second zoomed 1024x1024 pass only when subject is small inside a large >1350px photo
+        if (Math.Max(origW, origH) >= 1350 &&
             TryComputeExpandedForegroundRoi(globalAlpha, origW, origH, out var roi) &&
-            roi.Width < origW * 0.62f &&
-            roi.Height < origH * 0.62f &&
+            roi.Width < origW * 0.44f &&
+            roi.Height < origH * 0.44f &&
             roi.Width >= 96 &&
             roi.Height >= 96)
         {
@@ -183,13 +198,43 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         int srcW = source.Width;
         int srcH = source.Height;
 
-        // Symmetric clamp-edge square letterbox preserves aspect ratio without introducing hard borders
-        using var letterbox = CreateClampLetterboxBitmap(source, ModelSize, out float padLeft, out float padTop, out float contentW, out float contentH);
-        var inputTensor = BuildNormalizedTensor(letterbox);
-        string inputName = session.InputMetadata.Keys.First();
-
         float[] modelMask = new float[ModelSize * ModelSize];
+        DenseTensor<float> inputTensor;
 
+        if (srcW == srcH)
+        {
+            using var direct = srcW == ModelSize
+                ? source.Copy()
+                : source.Resize(
+                    new SKImageInfo(ModelSize, ModelSize, SKColorType.Rgba8888, SKAlphaType.Unpremul),
+                    new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
+                  ?? throw new InvalidOperationException("Failed to resize square input bitmap.");
+            inputTensor = BuildNormalizedTensor(direct);
+        }
+        else
+        {
+            using var letterbox = CreateClampLetterboxBitmap(
+                source, ModelSize, out float padLeft, out float padTop, out float contentW, out float contentH);
+            inputTensor = BuildNormalizedTensor(letterbox);
+
+            string inName = session.InputMetadata.Keys.First();
+            await _inferenceLock.WaitAsync(cancellationToken);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var results = session.Run([NamedOnnxValue.CreateFromTensor(inName, inputTensor)]);
+                ExtractProbabilityGrid(results.Last(), modelMask);
+            }
+            finally
+            {
+                _inferenceLock.Release();
+            }
+
+            return ResampleRegionBilinear(
+                modelMask, ModelSize, ModelSize, padLeft, padTop, contentW, contentH, srcW, srcH);
+        }
+
+        string inputName = session.InputMetadata.Keys.First();
         await _inferenceLock.WaitAsync(cancellationToken);
         try
         {
@@ -202,7 +247,12 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
             _inferenceLock.Release();
         }
 
-        return ResampleRegionBilinear(modelMask, ModelSize, ModelSize, padLeft, padTop, contentW, contentH, srcW, srcH);
+        if (srcW == ModelSize && srcH == ModelSize)
+        {
+            return modelMask;
+        }
+
+        return ResampleRegionBilinear(modelMask, ModelSize, ModelSize, 0f, 0f, ModelSize, ModelSize, srcW, srcH);
     }
 
     private static SKBitmap CreateClampLetterboxBitmap(
@@ -225,7 +275,6 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         using var canvas = new SKCanvas(dst);
         using var srcImg = SKImage.FromBitmap(source);
 
-        // Edge-clamped background fill prevents artificial box seams inside Swin attention windows
         var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
         var matrix = SKMatrix.CreateScaleTranslation(scale, scale, padLeft, padTop);
         using var paint = new SKPaint
@@ -318,7 +367,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         float scaleX = regionW / dstW;
         float scaleY = regionH / dstH;
 
-        for (int y = 0; y < dstH; y++)
+        Parallel.For(0, dstH, y =>
         {
             float sy = Math.Clamp(regionY + (y + 0.5f) * scaleY - 0.5f, 0f, srcH - 1f);
             int y0 = (int)MathF.Floor(sy);
@@ -340,7 +389,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                 float bot = src[row1 + x0] * (1f - fx) + src[row1 + x1] * fx;
                 dst[dstRow + x] = Math.Clamp(top * (1f - fy) + bot * fy, 0f, 1f);
             }
-        }
+        });
 
         return dst;
     }
@@ -376,12 +425,11 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         int bw = maxX - minX + 1;
         int bh = maxY - minY + 1;
         int pad = Math.Max(24, (int)(Math.Max(bw, bh) * 0.14f));
-        int left = Math.Max(0, minX - pad);
-        int top = Math.Max(0, minY - pad);
-        int right = Math.Min(w, maxX + 1 + pad);
-        int bottom = Math.Min(h, maxY + 1 + pad);
-
-        roi = new SKRectI(left, top, right, bottom);
+        roi = new SKRectI(
+            Math.Max(0, minX - pad),
+            Math.Max(0, minY - pad),
+            Math.Min(w, maxX + 1 + pad),
+            Math.Min(h, maxY + 1 + pad));
         return true;
     }
 
@@ -391,7 +439,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         int rh = roi.Height;
         int feather = Math.Max(12, Math.Min(rw, rh) / 16);
 
-        for (int ry = 0; ry < rh; ry++)
+        Parallel.For(0, rh, ry =>
         {
             float wy = 1f;
             if (ry < feather) wy = Math.Min(wy, (float)ry / feather);
@@ -410,126 +458,221 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                 int gi = gRow + roi.Left + rx;
                 float gVal = globalAlpha[gi];
                 float rVal = roiAlpha[rRow + rx];
-                // Preserve high-detail chains recovered by zoomed ROI pass without erasing global detections
-                float blended = gVal * (1f - wx) + Math.Max(rVal, gVal * 0.85f) * wx;
-                globalAlpha[gi] = Math.Clamp(blended, 0f, 1f);
+                globalAlpha[gi] = Math.Clamp(gVal * (1f - wx) + Math.Max(rVal, gVal * 0.85f) * wx, 0f, 1f);
             }
-        }
+        });
     }
 
     /// <summary>
-    /// Refines uncertain jewellery boundaries using edge-aware Fast Guided Filter
-    /// while recovering tiny internal specular highlight pinholes on stones/metal.
-    /// Never aggressively erodes or removes exterior thin chains.
+    /// Applies tight 3x3 Guided Filter edge locking, encloses semi-transparent white pearls/diamonds
+    /// surrounded by solid metal bezels/prongs, and sharpens the outer transition band like studio cutouts.
     /// </summary>
-    private static void RefineAlphaWithGuidedMatting(
-        ReadOnlySpan<byte> rgba,
+    private static void RefineAlphaGeminiGrade(
+        byte[] rgba,
         float[] alpha,
         int w,
         int h)
     {
         int n = w * h;
-
-        // 1. Estimate global perimeter background color for non-background specular discrimination
         EstimateBorderBackgroundColor(rgba, w, h, out float bgR, out float bgG, out float bgB);
 
-        // 2. Recover isolated 1-2px specular diamond/metal pinholes inside dense jewellery bodies
-        // without filling open chain links or ring holes that match the background color.
-        var snapshot = (float[])alpha.Clone();
+        // 1. Exterior BFS flood fill on confident background (a < 0.14) to distinguish open background
+        // holes from enclosed translucent white diamonds/pearls inside bezel/claw frames.
+        var exteriorBg = new bool[n];
+        var queue = new int[n];
+        int qHead = 0, qTail = 0;
+
+        void TrySeed(int idx)
+        {
+            if (!exteriorBg[idx] && alpha[idx] < 0.14f)
+            {
+                exteriorBg[idx] = true;
+                queue[qTail++] = idx;
+            }
+        }
+
+        for (int x = 0; x < w; x++)
+        {
+            TrySeed(x);
+            TrySeed((h - 1) * w + x);
+        }
         for (int y = 1; y < h - 1; y++)
+        {
+            TrySeed(y * w);
+            TrySeed(y * w + w - 1);
+        }
+
+        while (qHead < qTail)
+        {
+            int cur = queue[qHead++];
+            int cx = cur % w;
+            int cy = cur / w;
+
+            if (cx > 0) TrySeed(cur - 1);
+            if (cx < w - 1) TrySeed(cur + 1);
+            if (cy > 0) TrySeed(cur - w);
+            if (cy < h - 1) TrySeed(cur + w);
+        }
+
+        // 2. Solidify white crystal/diamond/pearl interiors enclosed inside metal bezels/prongs
+        var snapshot = (float[])alpha.Clone();
+        Parallel.For(1, h - 1, y =>
         {
             int row = y * w;
             for (int x = 1; x < w - 1; x++)
             {
                 int idx = row + x;
                 float a = snapshot[idx];
-                if (a >= 0.82f) continue;
 
-                int highCount = 0;
-                float sumHigh = 0f;
-                for (int dy = -1; dy <= 1; dy++)
+                // Case A: Small specular pinhole surrounded closely by dense foreground
+                if (a < 0.85f)
                 {
-                    int nRow = (y + dy) * w;
-                    for (int dx = -1; dx <= 1; dx++)
+                    int highCount = 0;
+                    float sumHigh = 0f;
+                    for (int dy = -1; dy <= 1; dy++)
                     {
-                        if (dx == 0 && dy == 0) continue;
-                        float na = snapshot[nRow + x + dx];
-                        if (na >= 0.90f)
+                        int nRow = (y + dy) * w;
+                        for (int dx = -1; dx <= 1; dx++)
                         {
-                            highCount++;
-                            sumHigh += na;
+                            if (dx == 0 && dy == 0) continue;
+                            float na = snapshot[nRow + x + dx];
+                            if (na >= 0.88f)
+                            {
+                                highCount++;
+                                sumHigh += na;
+                            }
                         }
                     }
-                }
 
-                if (highCount >= 6)
-                {
-                    int px = idx * 4;
-                    float dR = rgba[px] - bgR;
-                    float dG = rgba[px + 1] - bgG;
-                    float dB = rgba[px + 2] - bgB;
-                    float bgDistSq = (dR * dR + dG * dG + dB * dB) / 3f;
-                    // Only restore if this pixel does not match the background showing through an open hole
-                    if (bgDistSq > 18f * 18f)
+                    if (highCount >= 6)
                     {
-                        alpha[idx] = sumHigh / highCount;
+                        int px = idx * 4;
+                        float dR = rgba[px] - bgR;
+                        float dG = rgba[px + 1] - bgG;
+                        float dB = rgba[px + 2] - bgB;
+                        if ((dR * dR + dG * dG + dB * dB) / 3f > 16f * 16f)
+                        {
+                            alpha[idx] = sumHigh / highCount;
+                            continue;
+                        }
+                    }
+
+                    // Case B: Enclosed translucent stone/pearl NOT touching exterior background
+                    if (!exteriorBg[idx] && a >= 0.42f)
+                    {
+                        alpha[idx] = Math.Max(a, 0.96f);
                     }
                 }
             }
-        }
+        });
 
-        // 3. O(N) Guided Image Filtering (He et al.) using perceptual luminance guidance
+        // 3. Tight 3x3 Guided Filter (radius=1, eps=0.0005) locks edge transitions cleanly to real RGB edges
         var guide = new float[n];
-        for (int i = 0; i < n; i++)
+        Parallel.For(0, n, i =>
         {
             int px = i * 4;
             guide[i] = (0.299f * rgba[px] + 0.587f * rgba[px + 1] + 0.114f * rgba[px + 2]) / 255f;
-        }
+        });
 
-        const int radius = 2; // Compact 5x5 support keeps micro chains and beads crisp
-        const float eps = 0.0015f;
+        const int radius = 1;
+        const float eps = 0.0005f;
 
         float[] meanI = BoxFilter(guide, w, h, radius);
         float[] meanP = BoxFilter(alpha, w, h, radius);
 
         var corrIIInput = new float[n];
         var corrIpInput = new float[n];
-        for (int i = 0; i < n; i++)
+        Parallel.For(0, n, i =>
         {
             corrIIInput[i] = guide[i] * guide[i];
             corrIpInput[i] = guide[i] * alpha[i];
-        }
+        });
 
         float[] corrII = BoxFilter(corrIIInput, w, h, radius);
         float[] corrIp = BoxFilter(corrIpInput, w, h, radius);
 
         var coefA = new float[n];
         var coefB = new float[n];
-        for (int i = 0; i < n; i++)
+        Parallel.For(0, n, i =>
         {
             float varI = Math.Max(0f, corrII[i] - meanI[i] * meanI[i]);
             float covIp = corrIp[i] - meanI[i] * meanP[i];
             float a = covIp / (varI + eps);
             coefA[i] = a;
             coefB[i] = meanP[i] - a * meanI[i];
-        }
+        });
 
         float[] meanA = BoxFilter(coefA, w, h, radius);
         float[] meanB = BoxFilter(coefB, w, h, radius);
 
-        // Apply guided refinement exclusively inside transition boundaries (preserve solid metal/gems & pure background)
-        for (int i = 0; i < n; i++)
+        // 4. Crisp transition tightening on boundary pixels: strips soft studio halo while keeping smooth antialiasing
+        Parallel.For(0, n, i =>
         {
             float raw = alpha[i];
-            if (raw > 0.025f && raw < 0.96f)
+            float refined = raw;
+            if (raw > 0.03f && raw < 0.94f)
             {
                 float guided = Math.Clamp(meanA[i] * guide[i] + meanB[i], 0f, 1f);
-                // Bias slightly toward preserving thin metallic filaments when BEN2 detected transition
-                alpha[i] = Math.Clamp(0.45f * raw + 0.55f * guided, 0f, 1f);
+                refined = Math.Clamp(0.40f * raw + 0.60f * guided, 0f, 1f);
             }
 
-            if (alpha[i] < 0.025f) alpha[i] = 0f;
-            else if (alpha[i] > 0.975f) alpha[i] = 1f;
+            // Crisp ramp eliminates 2px hazy background veil around chains & pearls
+            if (refined <= 0.055f)
+            {
+                alpha[i] = 0f;
+            }
+            else if (refined >= 0.91f)
+            {
+                alpha[i] = 1f;
+            }
+            else
+            {
+                float t = (refined - 0.055f) / (0.91f - 0.055f);
+                // Mild S-curve preserves delicate anti-aliased edge while crisp-locking edges
+                alpha[i] = t * t * (3f - 2f * t);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Removes tiny disconnected dust specks (<= 10px) while keeping all genuine beads,
+    /// hanging drops, and delicate earring pieces intact.
+    /// </summary>
+    private static void RemoveIsolatedDustSpecks(float[] alpha, int w, int h)
+    {
+        int n = w * h;
+        var visited = new bool[n];
+        var comp = new List<int>(64);
+        var q = new Queue<int>(64);
+
+        for (int i = 0; i < n; i++)
+        {
+            if (visited[i] || alpha[i] < 0.12f) continue;
+
+            comp.Clear();
+            q.Enqueue(i);
+            visited[i] = true;
+
+            while (q.Count > 0)
+            {
+                int cur = q.Dequeue();
+                comp.Add(cur);
+                int cx = cur % w;
+                int cy = cur / w;
+
+                if (cx > 0 && !visited[cur - 1] && alpha[cur - 1] >= 0.12f) { visited[cur - 1] = true; q.Enqueue(cur - 1); }
+                if (cx < w - 1 && !visited[cur + 1] && alpha[cur + 1] >= 0.12f) { visited[cur + 1] = true; q.Enqueue(cur + 1); }
+                if (cy > 0 && !visited[cur - w] && alpha[cur - w] >= 0.12f) { visited[cur - w] = true; q.Enqueue(cur - w); }
+                if (cy < h - 1 && !visited[cur + w] && alpha[cur + w] >= 0.12f) { visited[cur + w] = true; q.Enqueue(cur + w); }
+            }
+
+            if (comp.Count <= 10)
+            {
+                for (int k = 0; k < comp.Count; k++)
+                {
+                    alpha[comp[k]] = 0f;
+                }
+            }
         }
     }
 
@@ -538,8 +681,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         var temp = new float[w * h];
         var dst = new float[w * h];
 
-        // Separable sliding horizontal sum
-        for (int y = 0; y < h; y++)
+        Parallel.For(0, h, y =>
         {
             int row = y * w;
             float sum = 0f;
@@ -560,10 +702,9 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                 }
                 temp[row + x] = sum / count;
             }
-        }
+        });
 
-        // Separable sliding vertical sum
-        for (int x = 0; x < w; x++)
+        Parallel.For(0, w, x =>
         {
             float sum = 0f;
             int count = 0;
@@ -583,18 +724,17 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                 }
                 dst[y * w + x] = sum / count;
             }
-        }
+        });
 
         return dst;
     }
 
     /// <summary>
-    /// Strips dark/colored background fringe halos via matte color unmixing:
+    /// Strips dark/colored/white background rim halos via parallel alpha-matte color unmixing:
     ///   F = clamp((I - (1 - alpha) * B_local) / alpha)
-    /// stabilized with nearest confident foreground color for ultra-faint wisps.
     /// </summary>
-    private static void UnmixEdgeColorsAndApplyAlpha(
-        Span<byte> rgba,
+    private static void UnmixEdgeColorsParallel(
+        byte[] rgba,
         float[] alpha,
         byte[]? origInputAlpha,
         int w,
@@ -602,18 +742,18 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
     {
         int total = w * h;
         byte[] origRgb = new byte[total * 3];
-        for (int i = 0; i < total; i++)
+        Parallel.For(0, total, i =>
         {
             int px = i * 4;
             int rgb = i * 3;
             origRgb[rgb] = rgba[px];
             origRgb[rgb + 1] = rgba[px + 1];
             origRgb[rgb + 2] = rgba[px + 2];
-        }
+        });
 
         EstimateBorderBackgroundColor(rgba, w, h, out float globalBgR, out float globalBgG, out float globalBgB);
 
-        for (int y = 0; y < h; y++)
+        Parallel.For(0, h, y =>
         {
             int row = y * w;
             for (int x = 0; x < w; x++)
@@ -637,15 +777,15 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                     continue;
                 }
 
-                if (outAlpha < 246)
+                if (outAlpha < 248)
                 {
                     float sumFgW = 0f, sumFgR = 0f, sumFgG = 0f, sumFgB = 0f;
                     float sumBgW = 0f, sumBgR = 0f, sumBgG = 0f, sumBgB = 0f;
 
-                    int yMin = Math.Max(0, y - 5);
-                    int yMax = Math.Min(h - 1, y + 5);
-                    int xMin = Math.Max(0, x - 5);
-                    int xMax = Math.Min(w - 1, x + 5);
+                    int yMin = Math.Max(0, y - 4);
+                    int yMax = Math.Min(h - 1, y + 4);
+                    int xMin = Math.Max(0, x - 4);
+                    int xMax = Math.Min(w - 1, x + 4);
 
                     for (int ny = yMin; ny <= yMax; ny++)
                     {
@@ -667,7 +807,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                                 sumFgG += wFg * origRgb[nRgb + 1];
                                 sumFgB += wFg * origRgb[nRgb + 2];
                             }
-                            else if (na <= 0.03f && (origInputAlpha == null || origInputAlpha[nIdx] > 200))
+                            else if (na <= 0.02f && (origInputAlpha == null || origInputAlpha[nIdx] > 200))
                             {
                                 sumBgW += distW;
                                 sumBgR += distW * origRgb[nRgb];
@@ -686,7 +826,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                     float bG = sumBgW > 1e-4f ? sumBgG / sumBgW : globalBgG;
                     float bB = sumBgW > 1e-4f ? sumBgB / sumBgW : globalBgB;
 
-                    float alphaSafe = Math.Max(a, 0.24f);
+                    float alphaSafe = Math.Max(a, 0.28f);
                     float unmixR = Math.Clamp((obsR - (1f - a) * bR) / alphaSafe, 0f, 255f);
                     float unmixG = Math.Clamp((obsG - (1f - a) * bG) / alphaSafe, 0f, 255f);
                     float unmixB = Math.Clamp((obsB - (1f - a) * bB) / alphaSafe, 0f, 255f);
@@ -697,8 +837,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                         float fG = sumFgG / sumFgW;
                         float fB = sumFgB / sumFgW;
 
-                        // Smoothly mix clean color-unmixed edge with nearest confident metal/gem tone
-                        float unmixWeight = Math.Clamp((a - 0.12f) / 0.55f, 0.15f, 0.85f);
+                        float unmixWeight = Math.Clamp((a - 0.14f) / 0.56f, 0.18f, 0.85f);
                         rgba[px] = (byte)Math.Clamp((int)MathF.Round(unmixR * unmixWeight + fR * (1f - unmixWeight)), 0, 255);
                         rgba[px + 1] = (byte)Math.Clamp((int)MathF.Round(unmixG * unmixWeight + fG * (1f - unmixWeight)), 0, 255);
                         rgba[px + 2] = (byte)Math.Clamp((int)MathF.Round(unmixB * unmixWeight + fB * (1f - unmixWeight)), 0, 255);
@@ -713,7 +852,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
 
                 rgba[px + 3] = outAlpha;
             }
-        }
+        });
     }
 
     private static void EstimateBorderBackgroundColor(
@@ -902,7 +1041,6 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                 "Background removal validation failed: jewellery subject could not be detected cleanly.");
         }
 
-        // Check outer 2px border perimeter for unremoved solid background blocks
         int borderTotal = 0;
         int borderOpaque = 0;
         for (int y = 0; y < expectedH; y++)

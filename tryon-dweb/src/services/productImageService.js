@@ -2,8 +2,8 @@ import { API_BASE_URL, productImagesApi, resolveImageUrl } from './api';
 
 export { API_BASE_URL, resolveImageUrl };
 
-export const uploadProductImages = (productId, files) =>
-  productImagesApi.upload(productId, files);
+export const uploadProductImages = (productId, files, options) =>
+  productImagesApi.upload(productId, files, options);
 
 export const getProductImages = (productId) =>
   productImagesApi.getByProduct(productId);

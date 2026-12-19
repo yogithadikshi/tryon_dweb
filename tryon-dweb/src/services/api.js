@@ -108,12 +108,13 @@ export const productsApi = {
 
 export const productImagesApi = {
   getByProduct: (productId) => request(`/api/products/${productId}/images`),
-  upload: (productId, files) => {
+  upload: (productId, files, { removeBg = true } = {}) => {
     const formData = new FormData();
     Array.from(files).forEach((file) => {
       formData.append('files', file);
     });
-    return request(`/api/products/${productId}/images`, {
+    const suffix = removeBg ? '' : '?removeBg=false';
+    return request(`/api/products/${productId}/images${suffix}`, {
       method: 'POST',
       body: formData,
     });

@@ -31,7 +31,8 @@ public class ProductImagesController(
     public async Task<IActionResult> Upload(
         int productId,
         [FromForm] List<IFormFile> files,
-        CancellationToken cancellationToken)
+        [FromQuery] bool removeBg = true,
+        CancellationToken cancellationToken = default)
     {
         if (!await db.Products.AnyAsync(x => x.ProductId == productId && x.IsActive, cancellationToken))
             return NotFound();
@@ -57,14 +58,29 @@ public class ProductImagesController(
         {
             foreach (var f in files)
             {
-                await using var inputStream = f.OpenReadStream();
-                var processedPngBytes = await backgroundRemoval.RemoveBackgroundToPngAsync(
-                    inputStream,
-                    cancellationToken);
+                string name;
+                string fullPath;
 
-                var name = $"{Guid.NewGuid():N}.png";
-                var fullPath = Path.Combine(dir, name);
-                await System.IO.File.WriteAllBytesAsync(fullPath, processedPngBytes, cancellationToken);
+                if (removeBg)
+                {
+                    await using var inputStream = f.OpenReadStream();
+                    var processedPngBytes = await backgroundRemoval.RemoveBackgroundToPngAsync(
+                        inputStream,
+                        cancellationToken);
+
+                    name = $"{Guid.NewGuid():N}.png";
+                    fullPath = Path.Combine(dir, name);
+                    await System.IO.File.WriteAllBytesAsync(fullPath, processedPngBytes, cancellationToken);
+                }
+                else
+                {
+                    var ext = Path.GetExtension(f.FileName).ToLowerInvariant();
+                    name = $"{Guid.NewGuid():N}{ext}";
+                    fullPath = Path.Combine(dir, name);
+                    await using var outStream = System.IO.File.Create(fullPath);
+                    await f.CopyToAsync(outStream, cancellationToken);
+                }
+
                 writtenPaths.Add(fullPath);
 
                 added.Add(new ProductImage

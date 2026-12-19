@@ -93,12 +93,14 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   });
   const [formFiles, setFormFiles] = useState([]);
   const [formPrimaryIndex, setFormPrimaryIndex] = useState(0);
+  const [formRemoveBg, setFormRemoveBg] = useState(true);
   const formUploadInputRef = useRef(null);
 
   // ProductImages drawer/panel state
   const [imageManagerProduct, setImageManagerProduct] = useState(null);
   const [productImages, setProductImages] = useState([]);
   const [selectedFiles, setSelectedFiles] = useState([]);
+  const [uploadActionMode, setUploadActionMode] = useState(null); // 'remove' | 'keep' | null
   const [brokenImageIds, setBrokenImageIds] = useState({});
   const uploadInputRef = useRef(null);
 
@@ -318,7 +320,9 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
       }
 
       if (savedProductId && formFiles.length > 0) {
-        const uploaded = await productImagesApi.upload(savedProductId, formFiles);
+        const uploaded = await productImagesApi.upload(savedProductId, formFiles, {
+          removeBg: formRemoveBg,
+        });
         const chosen = uploaded?.[formPrimaryIndex];
         if (chosen && !chosen.isPrimary) {
           await productImagesApi.setPrimary(savedProductId, chosen.imageId);
@@ -333,7 +337,9 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         editingProductId
           ? 'Product updated successfully.'
           : formFiles.length > 0
-          ? `Product created with ${formFiles.length} transparent PNG image(s) (background auto-removed).`
+          ? formRemoveBg
+            ? `Product created with ${formFiles.length} transparent PNG image(s) (background auto-removed).`
+            : `Product created with ${formFiles.length} original image(s) (background kept).`
           : 'Product created successfully.'
       );
       resetProductForm();
@@ -390,12 +396,14 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     }
   };
 
-  const handleUploadImages = async (e) => {
-    e.preventDefault();
+  const handleUploadImages = async (removeBg = true) => {
     if (!imageManagerProduct || selectedFiles.length === 0) return;
     setBusy(true);
+    setUploadActionMode(removeBg ? 'remove' : 'keep');
     try {
-      await productImagesApi.upload(imageManagerProduct.productId, selectedFiles);
+      await productImagesApi.upload(imageManagerProduct.productId, selectedFiles, {
+        removeBg,
+      });
       setSelectedFiles([]);
       setBrokenImageIds({});
       if (uploadInputRef.current) {
@@ -403,12 +411,17 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
       }
       const imgs = await productImagesApi.getByProduct(imageManagerProduct.productId);
       setProductImages(imgs || []);
-      showSuccess('Background removed automatically & transparent PNG uploaded.');
+      showSuccess(
+        removeBg
+          ? 'Background removed automatically & transparent PNG uploaded.'
+          : 'Original image(s) uploaded without background removal.'
+      );
       await refreshAll();
     } catch (err) {
       showError(err);
     } finally {
       setBusy(false);
+      setUploadActionMode(null);
     }
   };
 
@@ -762,11 +775,34 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
             </div>
 
             <div className="rounded-xl bg-[#050F21] border border-white/15 p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="block text-xs font-semibold text-[#C8B99B]">
                   7. Upload Images (Front / Side / Back)
                 </label>
-                <span className="text-[10px] text-emerald-300">Auto BG Removal → PNG</span>
+                <div className="inline-flex rounded-full bg-[#091933] p-0.5 border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setFormRemoveBg(true)}
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                      formRemoveBg
+                        ? 'bg-gold-400 text-[#091933]'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Remove BG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormRemoveBg(false)}
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                      !formRemoveBg
+                        ? 'bg-gold-400 text-[#091933]'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Don&apos;t Remove BG
+                  </button>
+                </div>
               </div>
               <input
                 ref={formUploadInputRef}
@@ -1084,7 +1120,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                   </button>
                 </div>
 
-                <form onSubmit={handleUploadImages} className="space-y-3">
+                <div className="space-y-3">
                   <div className="flex flex-wrap items-center gap-3">
                     <input
                       ref={uploadInputRef}
@@ -1098,15 +1134,26 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                       className="text-xs text-slate-200 file:mr-3 file:rounded-full file:border-0 file:bg-gold-400 file:px-4 file:py-1.5 file:text-xs file:font-semibold file:text-[#091933]"
                     />
                     <button
-                      type="submit"
+                      type="button"
                       disabled={busy || selectedFiles.length === 0}
+                      onClick={() => handleUploadImages(true)}
                       className="gold-shimmer-btn rounded-full px-5 py-1.5 text-xs font-semibold disabled:opacity-50"
                     >
                       <span className="relative z-10">
-                        {busy
+                        {busy && uploadActionMode === 'remove'
                           ? 'Removing Background…'
                           : `Upload & Remove BG ${selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}`}
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || selectedFiles.length === 0}
+                      onClick={() => handleUploadImages(false)}
+                      className="rounded-full px-5 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/25 transition disabled:opacity-50"
+                    >
+                      {busy && uploadActionMode === 'keep'
+                        ? 'Uploading Original…'
+                        : `Upload Original (Don't Remove BG) ${selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}`}
                     </button>
                   </div>
 
@@ -1141,7 +1188,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                       ))}
                     </div>
                   )}
-                </form>
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                   {productImages.map((img, idx) => {

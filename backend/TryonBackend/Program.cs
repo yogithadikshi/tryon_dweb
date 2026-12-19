@@ -6,7 +6,9 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
-builder.Services.AddSingleton<IBackgroundRemovalService, OnnxBackgroundRemovalService>();
+builder.Services.AddSingleton<OnnxBackgroundRemovalService>();
+builder.Services.AddSingleton<IBackgroundRemovalService>(sp => sp.GetRequiredService<OnnxBackgroundRemovalService>());
+builder.Services.AddHostedService<OnnxWarmupService>();
 builder.Services.AddCors(o => o.AddPolicy("Frontend", p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 var app = builder.Build();
 if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }
