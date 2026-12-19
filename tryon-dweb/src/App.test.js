@@ -4,17 +4,20 @@ import CatalogAdmin from './components/CatalogAdmin';
 import JewelleryVisual from './components/JewelleryVisual';
 import { createCurvedRingWrapGeometry } from './components/RingTryOnCanvas';
 import TryOnStudio from './components/TryOnStudio';
+import * as earringImageService from './services/earringImageService';
+import * as maangTikkaService from './services/maangTikkaService';
+import * as mediapipeTryOn from './services/mediapipeTryOn';
 import { analyzeRingProductAsset } from './services/ringAssetAnalyzer';
-import {
+
+const {
   FINGER_OPTIONS,
   computeFaceAnchors,
   computeHandAnchors,
   computePoseWristAnchor,
   computeRing3DPose,
+  selectPrimaryFaceLandmarks,
   smoothRingPose,
-} from './services/mediapipeTryOn';
-import * as earringImageService from './services/earringImageService';
-import * as maangTikkaService from './services/maangTikkaService';
+} = mediapipeTryOn;
 
 afterEach(() => {
   jest.restoreAllMocks();
@@ -574,6 +577,54 @@ test('analyzeEarringColumns splits two-earring pair images and preserves single-
   expect(singleResult.isPair).toBe(false);
 });
 
+test('analyzeEarringMask splits diagonal, vertical, and multi-part earring pairs without splitting a single earring', () => {
+  const fillBox = (mask, w, x0, y0, x1, y1) => {
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        mask[y * w + x] = 1;
+      }
+    }
+  };
+
+  // 1. Diagonal pair with overlapping X columns (bottom-left x=30..52, top-right x=48..70)
+  const diagW = 100;
+  const diagH = 120;
+  const diagMask = new Uint8Array(diagW * diagH);
+  fillBox(diagMask, diagW, 30, 62, 52, 105);
+  fillBox(diagMask, diagW, 48, 12, 70, 55);
+  const diagRes = earringImageService.analyzeEarringMask(diagMask, diagW, diagH);
+  expect(diagRes.isPair).toBe(true);
+  expect(diagRes.leftCluster.cx).toBeLessThan(diagRes.rightCluster.cx);
+
+  // 2. Vertically stacked pair (full X overlap)
+  const vertMask = new Uint8Array(diagW * diagH);
+  fillBox(vertMask, diagW, 38, 10, 62, 46);
+  fillBox(vertMask, diagW, 38, 68, 62, 104);
+  const vertRes = earringImageService.analyzeEarringMask(vertMask, diagW, diagH);
+  expect(vertRes.isPair).toBe(true);
+  expect(vertRes.leftCluster.cy).toBeLessThan(vertRes.rightCluster.cy);
+
+  // 3. Pair of multi-part earrings (stud + detached drop on both sides -> must group into Left + Right)
+  const multiW = 120;
+  const multiH = 100;
+  const multiMask = new Uint8Array(multiW * multiH);
+  fillBox(multiMask, multiW, 20, 15, 32, 27); // Left stud
+  fillBox(multiMask, multiW, 14, 30, 38, 82); // Left drop (3px gap)
+  fillBox(multiMask, multiW, 88, 15, 100, 27); // Right stud
+  fillBox(multiMask, multiW, 82, 30, 106, 82); // Right drop (3px gap)
+  const multiRes = earringImageService.analyzeEarringMask(multiMask, multiW, multiH);
+  expect(multiRes.isPair).toBe(true);
+  expect(multiRes.leftCluster.maxX).toBeLessThan(45);
+  expect(multiRes.rightCluster.minX).toBeGreaterThan(75);
+
+  // 4. Single multi-part earring (stud + larger jhumka drop -> must stay ONE earring)
+  const singleMultiMask = new Uint8Array(diagW * diagH);
+  fillBox(singleMultiMask, diagW, 44, 15, 56, 28); // Stud
+  fillBox(singleMultiMask, diagW, 34, 31, 66, 95); // Drop
+  const singleMultiRes = earringImageService.analyzeEarringMask(singleMultiMask, diagW, diagH);
+  expect(singleMultiRes.isPair).toBe(false);
+});
+
 test('JewelleryVisual renders separate left and right single-earring crops when image is a pair', async () => {
   jest.spyOn(earringImageService, 'splitEarringPairImage').mockResolvedValue({
     isPair: true,
@@ -1088,4 +1139,91 @@ test('analyzeRingProductAsset identifies Gents Rings style and RingTryOnCanvas b
 
   const geo = createCurvedRingWrapGeometry(0.99, 0.845, 0.6, Math.PI, 0, true, 8);
   expect(geo).toBeTruthy();
+});
+
+test('selectPrimaryFaceLandmarks picks largest foreground face and per-ear dragging keeps opposite ear anchored', async () => {
+  const smallBgFace = Array.from({ length: 468 }, () => ({ x: 0.2, y: 0.3 }));
+  smallBgFace[234] = { x: 0.16, y: 0.3 };
+  smallBgFace[454] = { x: 0.24, y: 0.3 };
+  smallBgFace[10] = { x: 0.2, y: 0.22 };
+  smallBgFace[152] = { x: 0.2, y: 0.38 };
+
+  const largeFgFace = Array.from({ length: 468 }, () => ({ x: 0.72, y: 0.5 }));
+  largeFgFace[10] = { x: 0.72, y: 0.2 };
+  largeFgFace[152] = { x: 0.72, y: 0.72 };
+  largeFgFace[33] = { x: 0.62, y: 0.38 };
+  largeFgFace[263] = { x: 0.82, y: 0.38 };
+  largeFgFace[234] = { x: 0.54, y: 0.44 };
+  largeFgFace[454] = { x: 0.90, y: 0.44 };
+  largeFgFace[177] = { x: 0.56, y: 0.52 };
+  largeFgFace[401] = { x: 0.88, y: 0.52 };
+  largeFgFace[1] = { x: 0.72, y: 0.48 };
+  largeFgFace[279] = { x: 0.75, y: 0.48 };
+
+  expect(selectPrimaryFaceLandmarks([smallBgFace, largeFgFace])).toBe(largeFgFace);
+
+  jest.spyOn(mediapipeTryOn, 'getFaceLandmarker').mockResolvedValue({
+    detect: () => ({ faceLandmarks: [smallBgFace, largeFgFace] }),
+  });
+
+  const earrings = {
+    id: 404,
+    name: 'Test Drop Earrings',
+    category: 'Earrings',
+    metal: 'Gold',
+    gender: 'Female',
+    tryOnZone: 'earrings',
+    renderSvg: (c) => <svg data-testid="ear-svg" className={c} />,
+  };
+
+  render(
+    <TryOnStudio
+      mode="upload"
+      uploadedImage="data:image/png;base64,PORTRAIT"
+      pieces={[earrings]}
+      selectedPiece={earrings}
+      selectedAudience="all"
+      selectedSubcategory="All"
+      onSelectAudience={jest.fn()}
+      onSelectSubcategory={jest.fn()}
+      onSelectMetal={jest.fn()}
+      onSelectPiece={jest.fn()}
+    />
+  );
+
+  const stage = screen.getByLabelText('Virtual try-on stage');
+  stage.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width: 1000,
+    height: 625,
+    right: 1000,
+    bottom: 625,
+  });
+
+  const portrait = screen.getByAltText('Uploaded portrait for jewellery try-on');
+  Object.defineProperty(portrait, 'complete', { value: true });
+  Object.defineProperty(portrait, 'naturalWidth', { value: 1000 });
+  Object.defineProperty(portrait, 'naturalHeight', { value: 625 });
+  fireEvent.load(portrait);
+
+  await waitFor(() => {
+    expect(within(stage).getAllByTestId('ear-svg')).toHaveLength(2);
+  });
+
+  const svgs = within(stage).getAllByTestId('ear-svg');
+  const firstEar = svgs[0].closest('[role="presentation"]');
+  const secondEar = svgs[1].closest('[role="presentation"]');
+  const initialFirstLeft = parseFloat(firstEar.style.left);
+
+  // Drag ONLY the second ear by a small delta; neither ear should jump to the opposite side
+  fireEvent.pointerDown(secondEar, { clientX: 909, clientY: 300 });
+  fireEvent(
+    stage,
+    new MouseEvent('pointermove', { bubbles: true, clientX: 930, clientY: 305 })
+  );
+  fireEvent.pointerUp(stage);
+
+  expect(parseFloat(firstEar.style.left)).toBeCloseTo(initialFirstLeft, 2);
+  expect(parseFloat(secondEar.style.left)).toBeCloseTo(93, 1);
 });

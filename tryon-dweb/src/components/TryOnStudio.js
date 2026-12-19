@@ -14,6 +14,7 @@ import {
   getPoseLandmarker,
   isFaceZone,
   isHandZone,
+  selectPrimaryFaceLandmarks,
   smoothAnchors,
   smoothRingPose,
 } from '../services/mediapipeTryOn';
@@ -71,6 +72,7 @@ export default function TryOnStudio({
   const [ringPose, setRingPose] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [draggingPieceId, setDraggingPieceId] = useState(null);
+  const [draggingAnchorKey, setDraggingAnchorKey] = useState(null);
 
   const activeMode = uploadedImage
     ? 'upload'
@@ -138,6 +140,7 @@ export default function TryOnStudio({
     if (!piece) {
       return {
         manualOffset: { x: 0, y: 0 },
+        manualOffsetsByKey: {},
         overlayPos: { x: 50, y: 58, scale: 1 },
         scaleMultiplier: 1,
         rotation: 0,
@@ -147,6 +150,7 @@ export default function TryOnStudio({
     const saved = pieceAdjustments[piece.id] || {};
     return {
       manualOffset: saved.manualOffset || { x: 0, y: 0 },
+      manualOffsetsByKey: saved.manualOffsetsByKey || {},
       overlayPos: saved.overlayPos || piece.defaultPos || { x: 50, y: 58, scale: 1 },
       scaleMultiplier: saved.scaleMultiplier ?? 1,
       rotation: saved.rotation ?? 0,
@@ -383,7 +387,7 @@ export default function TryOnStudio({
               ? poseLandmarker.detectForVideo(video, now)
               : null;
 
-            const faceLm = faceResult?.faceLandmarks?.[0] || null;
+            const faceLm = selectPrimaryFaceLandmarks(faceResult?.faceLandmarks);
             const handLm = handResult?.landmarks?.[0] || null;
             const poseLm = poseResult?.landmarks?.[0] || null;
 
@@ -562,7 +566,7 @@ export default function TryOnStudio({
         const handResult = handLandmarker ? handLandmarker.detect(imgEl) : null;
         const poseResult = poseLandmarker ? poseLandmarker.detect(imgEl) : null;
 
-        const faceLm = faceResult?.faceLandmarks?.[0] || null;
+        const faceLm = selectPrimaryFaceLandmarks(faceResult?.faceLandmarks);
         const handLm = handResult?.landmarks?.[0] || null;
         const poseLm = poseResult?.landmarks?.[0] || null;
 
@@ -714,8 +718,8 @@ export default function TryOnStudio({
   const handlePointerMove = (e) => {
     if (!isDragging || !stageRef.current) return;
     const rect = stageRef.current.getBoundingClientRect();
-    const pointerX = Math.min(94, Math.max(6, ((e.clientX - rect.left) / rect.width) * 100));
-    const pointerY = Math.min(94, Math.max(6, ((e.clientY - rect.top) / rect.height) * 100));
+    const pointerX = Math.min(98, Math.max(2, ((e.clientX - rect.left) / rect.width) * 100));
+    const pointerY = Math.min(96, Math.max(4, ((e.clientY - rect.top) / rect.height) * 100));
 
     const targetPiece =
       wornPieces.find((p) => p.id === draggingPieceId) || selectedPiece;
@@ -731,13 +735,28 @@ export default function TryOnStudio({
         },
       });
     } else if (autoTrack && targetAnchors?.length) {
-      const primary = targetAnchors[0];
-      updatePieceAdj(targetPiece.id, {
-        manualOffset: {
-          x: pointerX - primary.x,
-          y: pointerY - primary.y,
-        },
-      });
+      const grabbedAnchor =
+        (draggingAnchorKey &&
+          targetAnchors.find((a) => a.key === draggingAnchorKey)) ||
+        targetAnchors[0];
+      if (targetAnchors.length > 1) {
+        updatePieceAdj(targetPiece.id, (prev) => ({
+          manualOffsetsByKey: {
+            ...(prev.manualOffsetsByKey || {}),
+            [grabbedAnchor.key]: {
+              x: pointerX - grabbedAnchor.x,
+              y: pointerY - grabbedAnchor.y,
+            },
+          },
+        }));
+      } else {
+        updatePieceAdj(targetPiece.id, {
+          manualOffset: {
+            x: pointerX - grabbedAnchor.x,
+            y: pointerY - grabbedAnchor.y,
+          },
+        });
+      }
     } else {
       updatePieceAdj(targetPiece.id, (prev) => ({
         overlayPos: {
@@ -771,27 +790,35 @@ export default function TryOnStudio({
     const isFocused = wornPiece.id === selectedPiece?.id;
 
     if (zoneAnchors?.length) {
-      return zoneAnchors.map((anchor) => ({
-        key: `${wornPiece.id}-${anchor.key}`,
-        piece: wornPiece,
-        pieceVisual,
-        isFocused,
-        x: anchor.x + adj.manualOffset.x,
-        y: anchor.y + adj.manualOffset.y,
-        scale: anchor.scale * adj.scaleMultiplier,
-        rotation: anchor.rotation + adj.rotation,
-        rotateX: anchor.rotateX || 0,
-        rotateY: anchor.rotateY || 0,
-        opacity: anchor.opacity ?? 1,
-        singleEarring: zone === 'earrings',
-        foldMaangTikka: zone === 'maang-tikka',
-        earSide:
-          anchor.key === 'ear-left'
-            ? 'left'
-            : anchor.key === 'ear-right'
-            ? 'right'
-            : null,
-      }));
+      return zoneAnchors.map((anchor) => {
+        const keyOffset = adj.manualOffsetsByKey?.[anchor.key];
+        const offset =
+          zoneAnchors.length > 1
+            ? keyOffset || adj.manualOffset
+            : adj.manualOffset;
+        return {
+          key: `${wornPiece.id}-${anchor.key}`,
+          anchorKey: anchor.key,
+          piece: wornPiece,
+          pieceVisual,
+          isFocused,
+          x: anchor.x + (offset?.x || 0),
+          y: anchor.y + (offset?.y || 0),
+          scale: anchor.scale * adj.scaleMultiplier,
+          rotation: anchor.rotation + adj.rotation,
+          rotateX: anchor.rotateX || 0,
+          rotateY: anchor.rotateY || 0,
+          opacity: anchor.opacity ?? 1,
+          singleEarring: zone === 'earrings',
+          foldMaangTikka: zone === 'maang-tikka',
+          earSide:
+            anchor.key === 'ear-left'
+              ? 'left'
+              : anchor.key === 'ear-right'
+              ? 'right'
+              : null,
+        };
+      });
     }
 
     if (activeMode !== 'preview' && autoTrack && isFaceZone(zone)) {
@@ -942,10 +969,12 @@ export default function TryOnStudio({
             onPointerUp={() => {
               setIsDragging(false);
               setDraggingPieceId(null);
+              setDraggingAnchorKey(null);
             }}
             onPointerLeave={() => {
               setIsDragging(false);
               setDraggingPieceId(null);
+              setDraggingAnchorKey(null);
             }}
             className="relative w-full aspect-[16/10] min-h-[340px] rounded-[22px] overflow-hidden mirror-radial-bg border border-[#1E3B6E]/65 shadow-[0_24px_65px_rgba(9,25,51,0.28)] select-none"
           >
@@ -1034,6 +1063,7 @@ export default function TryOnStudio({
                     e.stopPropagation();
                     onSelectPiece?.(ov.piece);
                     setDraggingPieceId(ov.piece.id);
+                    setDraggingAnchorKey(ov.anchorKey || null);
                     setIsDragging(true);
                   }}
                   style={{
@@ -1278,6 +1308,7 @@ export default function TryOnStudio({
                 updatePieceAdj(selectedPiece?.id, {
                   overlayPos: selectedPiece?.defaultPos || { x: 50, y: 58, scale: 1 },
                   manualOffset: { x: 0, y: 0 },
+                  manualOffsetsByKey: {},
                   scaleMultiplier: 1,
                   rotation: 0,
                 })

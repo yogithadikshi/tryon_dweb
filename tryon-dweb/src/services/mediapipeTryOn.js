@@ -53,17 +53,17 @@ export async function getFaceLandmarker(runningMode = 'VIDEO') {
         delegate: 'GPU',
       },
       runningMode,
-      numFaces: 1,
-      minFaceDetectionConfidence: 0.35,
-      minFacePresenceConfidence: 0.32,
-      minTrackingConfidence: 0.32,
+      numFaces: 2,
+      minFaceDetectionConfidence: 0.28,
+      minFacePresenceConfidence: 0.28,
+      minTrackingConfidence: 0.28,
     }).catch(() =>
       FaceLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: FACE_MODEL_URL,
         },
         runningMode,
-        numFaces: 1,
+        numFaces: 2,
       })
     );
   }
@@ -74,6 +74,32 @@ export async function getFaceLandmarker(runningMode = 'VIDEO') {
     currentFaceMode = runningMode;
   }
   return instance;
+}
+
+/**
+ * Picks the largest foreground face when multiple faces appear in the frame
+ * so someone sitting in the background never steals earring/necklace tracking.
+ */
+export function selectPrimaryFaceLandmarks(faceLandmarksList) {
+  if (!Array.isArray(faceLandmarksList) || faceLandmarksList.length === 0) {
+    return null;
+  }
+  if (faceLandmarksList.length === 1) {
+    return faceLandmarksList[0];
+  }
+  let best = faceLandmarksList[0];
+  let bestScore = -1;
+  for (const lm of faceLandmarksList) {
+    if (!lm || lm.length < 455) continue;
+    const spanX = Math.abs((lm[454]?.x ?? 0) - (lm[234]?.x ?? 0));
+    const spanY = Math.abs((lm[152]?.y ?? 0) - (lm[10]?.y ?? 0));
+    const score = spanX + spanY;
+    if (score > bestScore) {
+      bestScore = score;
+      best = lm;
+    }
+  }
+  return best;
 }
 
 export async function getHandLandmarker(runningMode = 'VIDEO') {
@@ -548,13 +574,13 @@ export function computeFaceAnchors(
     const leftOutward = leftJaw.x < faceCenterX ? -1 : 1;
     const rightOutward = rightJaw.x < faceCenterX ? -1 : 1;
 
-    // Hide far-side ear when head turns sharply sideways in 3D
+    // Hide far-side ear when head turns into 3/4 or side profile in 3D
     const leftEarHidden =
-      (leftJaw.x < faceCenterX && yawOffset < -0.26) ||
-      (leftJaw.x > faceCenterX && yawOffset > 0.26);
+      (leftJaw.x < faceCenterX && yawOffset < -0.2) ||
+      (leftJaw.x > faceCenterX && yawOffset > 0.2);
     const rightEarHidden =
-      (rightJaw.x < faceCenterX && yawOffset < -0.26) ||
-      (rightJaw.x > faceCenterX && yawOffset > 0.26);
+      (rightJaw.x < faceCenterX && yawOffset < -0.2) ||
+      (rightJaw.x > faceCenterX && yawOffset > 0.2);
 
     // Anchor horizontal X to the outer cheek/tragus edge (234/454) rather than inward jaw (177/401),
     // applying symmetric front earlobe offset plus 3D pinna projection on the facing ear when yawed.
@@ -564,11 +590,15 @@ export function computeFaceAnchors(
       if (absYaw < 0.02) return basePct;
       const isFacingEar = outwardDir * yawOffset < 0;
       if (!isFacingEar) {
-        return basePct * clamp(1 - absYaw / 0.22, 0, 1);
+        return basePct * clamp(1 - absYaw / 0.2, 0, 1);
       }
-      const pinnaProjectionPx = faceHeightPx * 0.18 * absYaw;
+      const pinnaProjectionPx = faceHeightPx * 0.24 * absYaw;
       return basePct + (pinnaProjectionPx / safeBoxW) * 100;
     };
+
+    const absYaw = Math.abs(yawOffset);
+    const yawLobeDropPct =
+      absYaw > 0.08 ? faceHeight * 0.03 * clamp((absYaw - 0.08) / 0.32, 0, 1) : 0;
 
     const leftFacing = leftOutward * yawOffset < 0;
     const rightFacing = rightOutward * yawOffset < 0;
@@ -579,10 +609,14 @@ export function computeFaceAnchors(
         leftCheek.x * 0.85 +
           leftJaw.x * 0.15 +
           leftOutward * yawEarBackPct(leftOutward),
-        4,
-        96
+        2,
+        98
       ),
-      y: clamp(leftCheek.y * 0.50 + leftJaw.y * 0.50, 6, 94),
+      y: clamp(
+        leftCheek.y * 0.50 + leftJaw.y * 0.50 + (leftFacing ? yawLobeDropPct : 0),
+        6,
+        94
+      ),
       scale: earScale * (leftFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.14,
       rotateX: clamp(pitchDeg * 0.35, -5, 5),
@@ -595,10 +629,14 @@ export function computeFaceAnchors(
         rightCheek.x * 0.85 +
           rightJaw.x * 0.15 +
           rightOutward * yawEarBackPct(rightOutward),
-        4,
-        96
+        2,
+        98
       ),
-      y: clamp(rightCheek.y * 0.50 + rightJaw.y * 0.50, 6, 94),
+      y: clamp(
+        rightCheek.y * 0.50 + rightJaw.y * 0.50 + (rightFacing ? yawLobeDropPct : 0),
+        6,
+        94
+      ),
       scale: earScale * (rightFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.14,
       rotateX: clamp(pitchDeg * 0.35, -5, 5),
