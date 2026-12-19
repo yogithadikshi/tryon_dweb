@@ -822,39 +822,93 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
               />
             </div>
 
-            <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0d142c] via-[#131936] to-[#1b183a] border border-[#e3b95c]/70 p-4 shadow-[0_0_24px_rgba(227,185,92,0.16),inset_0_0_20px_rgba(124,95,212,0.14)] space-y-3.5">
-              {/* Subtle luxury corner wave + diamond ring accent */}
+            <div className="relative pt-2 p-4 space-y-3.5">
+              {/* Layer 1 (Back): Glowing gold diamond ring nestled along the top-right curve */}
               <svg
-                viewBox="0 0 180 72"
+                viewBox="0 0 80 80"
                 fill="none"
                 aria-hidden="true"
-                className="pointer-events-none absolute -top-1 right-0 w-40 h-16 opacity-65"
+                className="pointer-events-none absolute top-1.5 right-4 z-0 w-[68px] h-[68px] drop-shadow-[0_0_12px_rgba(250,214,120,0.68)]"
               >
-                <path
-                  d="M0 4C48 4 64 36 112 36C146 36 164 46 180 68"
-                  stroke="url(#tikkaUploadWave)"
-                  strokeWidth="1.2"
-                />
-                <g transform="translate(132, 6)">
-                  <circle cx="16" cy="22" r="10.5" stroke="#f5cf72" strokeWidth="1.8" />
-                  <path
-                    d="M11 9.5L13.5 5.5H18.5L21 9.5L16 13.5L11 9.5Z"
-                    stroke="#fae19c"
-                    strokeWidth="1.5"
-                    strokeLinejoin="round"
-                  />
-                  <path d="M13.5 5.5L16 9.5L18.5 5.5" stroke="#fae19c" strokeWidth="1" />
-                </g>
                 <defs>
-                  <linearGradient id="tikkaUploadWave" x1="0" y1="0" x2="180" y2="68" gradientUnits="userSpaceOnUse">
-                    <stop stopColor="#b074e6" stopOpacity="0.6" />
-                    <stop offset="1" stopColor="#f5cf72" stopOpacity="0.95" />
+                  <radialGradient id="ringGlowAura" cx="50%" cy="55%" r="50%">
+                    <stop offset="0%" stopColor="#fde68a" stopOpacity="0.45" />
+                    <stop offset="60%" stopColor="#f59e0b" stopOpacity="0.14" />
+                    <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
+                  </radialGradient>
+                  <linearGradient id="goldBandGrad" x1="16" y1="26" x2="64" y2="70" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#fff3c4" />
+                    <stop offset="45%" stopColor="#f5c962" />
+                    <stop offset="100%" stopColor="#c78d24" />
                   </linearGradient>
                 </defs>
+                <circle cx="40" cy="44" r="34" fill="url(#ringGlowAura)" />
+                <g transform="rotate(14 40 44)">
+                  {/* Ring band */}
+                  <circle cx="40" cy="51" r="18" stroke="url(#goldBandGrad)" strokeWidth="4.4" />
+                  <circle cx="40" cy="51" r="15.8" stroke="#fff7d6" strokeOpacity="0.45" strokeWidth="0.9" />
+                  {/* Diamond setting prongs & crown */}
+                  <path
+                    d="M27 25L33 15.5H47L53 25L40 35.5L27 25Z"
+                    fill="#fef3c7"
+                    fillOpacity="0.18"
+                    stroke="url(#goldBandGrad)"
+                    strokeWidth="2.1"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M27 25H53" stroke="#fde68a" strokeWidth="1.6" />
+                  <path
+                    d="M33 15.5L36.5 25L40 35.5L43.5 25L47 15.5"
+                    stroke="#fef08a"
+                    strokeWidth="1.25"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M36.5 25L40 15.5L43.5 25" stroke="#ffffff" strokeOpacity="0.85" strokeWidth="1.1" />
+                </g>
+              </svg>
+
+              {/* Layer 2 (Middle): Sculpted navy-indigo card with dipped S-curve gold/violet border */}
+              <svg
+                viewBox="0 0 600 320"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-[1] w-full h-full drop-shadow-[0_0_16px_rgba(235,187,82,0.22)]"
+              >
+                <defs>
+                  <linearGradient id="sec7CardFill" x1="0" y1="0" x2="600" y2="320" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#0d142c" />
+                    <stop offset="55%" stopColor="#131936" />
+                    <stop offset="100%" stopColor="#1c193b" />
+                  </linearGradient>
+                  <linearGradient id="sec7BorderGrad" x1="0" y1="0" x2="600" y2="320" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#ffe59e" />
+                    <stop offset="32%" stopColor="#e6b756" />
+                    <stop offset="62%" stopColor="#b06be6" />
+                    <stop offset="82%" stopColor="#ffe394" />
+                    <stop offset="100%" stopColor="#f3be52" />
+                  </linearGradient>
+                </defs>
+                {/* Sculpted card shape matching top-right S-curve cutout */}
+                <path
+                  d="M 4 24 Q 4 4 24 4 L 382 4 C 446 4 468 46 516 50 C 556 54 596 60 596 86 L 596 296 Q 596 316 576 316 L 24 316 Q 4 316 4 296 Z"
+                  fill="url(#sec7CardFill)"
+                  stroke="url(#sec7BorderGrad)"
+                  strokeWidth="2.2"
+                  vectorEffect="non-scaling-stroke"
+                />
+                {/* Soft decorative silk wave along lower rim */}
+                <path
+                  d="M 6 268 C 120 306 230 278 360 300 C 470 318 545 292 594 268"
+                  fill="none"
+                  stroke="#f5cf72"
+                  strokeOpacity="0.16"
+                  strokeWidth="1"
+                  vectorEffect="non-scaling-stroke"
+                />
               </svg>
 
               {/* Header */}
-              <div className="relative z-10 flex items-start gap-2.5">
+              <div className="relative z-10 flex items-start gap-2.5 pr-16">
                 <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#f5cf72]/45 bg-[#251f33]/75 text-[#f5cf72]">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-4 h-4">
                     <rect x="3" y="4" width="18" height="16" rx="2.5" />
