@@ -2,8 +2,13 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import App from './App';
 import CatalogAdmin from './components/CatalogAdmin';
 import JewelleryVisual from './components/JewelleryVisual';
+import { createCurvedRingWrapGeometry } from './components/RingTryOnCanvas';
 import TryOnStudio from './components/TryOnStudio';
+import * as earringImageService from './services/earringImageService';
+import * as maangTikkaService from './services/maangTikkaService';
 import * as mediapipeTryOn from './services/mediapipeTryOn';
+import { analyzeRingProductAsset } from './services/ringAssetAnalyzer';
+
 const {
   FINGER_OPTIONS,
   computeFaceAnchors,
@@ -13,8 +18,6 @@ const {
   selectPrimaryFaceLandmarks,
   smoothRingPose,
 } = mediapipeTryOn;
-import * as earringImageService from './services/earringImageService';
-import * as maangTikkaService from './services/maangTikkaService';
 
 afterEach(() => {
   jest.restoreAllMocks();
@@ -1130,6 +1133,21 @@ test('TryOnStudio wears 3+ ornaments simultaneously, supports same-zone layering
   fireEvent.click(screen.getByRole('button', { name: /Multi-Wear: ON/i }));
   expect(screen.getByRole('button', { name: /Multi-Wear: OFF/i })).toBeInTheDocument();
   expect(screen.getByText(/Wearing \(1\):/i)).toBeInTheDocument();
+});
+
+test('analyzeRingProductAsset identifies Gents Rings style and RingTryOnCanvas builds curved photo-wrap geometry', async () => {
+  const grmAnalysis = await analyzeRingProductAsset({
+    id: 29,
+    name: 'Gold Ring',
+    category: 'Gents Rings',
+    metalType: 'Gold',
+    description: '',
+    primaryImageUrl: null,
+  });
+  expect(grmAnalysis.style).toBe('signet');
+
+  const geo = createCurvedRingWrapGeometry(0.99, 0.845, 0.6, Math.PI, 0, true, 8);
+  expect(geo).toBeTruthy();
 });
 
 test('selectPrimaryFaceLandmarks picks largest foreground face and per-ear dragging keeps opposite ear anchored', async () => {

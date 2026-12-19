@@ -43,6 +43,7 @@ jest.mock('three', () => {
   const disposable = () => ({
     dispose: noop,
     setAttribute: noop,
+    setIndex: noop,
     computeVertexNormals: noop,
   });
   return {
