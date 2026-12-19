@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import {
   analyzeRingProductAsset,
-  prepareRingProductTexture,
+  prepareRingTextureSet,
 } from '../services/ringAssetAnalyzer';
 
 /**
@@ -517,9 +517,9 @@ function buildTexturedRingMeshes(
 ) {
   targetGroup.clear();
 
-  const rx = 1.04;
-  const rz = 0.875;
-  const bandH = Math.min(1.95, Math.max(0.42, (2 * rx) / Math.max(0.65, textureSet.front.aspect)));
+  const rx = 1.15;
+  const rz = 0.96;
+  const bandH = Math.min(2.1, Math.max(0.46, (2 * rx) / Math.max(0.65, textureSet.front.aspect)));
 
   const frontTex = new THREE.CanvasTexture(textureSet.front.canvas);
   frontTex.colorSpace = THREE.SRGBColorSpace;
@@ -535,13 +535,13 @@ function buildTexturedRingMeshes(
     depthWrite: true,
     toneMapped: false,
   });
-  // Slight side overlap past 0/PI avoids hairline gaps at oblique angles
+  // Wrap smoothly past 0/PI so the front covers full finger width and joins the back arc seamlessly
   const frontGeo = createCurvedRingWrapGeometry(
     rx,
     rz,
     bandH,
-    Math.PI * 1.06,
-    -Math.PI * 0.06,
+    Math.PI * 1.1,
+    -Math.PI * 0.1,
     true,
     48
   );
@@ -554,7 +554,7 @@ function buildTexturedRingMeshes(
   if (textureSet.back?.canvas) {
     const backH = Math.min(
       bandH,
-      Math.max(0.32, (2 * rx) / Math.max(0.65, textureSet.back.aspect))
+      Math.max(0.28, (2 * rx) / Math.max(0.65, textureSet.back.aspect))
     );
     const backTex = new THREE.CanvasTexture(textureSet.back.canvas);
     backTex.colorSpace = THREE.SRGBColorSpace;
@@ -564,17 +564,20 @@ function buildTexturedRingMeshes(
     const backMat = new THREE.MeshBasicMaterial({
       map: backTex,
       transparent: true,
-      alphaTest: 0.06,
+      alphaTest: 0.03,
       side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: true,
+      toneMapped: false,
     });
     const backGeo = createCurvedRingWrapGeometry(
-      rx * 0.995,
-      rz * 0.995,
+      rx * 0.99,
+      rz * 0.99,
       backH,
-      Math.PI,
-      Math.PI * 2,
+      Math.PI * 0.9,
+      Math.PI * 2.1,
       false,
-      36
+      40
     );
     disposables.push(backTex, backMat, backGeo);
 
@@ -587,10 +590,10 @@ function buildTexturedRingMeshes(
     const steps = 28;
     for (let i = 0; i <= steps; i++) {
       const a = Math.PI + (i / steps) * Math.PI;
-      pts.push(new THREE.Vector3(0.965 * Math.cos(a), 0, 0.815 * Math.sin(a)));
+      pts.push(new THREE.Vector3(rx * Math.cos(a), 0, rz * Math.sin(a)));
     }
     const backCurve = new THREE.CatmullRomCurve3(pts, false);
-    const backTubeGeo = new THREE.TubeGeometry(backCurve, steps, 0.052, 12, false);
+    const backTubeGeo = new THREE.TubeGeometry(backCurve, steps, 0.056, 12, false);
     disposables.push(backTubeGeo);
     const backTubeMesh = new THREE.Mesh(backTubeGeo, metalMat);
     backTubeMesh.renderOrder = 2;
@@ -901,8 +904,8 @@ export default function RingTryOnCanvas({
           st.distalOccluder.visible = false;
         }
 
-        // Apply user's fine size & rotation adjustments
-        const clampedScale = Math.max(0.65, Math.min(1.6, sMult));
+        // Apply user's fine size & rotation adjustments with full-finger default sizing
+        const clampedScale = Math.max(0.65, Math.min(1.85, sMult * 1.12));
         st.ringGroup.scale.setScalar(clampedScale);
         st.ringGroup.rotation.y = THREE.MathUtils.degToRad(
           (viewMode === 'back' ? 180 : 0) + rotDeg
@@ -988,13 +991,13 @@ export default function RingTryOnCanvas({
       const st = threeStateRef.current;
       if (!st || !piece) return;
 
-      const productTex = await prepareRingProductTexture(piece, {
+      const textureSet = await prepareRingTextureSet(piece, {
         ringView,
         rawImage: rawRingImage,
       });
       if (cancelled || !threeStateRef.current) return;
 
-      const appearance = productTex?.canvas
+      const appearance = textureSet?.front?.canvas
         ? null
         : await analyzeRingProductAsset(piece);
       if (cancelled || !threeStateRef.current) return;
@@ -1003,11 +1006,7 @@ export default function RingTryOnCanvas({
       ringDisposablesRef.current = [];
       st.productRingMat = null;
 
-      if (productTex?.canvas) {
-        const textureSet = {
-          front: productTex,
-          back: null,
-        };
+      if (textureSet?.front?.canvas) {
         st.gemShadowMesh.visible = true;
         st.productRingMat = buildTexturedRingMeshes(
           st.ringGroup,

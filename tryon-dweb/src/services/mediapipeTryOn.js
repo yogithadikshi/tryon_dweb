@@ -800,11 +800,13 @@ export function computeRing3DPose(
     );
     if (sampled) {
       fingerWidthPx = clamp(
-        fingerWidthPx * 0.32 + sampled.widthPx * 0.68,
-        12,
-        boxW * 0.22
+        Math.max(fingerWidthPx * 0.94, fingerWidthPx * 0.34 + sampled.widthPx * 0.66) * 1.06,
+        14,
+        boxW * 0.24
       );
       ambient = sampled.ambient;
+    } else {
+      fingerWidthPx = clamp(fingerWidthPx * 1.06, 14, boxW * 0.24);
     }
   }
 
