@@ -680,6 +680,16 @@ function splitRingFrontAndBackCanvas(canvas) {
       : Math.round(lInfo.botGap[0] + (rInfo.botGap[0] - lInfo.botGap[0]) * t);
   };
 
+  // Also softly extend back-band cut across up to ~3.5% where the back hoop meets the inner center crown
+  const innerFeather = Math.max(3, Math.round(w * 0.038));
+  let leftGroupMaxX = -1;
+  let rightGroupMinX = w;
+  for (let i = 0; i < holeXs.length; i++) {
+    const hx = holeXs[i];
+    if (hx < w * 0.48 && hx > leftGroupMaxX) leftGroupMaxX = hx;
+    if (hx > w * 0.52 && hx < rightGroupMinX) rightGroupMinX = hx;
+  }
+
   for (let x = 0; x < w; x++) {
     const info = colInfo[x];
     if (!info) {
@@ -704,7 +714,27 @@ function splitRingFrontAndBackCanvas(canvas) {
         continue;
       }
 
-      if (x >= minHoleX - featherSpan && x < minHoleX && colInfo[minHoleX]) {
+      if (leftGroupMaxX !== -1 && x > leftGroupMaxX && x <= leftGroupMaxX + innerFeather && colInfo[leftGroupMaxX]) {
+        const ref = colInfo[leftGroupMaxX];
+        const t = 1 - (x - leftGroupMaxX) / (innerFeather + 1);
+        if (backIsTop) {
+          const cutEnd = Math.round(ref.topGap[0] + (ref.topGap[1] - ref.topGap[0]) * t);
+          for (let y = 0; y <= cutEnd; y++) frontImg.data[(y * w + x) * 4 + 3] = 0;
+        } else {
+          const cutStart = Math.round(ref.botGap[1] - (ref.botGap[1] - ref.botGap[0]) * t);
+          for (let y = cutStart; y < h; y++) frontImg.data[(y * w + x) * 4 + 3] = 0;
+        }
+      } else if (rightGroupMinX < w && x < rightGroupMinX && x >= rightGroupMinX - innerFeather && colInfo[rightGroupMinX]) {
+        const ref = colInfo[rightGroupMinX];
+        const t = 1 - (rightGroupMinX - x) / (innerFeather + 1);
+        if (backIsTop) {
+          const cutEnd = Math.round(ref.topGap[0] + (ref.topGap[1] - ref.topGap[0]) * t);
+          for (let y = 0; y <= cutEnd; y++) frontImg.data[(y * w + x) * 4 + 3] = 0;
+        } else {
+          const cutStart = Math.round(ref.botGap[1] - (ref.botGap[1] - ref.botGap[0]) * t);
+          for (let y = cutStart; y < h; y++) frontImg.data[(y * w + x) * 4 + 3] = 0;
+        }
+      } else if (x >= minHoleX - featherSpan && x < minHoleX && colInfo[minHoleX]) {
         const t = 1 - (minHoleX - x) / (featherSpan + 1);
         const ref = colInfo[minHoleX];
         if (backIsTop) {

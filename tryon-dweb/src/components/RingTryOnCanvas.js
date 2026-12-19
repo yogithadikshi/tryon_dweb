@@ -519,13 +519,36 @@ function buildTexturedRingMeshes(
   targetGroup,
   textureSet,
   metalMat,
-  disposables
+  disposables,
+  { ringView = 'front', showBackTex = false } = {}
 ) {
   targetGroup.clear();
 
-  const rx = 1.04;
-  const rz = 0.875;
-  const bandH = Math.min(1.95, Math.max(0.42, (2 * rx) / Math.max(0.65, textureSet.front.aspect)));
+  const rx = 1.14;
+  const rz = 0.95;
+
+  // Continuous closed back + side band arc (0.86*PI -> 2.14*PI) joining smoothly into front side shanks without crossing behind front crown cutouts
+  const arcPts = [];
+  const arcSteps = 40;
+  const arcStart = ringView === 'back' && !showBackTex ? 0 : Math.PI * 0.86;
+  const arcEnd = ringView === 'back' && !showBackTex ? Math.PI * 2 : Math.PI * 2.14;
+  const isClosed = ringView === 'back' && !showBackTex;
+  for (let i = 0; i < (isClosed ? arcSteps : arcSteps + 1); i++) {
+    const a = arcStart + (i / arcSteps) * (arcEnd - arcStart);
+    arcPts.push(new THREE.Vector3(rx * 0.992 * Math.cos(a), 0, rz * 0.992 * Math.sin(a)));
+  }
+  const loopCurve = new THREE.CatmullRomCurve3(arcPts, isClosed);
+  const loopGeo = new THREE.TubeGeometry(loopCurve, 48, 0.066, 14, isClosed);
+  disposables.push(loopGeo);
+  const loopMesh = new THREE.Mesh(loopGeo, metalMat);
+  loopMesh.renderOrder = 2;
+  targetGroup.add(loopMesh);
+
+  if (ringView === 'back' && !showBackTex) {
+    return null;
+  }
+
+  const bandH = Math.min(2.1, Math.max(0.46, (2 * rx) / Math.max(0.65, textureSet.front.aspect)));
 
   const frontTex = new THREE.CanvasTexture(textureSet.front.canvas);
   frontTex.colorSpace = THREE.SRGBColorSpace;
@@ -541,13 +564,13 @@ function buildTexturedRingMeshes(
     depthWrite: true,
     toneMapped: false,
   });
-  // Slight side overlap past 0/PI avoids hairline gaps at oblique angles
+  // Map smoothly from PI -> 0 across front half so feathered side tips merge seamlessly into the closed 360° loop
   const frontGeo = createCurvedRingWrapGeometry(
     rx,
     rz,
     bandH,
-    Math.PI * 1.06,
-    -Math.PI * 0.06,
+    Math.PI,
+    0,
     true,
     48
   );
@@ -557,10 +580,10 @@ function buildTexturedRingMeshes(
   frontMesh.renderOrder = 3;
   targetGroup.add(frontMesh);
 
-  if (textureSet.back?.canvas) {
+  if (showBackTex && textureSet.back?.canvas) {
     const backH = Math.min(
       bandH,
-      Math.max(0.32, (2 * rx) / Math.max(0.65, textureSet.back.aspect))
+      Math.max(0.28, (2 * rx) / Math.max(0.65, textureSet.back.aspect))
     );
     const backTex = new THREE.CanvasTexture(textureSet.back.canvas);
     backTex.colorSpace = THREE.SRGBColorSpace;
@@ -577,8 +600,8 @@ function buildTexturedRingMeshes(
       toneMapped: false,
     });
     const backGeo = createCurvedRingWrapGeometry(
-      rx * 0.99,
-      rz * 0.99,
+      rx * 0.996,
+      rz * 0.996,
       backH,
       Math.PI,
       Math.PI * 2,
@@ -588,22 +611,8 @@ function buildTexturedRingMeshes(
     disposables.push(backTex, backMat, backGeo);
 
     const backMesh = new THREE.Mesh(backGeo, backMat);
-    backMesh.renderOrder = 2;
+    backMesh.renderOrder = 3;
     targetGroup.add(backMesh);
-  } else {
-    // Matching metallic palm-side shank arc when only a front view image exists
-    const pts = [];
-    const steps = 28;
-    for (let i = 0; i <= steps; i++) {
-      const a = Math.PI + (i / steps) * Math.PI;
-      pts.push(new THREE.Vector3(0.965 * Math.cos(a), 0, 0.815 * Math.sin(a)));
-    }
-    const backCurve = new THREE.CatmullRomCurve3(pts, false);
-    const backTubeGeo = new THREE.TubeGeometry(backCurve, steps, 0.056, 12, false);
-    disposables.push(backTubeGeo);
-    const backTubeMesh = new THREE.Mesh(backTubeGeo, metalMat);
-    backTubeMesh.renderOrder = 2;
-    targetGroup.add(backTubeMesh);
   }
   return frontMat;
 }
@@ -997,15 +1006,16 @@ export default function RingTryOnCanvas({
       const st = threeStateRef.current;
       if (!st || !piece) return;
 
+      const appearance = await analyzeRingProductAsset(piece);
+      if (cancelled || !threeStateRef.current) return;
+
+      st.metalMat.color.set(appearance.metalHex);
+      st.gemMat.color.set(appearance.gemHex);
+
       const textureSet = await prepareRingTextureSet(piece, {
         ringView,
         rawImage: rawRingImage,
       });
-      if (cancelled || !threeStateRef.current) return;
-
-      const appearance = textureSet?.front?.canvas
-        ? null
-        : await analyzeRingProductAsset(piece);
       if (cancelled || !threeStateRef.current) return;
 
       ringDisposablesRef.current.forEach((d) => d?.dispose?.());
@@ -1013,16 +1023,18 @@ export default function RingTryOnCanvas({
       st.productRingMat = null;
 
       if (textureSet?.front?.canvas) {
-        st.gemShadowMesh.visible = true;
+        st.gemShadowMesh.visible = ringView !== 'back';
         st.productRingMat = buildTexturedRingMeshes(
           st.ringGroup,
           textureSet,
           st.metalMat,
-          ringDisposablesRef.current
+          ringDisposablesRef.current,
+          {
+            ringView,
+            showBackTex: Boolean(rawRingImage || piece?.images?.length > 1),
+          }
         );
       } else {
-        st.metalMat.color.set(appearance.metalHex);
-        st.gemMat.color.set(appearance.gemHex);
         st.gemShadowMesh.visible = appearance.style !== 'band';
         buildRingStyleMeshes(
           st.ringGroup,
