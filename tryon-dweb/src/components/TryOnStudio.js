@@ -805,9 +805,9 @@ export default function TryOnStudio({
             scale: adj.overlayPos.scale * adj.scaleMultiplier,
             rotation: adj.rotation,
             opacity: 1,
-            singleEarring: false,
+            singleEarring: zone === 'earrings',
             foldMaangTikka: zone === 'maang-tikka',
-            earSide: null,
+            earSide: zone === 'earrings' ? 'left' : null,
           },
         ];
       }
@@ -825,9 +825,9 @@ export default function TryOnStudio({
         scale: adj.overlayPos.scale * adj.scaleMultiplier,
         rotation: adj.rotation,
         opacity: 1,
-        singleEarring: false,
+        singleEarring: zone === 'earrings' && activeMode !== 'preview',
         foldMaangTikka: zone === 'maang-tikka',
-        earSide: null,
+        earSide: zone === 'earrings' && activeMode !== 'preview' ? 'left' : null,
       },
     ];
   });

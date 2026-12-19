@@ -1,3 +1,5 @@
+import { loadCorsImage } from './corsImageLoader';
+
 const maangTikkaCache = new Map();
 
 /**
@@ -108,17 +110,19 @@ export function splitMaangTikkaImage(imageUrl) {
     return maangTikkaCache.get(imageUrl);
   }
 
-  const promise = new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
+  const promise = loadCorsImage(imageUrl)
+    .then((img) => {
+      if (!img) {
+        maangTikkaCache.delete(imageUrl);
+        return null;
+      }
 
-    img.onload = () => {
       try {
         const natW = img.naturalWidth || img.width;
         const natH = img.naturalHeight || img.height;
         if (!natW || !natH) {
-          resolve(null);
-          return;
+          maangTikkaCache.delete(imageUrl);
+          return null;
         }
 
         const maxDim = 320;
@@ -131,8 +135,8 @@ export function splitMaangTikkaImage(imageUrl) {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(null);
-          return;
+          maangTikkaCache.delete(imageUrl);
+          return null;
         }
 
         ctx.drawImage(img, 0, 0, w, h);
@@ -162,8 +166,7 @@ export function splitMaangTikkaImage(imageUrl) {
 
         const { splitRow, minRow, maxRow } = detectMaangTikkaSplit(rowSpans);
         if (splitRow <= minRow || splitRow >= maxRow) {
-          resolve(null);
-          return;
+          return null;
         }
 
         const rangeBounds = (yStart, yEnd) => {
@@ -188,26 +191,26 @@ export function splitMaangTikkaImage(imageUrl) {
         const pendant = cropBoxToDataUrl(img, px0, px1, splitRow, maxRow, scaleX, scaleY);
 
         if (!chain || !pendant) {
-          resolve(null);
-          return;
+          return null;
         }
 
         const totalH = Math.max(1, chain.height + pendant.height);
-        resolve({
+        return {
           chainUrl: chain.url,
           pendantUrl: pendant.url,
           chainHeightRatio: chain.height / totalH,
           pendantHeightRatio: pendant.height / totalH,
           chainWidthRatio: chain.width / Math.max(1, pendant.width),
-        });
+        };
       } catch (_err) {
-        resolve(null);
+        maangTikkaCache.delete(imageUrl);
+        return null;
       }
-    };
-
-    img.onerror = () => resolve(null);
-    img.src = imageUrl;
-  });
+    })
+    .catch(() => {
+      maangTikkaCache.delete(imageUrl);
+      return null;
+    });
 
   maangTikkaCache.set(imageUrl, promise);
   return promise;

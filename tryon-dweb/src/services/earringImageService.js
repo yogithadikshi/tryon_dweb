@@ -1,3 +1,5 @@
+import { loadCorsImage } from './corsImageLoader';
+
 const earringSplitCache = new Map();
 
 /**
@@ -169,17 +171,19 @@ export function splitEarringPairImage(imageUrl) {
     return earringSplitCache.get(imageUrl);
   }
 
-  const promise = new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
+  const promise = loadCorsImage(imageUrl)
+    .then((img) => {
+      if (!img) {
+        earringSplitCache.delete(imageUrl);
+        return null;
+      }
 
-    img.onload = () => {
       try {
         const natW = img.naturalWidth || img.width;
         const natH = img.naturalHeight || img.height;
         if (!natW || !natH) {
-          resolve(null);
-          return;
+          earringSplitCache.delete(imageUrl);
+          return null;
         }
 
         const maxDim = 320;
@@ -192,8 +196,8 @@ export function splitEarringPairImage(imageUrl) {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(null);
-          return;
+          earringSplitCache.delete(imageUrl);
+          return null;
         }
 
         ctx.drawImage(img, 0, 0, w, h);
@@ -224,8 +228,7 @@ export function splitEarringPairImage(imageUrl) {
           const leftUrl = cropRegionToDataUrl(img, lx0, lx1, ly0, ly1, scaleX, scaleY);
           const rightUrl = cropRegionToDataUrl(img, rx0, rx1, ry0, ry1, scaleX, scaleY);
           if (leftUrl && rightUrl) {
-            resolve({ isPair: true, leftUrl, rightUrl });
-            return;
+            return { isPair: true, leftUrl, rightUrl };
           }
         }
 
@@ -233,20 +236,19 @@ export function splitEarringPairImage(imageUrl) {
           const [bx0, bx1] = analysis.bounds;
           const [by0, by1] = computeYBounds(data, w, h, isForeground, bx0, bx1);
           const singleUrl = cropRegionToDataUrl(img, bx0, bx1, by0, by1, scaleX, scaleY);
-          resolve({ isPair: false, singleUrl: singleUrl || imageUrl });
-          return;
+          return { isPair: false, singleUrl: singleUrl || imageUrl };
         }
 
-        resolve({ isPair: false, singleUrl: imageUrl });
+        return { isPair: false, singleUrl: imageUrl };
       } catch (_err) {
-        // Canvas tainted or unsupported in environment -> fall back to original URL
-        resolve(null);
+        earringSplitCache.delete(imageUrl);
+        return null;
       }
-    };
-
-    img.onerror = () => resolve(null);
-    img.src = imageUrl;
-  });
+    })
+    .catch(() => {
+      earringSplitCache.delete(imageUrl);
+      return null;
+    });
 
   earringSplitCache.set(imageUrl, promise);
   return promise;

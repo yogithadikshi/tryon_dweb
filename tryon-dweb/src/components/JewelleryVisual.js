@@ -27,6 +27,7 @@ export default function JewelleryVisual({
 
   const [failedCount, setFailedCount] = useState(0);
   const [splitResult, setSplitResult] = useState(null);
+  const [isSplitting, setIsSplitting] = useState(false);
   const [tikkaParts, setTikkaParts] = useState(null);
   const candidateKey = `${piece?.id ?? ''}|${candidateUrls.join('|')}`;
 
@@ -41,12 +42,15 @@ export default function JewelleryVisual({
     setSplitResult(null);
 
     if (!singleEarring || !activeUrl) {
+      setIsSplitting(false);
       return undefined;
     }
 
+    setIsSplitting(true);
     splitEarringPairImage(activeUrl).then((result) => {
-      if (!cancelled && result) {
-        setSplitResult(result);
+      if (!cancelled) {
+        setSplitResult(result || null);
+        setIsSplitting(false);
       }
     });
 
@@ -76,12 +80,14 @@ export default function JewelleryVisual({
 
   const resolvedImgUrl = useMemo(() => {
     if (!activeUrl) return null;
-    if (!singleEarring || !splitResult) return activeUrl;
+    if (!singleEarring) return activeUrl;
+    if (isSplitting) return null;
+    if (!splitResult) return activeUrl;
     if (splitResult.isPair) {
       return earSide === 'right' ? splitResult.rightUrl : splitResult.leftUrl;
     }
     return splitResult.singleUrl || activeUrl;
-  }, [activeUrl, singleEarring, splitResult, earSide]);
+  }, [activeUrl, singleEarring, isSplitting, splitResult, earSide]);
 
   if (foldMaangTikka && resolvedImgUrl) {
     if (tikkaParts) {
@@ -160,6 +166,10 @@ export default function JewelleryVisual({
         />
       </div>
     );
+  }
+
+  if (singleEarring && isSplitting) {
+    return <span className={`${className} inline-block pointer-events-none select-none`} aria-hidden="true" />;
   }
 
   if (resolvedImgUrl) {
