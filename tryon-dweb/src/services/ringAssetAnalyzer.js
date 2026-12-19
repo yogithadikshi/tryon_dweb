@@ -1,6 +1,7 @@
 import { loadCorsImage } from './corsImageLoader';
 
 const analysisCache = new Map();
+const textureCache = new Map();
 
 function getDefaultMetalHex(metalType = '') {
   const m = metalType.toLowerCase();
@@ -362,5 +363,429 @@ export async function analyzeRingProductAsset(piece) {
   });
 
   analysisCache.set(cacheKey, promise);
+  return promise;
+}
+
+function getRingForegroundMaskAndBg(data, w, h) {
+  let transparentCount = 0;
+  let checked = 0;
+  for (let i = 3; i < data.length; i += 16) {
+    checked++;
+    if (data[i] < 245) transparentCount++;
+  }
+  const hasAlphaBg = checked > 0 && transparentCount >= Math.max(4, checked * 0.02);
+  if (hasAlphaBg) {
+    return { hasAlphaBg: true, bg: null };
+  }
+
+  const samples = [];
+  const stepX = Math.max(1, Math.floor(w / 24));
+  const stepY = Math.max(1, Math.floor(h / 24));
+  for (let x = 0; x < w; x += stepX) {
+    const t = x * 4;
+    const b = ((h - 1) * w + x) * 4;
+    samples.push([data[t], data[t + 1], data[t + 2]]);
+    samples.push([data[b], data[b + 1], data[b + 2]]);
+  }
+  for (let y = 0; y < h; y += stepY) {
+    const l = y * w * 4;
+    const r = (y * w + w - 1) * 4;
+    samples.push([data[l], data[l + 1], data[l + 2]]);
+    samples.push([data[r], data[r + 1], data[r + 2]]);
+  }
+  const rs = samples.map((s) => s[0]).sort((a, b) => a - b);
+  const gs = samples.map((s) => s[1]).sort((a, b) => a - b);
+  const bs = samples.map((s) => s[2]).sort((a, b) => a - b);
+  const mid = Math.floor(samples.length / 2);
+  const bgR = rs[mid] ?? 255;
+  const bgG = gs[mid] ?? 255;
+  const bgB = bs[mid] ?? 255;
+  const dists = samples
+    .map(([r, g, b]) => Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB))
+    .sort((a, b) => a - b);
+  const spread = dists[Math.floor(dists.length * 0.85)] || 0;
+  const threshold = Math.max(36, Math.min(82, Math.round(spread * 2.4)));
+
+  return { hasAlphaBg: false, bg: { bgR, bgG, bgB, threshold } };
+}
+
+function keyOpaqueStudioBackground(canvas, bg) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const { data } = imgData;
+  const featherStart = Math.max(22, bg.threshold - 10);
+  const featherSpan = 28;
+  const isLightStudioBg = bg.bgR > 215 && bg.bgG > 215 && bg.bgB > 215;
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const dist = Math.abs(r - bg.bgR) + Math.abs(g - bg.bgG) + Math.abs(b - bg.bgB);
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const chroma = maxC - minC;
+
+    if (isLightStudioBg && chroma < 14 && minC > 224) {
+      data[i + 3] = 0;
+    } else if (dist <= featherStart) {
+      data[i + 3] = 0;
+    } else if (dist < featherStart + featherSpan) {
+      data[i + 3] = Math.round(data[i + 3] * ((dist - featherStart) / featherSpan));
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+function trimAndLevelRingCanvas(srcCanvas) {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  const ctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return srcCanvas;
+  const { data } = ctx.getImageData(0, 0, w, h);
+
+  let area = 0;
+  let sumX = 0;
+  let sumY = 0;
+  let sumXX = 0;
+  let sumYY = 0;
+  let sumXY = 0;
+  let minX = w;
+  let maxX = -1;
+  let minY = h;
+  let maxY = -1;
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (data[row + x * 4 + 3] > 24) {
+        area++;
+        sumX += x;
+        sumY += y;
+        sumXX += x * x;
+        sumYY += y * y;
+        sumXY += x * y;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (area < 16 || maxX <= minX || maxY <= minY) return srcCanvas;
+
+  const tightW = maxX - minX + 1;
+  const tightH = maxY - minY + 1;
+  const pad = 4;
+  const cropW = tightW + pad * 2;
+  const cropH = tightH + pad * 2;
+
+  const tight = document.createElement('canvas');
+  tight.width = cropW;
+  tight.height = cropH;
+  const tctx = tight.getContext('2d', { willReadFrequently: true });
+  tctx.drawImage(srcCanvas, minX, minY, tightW, tightH, pad, pad, tightW, tightH);
+
+  const cx = sumX / area;
+  const cy = sumY / area;
+  const varX = Math.max(0, sumXX / area - cx * cx);
+  const varY = Math.max(0, sumYY / area - cy * cy);
+  const covXY = sumXY / area - cx * cy;
+  const trace = varX + varY;
+  const disc = Math.sqrt(Math.max(0, (varX - varY) * (varX - varY) + 4 * covXY * covXY));
+  const lambda1 = 0.5 * (trace + disc);
+  const lambda2 = 0.5 * (trace - disc);
+  const majorLen = Math.sqrt(Math.max(0.25, lambda1));
+  const minorLen = Math.sqrt(Math.max(0.25, lambda2));
+  const aspect = majorLen / Math.max(1, minorLen);
+
+  let vx;
+  let vy;
+  if (Math.abs(covXY) > 1e-6) {
+    vx = lambda1 - varY;
+    vy = covXY;
+  } else if (varX >= varY) {
+    vx = 1;
+    vy = 0;
+  } else {
+    vx = 0;
+    vy = 1;
+  }
+  if (vx < 0 || (vx === 0 && vy < 0)) {
+    vx = -vx;
+    vy = -vy;
+  }
+  const tiltHorizDeg = (Math.atan2(vy, vx) * 180) / Math.PI;
+
+  if (aspect >= 1.32 && Math.abs(tiltHorizDeg) >= 5 && Math.abs(tiltHorizDeg) <= 35) {
+    const rad = (-tiltHorizDeg * Math.PI) / 180;
+    const cos = Math.abs(Math.cos(rad));
+    const sin = Math.abs(Math.sin(rad));
+    const rotW = Math.ceil(cropW * cos + cropH * sin) + 8;
+    const rotH = Math.ceil(cropW * sin + cropH * cos) + 8;
+    const rot = document.createElement('canvas');
+    rot.width = rotW;
+    rot.height = rotH;
+    const rctx = rot.getContext('2d', { willReadFrequently: true });
+    rctx.translate(rotW / 2, rotH / 2);
+    rctx.rotate(rad);
+    rctx.drawImage(tight, -cropW / 2, -cropH / 2);
+    return rot;
+  }
+
+  return tight;
+}
+
+function splitRingFrontAndBackCanvas(canvas) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || w < 24 || h < 24) {
+    return { frontCanvas: canvas, backCanvas: canvas };
+  }
+
+  const srcData = ctx.getImageData(0, 0, w, h);
+  const { data } = srcData;
+  const minHoleH = Math.max(2, Math.floor(h * 0.028));
+  const colInfo = new Array(w).fill(null);
+  let holeColCount = 0;
+  let totalBelowTopGap = 0;
+  let totalAboveTopGap = 0;
+  let totalAboveBotGap = 0;
+  let totalBelowBotGap = 0;
+
+  const isOpaque = (x, y) => data[(y * w + x) * 4 + 3] > 72;
+
+  for (let x = 0; x < w; x++) {
+    let firstFg = -1;
+    let lastFg = -1;
+    for (let y = 0; y < h; y++) {
+      if (isOpaque(x, y)) {
+        if (firstFg === -1) firstFg = y;
+        lastFg = y;
+      }
+    }
+    if (firstFg === -1 || lastFg <= firstFg) continue;
+
+    const gaps = [];
+    let gapStart = -1;
+    for (let y = firstFg; y <= lastFg; y++) {
+      if (!isOpaque(x, y)) {
+        if (gapStart === -1) gapStart = y;
+      } else if (gapStart !== -1) {
+        if (y - gapStart >= minHoleH) {
+          gaps.push([gapStart, y - 1]);
+        }
+        gapStart = -1;
+      }
+    }
+
+    if (gaps.length > 0) {
+      holeColCount++;
+      const topGap = gaps[0];
+      const botGap = gaps[gaps.length - 1];
+      colInfo[x] = { firstFg, lastFg, topGap, botGap };
+
+      for (let y = firstFg; y < topGap[0]; y++) if (isOpaque(x, y)) totalAboveTopGap++;
+      for (let y = topGap[1] + 1; y <= lastFg; y++) if (isOpaque(x, y)) totalBelowTopGap++;
+      for (let y = firstFg; y < botGap[0]; y++) if (isOpaque(x, y)) totalAboveBotGap++;
+      for (let y = botGap[1] + 1; y <= lastFg; y++) if (isOpaque(x, y)) totalBelowBotGap++;
+    }
+  }
+
+  const trimAlphaCanvas = (srcCanvas) => {
+    const sw = srcCanvas.width;
+    const sh = srcCanvas.height;
+    const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+    const d = sctx.getImageData(0, 0, sw, sh).data;
+    let fx0 = sw;
+    let fx1 = -1;
+    let fy0 = sh;
+    let fy1 = -1;
+    for (let y = 0; y < sh; y++) {
+      const row = y * sw * 4;
+      for (let x = 0; x < sw; x++) {
+        if (d[row + x * 4 + 3] > 20) {
+          if (x < fx0) fx0 = x;
+          if (x > fx1) fx1 = x;
+          if (y < fy0) fy0 = y;
+          if (y > fy1) fy1 = y;
+        }
+      }
+    }
+    if (fx1 < fx0 || fy1 < fy0) return srcCanvas;
+    const fw = fx1 - fx0 + 1;
+    const fh = fy1 - fy0 + 1;
+    const out = document.createElement('canvas');
+    out.width = fw + 4;
+    out.height = fh + 4;
+    out.getContext('2d').drawImage(srcCanvas, fx0, fy0, fw, fh, 2, 2, fw, fh);
+    return out;
+  };
+
+  if (holeColCount < Math.max(8, Math.floor(w * 0.16))) {
+    const trimmed = trimAlphaCanvas(canvas);
+    return { frontCanvas: trimmed, backCanvas: trimmed };
+  }
+
+  const topBackRatio = totalBelowTopGap / Math.max(1, totalAboveTopGap);
+  const botBackRatio = totalAboveBotGap / Math.max(1, totalBelowBotGap);
+  const backIsTop = topBackRatio >= botBackRatio;
+
+  const frontWork = document.createElement('canvas');
+  frontWork.width = w;
+  frontWork.height = h;
+  const fctx = frontWork.getContext('2d', { willReadFrequently: true });
+  const frontImg = new ImageData(new Uint8ClampedArray(data), w, h);
+
+  const backWork = document.createElement('canvas');
+  backWork.width = w;
+  backWork.height = h;
+  const bctx = backWork.getContext('2d', { willReadFrequently: true });
+  const backImg = new ImageData(new Uint8ClampedArray(data), w, h);
+
+  let minHoleX = w;
+  let maxHoleX = -1;
+  for (let x = 0; x < w; x++) {
+    if (colInfo[x]) {
+      if (x < minHoleX) minHoleX = x;
+      if (x > maxHoleX) maxHoleX = x;
+    }
+  }
+  const featherSpan = Math.max(2, Math.round(w * 0.03));
+
+  for (let x = 0; x < w; x++) {
+    const info = colInfo[x];
+    if (!info) {
+      if (x >= minHoleX - featherSpan && x < minHoleX && colInfo[minHoleX]) {
+        const t = 1 - (minHoleX - x) / (featherSpan + 1);
+        const ref = colInfo[minHoleX];
+        if (backIsTop) {
+          const cutEnd = Math.round(ref.firstFg + (ref.topGap[1] - ref.firstFg) * t);
+          for (let y = 0; y <= cutEnd; y++) frontImg.data[(y * w + x) * 4 + 3] = 0;
+        } else {
+          const cutStart = Math.round(ref.lastFg - (ref.lastFg - ref.botGap[0]) * t);
+          for (let y = cutStart; y < h; y++) frontImg.data[(y * w + x) * 4 + 3] = 0;
+        }
+      } else if (x > maxHoleX && x <= maxHoleX + featherSpan && colInfo[maxHoleX]) {
+        const t = 1 - (x - maxHoleX) / (featherSpan + 1);
+        const ref = colInfo[maxHoleX];
+        if (backIsTop) {
+          const cutEnd = Math.round(ref.firstFg + (ref.topGap[1] - ref.firstFg) * t);
+          for (let y = 0; y <= cutEnd; y++) frontImg.data[(y * w + x) * 4 + 3] = 0;
+        } else {
+          const cutStart = Math.round(ref.lastFg - (ref.lastFg - ref.botGap[0]) * t);
+          for (let y = cutStart; y < h; y++) frontImg.data[(y * w + x) * 4 + 3] = 0;
+        }
+      }
+
+      const normX = x / w;
+      if (normX > 0.34 && normX < 0.66) {
+        for (let y = 0; y < h; y++) {
+          backImg.data[(y * w + x) * 4 + 3] = 0;
+        }
+      }
+      continue;
+    }
+
+    if (backIsTop) {
+      const cutY = Math.min(h - 1, info.topGap[1]);
+      for (let y = 0; y <= cutY; y++) {
+        frontImg.data[(y * w + x) * 4 + 3] = 0;
+      }
+      for (let y = info.topGap[0]; y < h; y++) {
+        backImg.data[(y * w + x) * 4 + 3] = 0;
+      }
+    } else {
+      const cutY = Math.max(0, info.botGap[0]);
+      for (let y = cutY; y < h; y++) {
+        frontImg.data[(y * w + x) * 4 + 3] = 0;
+      }
+      for (let y = 0; y <= info.botGap[1]; y++) {
+        backImg.data[(y * w + x) * 4 + 3] = 0;
+      }
+    }
+  }
+
+  fctx.putImageData(frontImg, 0, 0);
+  bctx.putImageData(backImg, 0, 0);
+  return {
+    frontCanvas: trimAlphaCanvas(frontWork),
+    backCanvas: trimAlphaCanvas(backWork),
+  };
+}
+
+/**
+ * Prepares the user's actual SQL Server ring image as crisp, level, transparent
+ * front-face (and optional back-band) texture canvases for 3D cylindrical finger wrapping.
+ */
+export async function prepareRingProductTexture(piece, { ringView = 'front', rawImage = false } = {}) {
+  const imageUrl = piece?.primaryImageUrl || piece?.images?.[0]?.url || null;
+  if (!imageUrl || typeof document === 'undefined') {
+    return null;
+  }
+
+  const cacheKey = `${imageUrl}|${rawImage ? 'raw' : ringView}`;
+  if (textureCache.has(cacheKey)) {
+    return textureCache.get(cacheKey);
+  }
+
+  const promise = loadCorsImage(imageUrl)
+    .then((img) => {
+      if (!img) {
+        textureCache.delete(cacheKey);
+        return null;
+      }
+      try {
+        const natW = img.naturalWidth || img.width;
+        const natH = img.naturalHeight || img.height;
+        if (!natW || !natH) {
+          textureCache.delete(cacheKey);
+          return null;
+        }
+
+        const maxDim = 512;
+        const ratio = Math.min(1, maxDim / Math.max(natW, natH));
+        const w = Math.max(32, Math.round(natW * ratio));
+        const h = Math.max(32, Math.round(natH * ratio));
+
+        const work = document.createElement('canvas');
+        work.width = w;
+        work.height = h;
+        const wctx = work.getContext('2d', { willReadFrequently: true });
+        if (!wctx) return null;
+
+        wctx.drawImage(img, 0, 0, w, h);
+        const { data } = wctx.getImageData(0, 0, w, h);
+        const bgInfo = getRingForegroundMaskAndBg(data, w, h);
+        if (!bgInfo.hasAlphaBg && bgInfo.bg) {
+          keyOpaqueStudioBackground(work, bgInfo.bg);
+        }
+
+        const leveled = trimAndLevelRingCanvas(work);
+        const chosenCanvas = rawImage
+          ? leveled
+          : ringView === 'back'
+          ? splitRingFrontAndBackCanvas(leveled).backCanvas
+          : splitRingFrontAndBackCanvas(leveled).frontCanvas;
+
+        return {
+          canvas: chosenCanvas,
+          width: chosenCanvas.width,
+          height: chosenCanvas.height,
+          aspect: chosenCanvas.width / Math.max(1, chosenCanvas.height),
+        };
+      } catch (_err) {
+        textureCache.delete(cacheKey);
+        return null;
+      }
+    })
+    .catch(() => {
+      textureCache.delete(cacheKey);
+      return null;
+    });
+
+  textureCache.set(cacheKey, promise);
   return promise;
 }

@@ -1,6 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { analyzeRingProductAsset } from '../services/ringAssetAnalyzer';
+import {
+  analyzeRingProductAsset,
+  prepareRingProductTexture,
+} from '../services/ringAssetAnalyzer';
 
 /**
  * Generates an equirectangular studio + warm-skin reflection map so gold and silver
@@ -514,9 +517,9 @@ function buildTexturedRingMeshes(
 ) {
   targetGroup.clear();
 
-  const rx = 0.99;
-  const rz = 0.845;
-  const bandH = 2 * rx * textureSet.front.aspect;
+  const rx = 1.04;
+  const rz = 0.875;
+  const bandH = Math.min(1.95, Math.max(0.42, (2 * rx) / Math.max(0.65, textureSet.front.aspect)));
 
   const frontTex = new THREE.CanvasTexture(textureSet.front.canvas);
   frontTex.colorSpace = THREE.SRGBColorSpace;
@@ -526,8 +529,11 @@ function buildTexturedRingMeshes(
   const frontMat = new THREE.MeshBasicMaterial({
     map: frontTex,
     transparent: true,
-    alphaTest: 0.06,
+    alphaTest: 0.03,
     side: THREE.DoubleSide,
+    depthTest: true,
+    depthWrite: true,
+    toneMapped: false,
   });
   // Slight side overlap past 0/PI avoids hairline gaps at oblique angles
   const frontGeo = createCurvedRingWrapGeometry(
@@ -546,7 +552,10 @@ function buildTexturedRingMeshes(
   targetGroup.add(frontMesh);
 
   if (textureSet.back?.canvas) {
-    const backH = Math.min(bandH, 2 * rx * textureSet.back.aspect);
+    const backH = Math.min(
+      bandH,
+      Math.max(0.32, (2 * rx) / Math.max(0.65, textureSet.back.aspect))
+    );
     const backTex = new THREE.CanvasTexture(textureSet.back.canvas);
     backTex.colorSpace = THREE.SRGBColorSpace;
     backTex.anisotropy = 4;
@@ -587,6 +596,7 @@ function buildTexturedRingMeshes(
     backTubeMesh.renderOrder = 2;
     targetGroup.add(backTubeMesh);
   }
+  return frontMat;
 }
 
 export default function RingTryOnCanvas({
@@ -973,25 +983,36 @@ export default function RingTryOnCanvas({
       const st = threeStateRef.current;
       if (!st || !piece) return;
 
-      const appearance = await analyzeRingProductAsset(piece);
+      const productTex = await prepareRingProductTexture(piece, {
+        ringView,
+        rawImage: rawRingImage,
+      });
       if (cancelled || !threeStateRef.current) return;
 
-      st.metalMat.color.set(appearance.metalHex);
-      st.gemMat.color.set(appearance.gemHex);
-      st.gemShadowMesh.visible = appearance.style !== 'band';
+      const appearance = productTex?.canvas
+        ? null
+        : await analyzeRingProductAsset(piece);
+      if (cancelled || !threeStateRef.current) return;
 
       ringDisposablesRef.current.forEach((d) => d?.dispose?.());
       ringDisposablesRef.current = [];
+      st.productRingMat = null;
 
-      if (textureSet?.front?.canvas) {
-        st.gemShadowMesh.visible = false;
-        buildTexturedRingMeshes(
+      if (productTex?.canvas) {
+        const textureSet = {
+          front: productTex,
+          back: null,
+        };
+        st.gemShadowMesh.visible = true;
+        st.productRingMat = buildTexturedRingMeshes(
           st.ringGroup,
           textureSet,
           st.metalMat,
           ringDisposablesRef.current
         );
       } else {
+        st.metalMat.color.set(appearance.metalHex);
+        st.gemMat.color.set(appearance.gemHex);
         st.gemShadowMesh.visible = appearance.style !== 'band';
         buildRingStyleMeshes(
           st.ringGroup,
