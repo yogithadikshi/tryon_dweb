@@ -478,6 +478,11 @@ export function createCurvedRingWrapGeometry(
   const uvs = [];
   const indices = [];
   const halfH = height * 0.5;
+  const maxCos = Math.max(
+    0.25,
+    Math.abs(Math.cos(startAngle)),
+    Math.abs(Math.cos(endAngle))
+  );
 
   for (let i = 0; i <= segsX; i++) {
     const t = i / segsX;
@@ -486,7 +491,8 @@ export function createCurvedRingWrapGeometry(
     const sinA = Math.sin(a);
     const x = rx * cosA;
     const z = rz * sinA;
-    const u = Math.min(1, Math.max(0, isFront ? 0.5 + 0.5 * cosA : 0.5 - 0.5 * cosA));
+    const normX = cosA / maxCos;
+    const u = Math.min(1, Math.max(0, isFront ? 0.5 + 0.5 * normX : 0.5 - 0.5 * normX));
 
     // Bottom & top vertex along band height
     positions.push(x, -halfH, z, x, halfH, z);
@@ -517,9 +523,14 @@ function buildTexturedRingMeshes(
 ) {
   targetGroup.clear();
 
-  const rx = 0.99;
-  const rz = 0.845;
-  const bandH = 2 * rx * textureSet.front.aspect;
+  // Gentle front-arc (25deg..155deg) keeps both edges z=+0.38 in front of the finger occluder
+  // so 100% of the full ring photo is visible across the finger with zero side clipping.
+  const startA = Math.PI * 0.86;
+  const endA = Math.PI * 0.14;
+  const visibleHalfW = 1.02;
+  const rx = visibleHalfW / Math.cos(endA);
+  const rz = 0.90;
+  const bandH = 2 * visibleHalfW * textureSet.front.aspect;
 
   const frontTex = new THREE.CanvasTexture(textureSet.front.canvas);
   frontTex.colorSpace = THREE.SRGBColorSpace;
@@ -532,13 +543,12 @@ function buildTexturedRingMeshes(
     alphaTest: 0.06,
     side: THREE.DoubleSide,
   });
-  // Slight side overlap past 0/PI avoids hairline gaps at oblique angles
   const frontGeo = createCurvedRingWrapGeometry(
     rx,
     rz,
     bandH,
-    Math.PI * 1.06,
-    -Math.PI * 0.06,
+    startA,
+    endA,
     true,
     48
   );
@@ -549,7 +559,7 @@ function buildTexturedRingMeshes(
   targetGroup.add(frontMesh);
 
   if (textureSet.back?.canvas) {
-    const backH = Math.min(bandH, 2 * rx * textureSet.back.aspect);
+    const backH = Math.min(bandH, 2 * visibleHalfW * textureSet.back.aspect);
     const backTex = new THREE.CanvasTexture(textureSet.back.canvas);
     backTex.colorSpace = THREE.SRGBColorSpace;
     backTex.anisotropy = 4;
@@ -565,8 +575,8 @@ function buildTexturedRingMeshes(
       rx * 0.995,
       rz * 0.995,
       backH,
-      Math.PI,
-      Math.PI * 2,
+      startA,
+      Math.PI * 2 + endA,
       false,
       36
     );
@@ -580,8 +590,8 @@ function buildTexturedRingMeshes(
     const pts = [];
     const steps = 28;
     for (let i = 0; i <= steps; i++) {
-      const a = Math.PI + (i / steps) * Math.PI;
-      pts.push(new THREE.Vector3(0.965 * Math.cos(a), 0, 0.815 * Math.sin(a)));
+      const a = startA + (i / steps) * (Math.PI * 2 + endA - startA);
+      pts.push(new THREE.Vector3(rx * 0.96 * Math.cos(a), 0, rz * 0.92 * Math.sin(a)));
     }
     const backCurve = new THREE.CatmullRomCurve3(pts, false);
     const backTubeGeo = new THREE.TubeGeometry(backCurve, steps, 0.052, 12, false);
@@ -696,10 +706,10 @@ export default function RingTryOnCanvas({
       depthTest: true,
     });
 
-    const proximalGeo = new THREE.CylinderGeometry(0.915, 0.965, 2.8, 44, 1, false);
+    const proximalGeo = new THREE.CylinderGeometry(0.87, 0.91, 2.8, 44, 1, false);
     const fingerOccluder = new THREE.Mesh(proximalGeo, occluderMat);
     fingerOccluder.renderOrder = 0;
-    fingerOccluder.scale.set(0.98, 1.0, 0.805);
+    fingerOccluder.scale.set(0.94, 1.0, 0.72);
     fingerAnchor.add(fingerOccluder);
 
     // Distal phalanx occluder pivoted around PIP joint so bent fingers still occlude naturally
@@ -707,11 +717,11 @@ export default function RingTryOnCanvas({
     distalPivot.position.set(0, 1.8, 0);
     fingerAnchor.add(distalPivot);
 
-    const distalGeo = new THREE.CylinderGeometry(0.81, 0.915, 2.2, 36, 1, false);
+    const distalGeo = new THREE.CylinderGeometry(0.77, 0.87, 2.2, 36, 1, false);
     const distalOccluder = new THREE.Mesh(distalGeo, occluderMat);
     distalOccluder.renderOrder = 0;
     distalOccluder.position.set(0, 1.0, 0);
-    distalOccluder.scale.set(0.98, 1.0, 0.805);
+    distalOccluder.scale.set(0.94, 1.0, 0.72);
     distalPivot.add(distalOccluder);
 
     // 2. Soft Skin Contact Shadow Band & Compact Gemstone Cast Shadow
@@ -896,8 +906,11 @@ export default function RingTryOnCanvas({
           st.distalOccluder.visible = false;
         }
 
-        // Apply user's fine size & rotation adjustments
+        // Apply user's fine size & rotation adjustments; keep occluder inside ring when scaled down
         const clampedScale = Math.max(0.65, Math.min(1.6, sMult));
+        const occFactor = Math.min(1, clampedScale);
+        st.fingerOccluder.scale.set(0.94 * occFactor, 1.0, 0.72 * occFactor);
+        st.distalOccluder.scale.set(0.94 * occFactor, 1.0, 0.72 * occFactor);
         st.ringGroup.scale.setScalar(clampedScale);
         st.ringGroup.rotation.y = THREE.MathUtils.degToRad(
           (viewMode === 'back' ? 180 : 0) + rotDeg

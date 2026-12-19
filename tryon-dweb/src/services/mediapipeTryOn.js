@@ -9,11 +9,11 @@ const POSE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 export const FINGER_OPTIONS = [
-  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.36, adjRatio: 0.72 },
-  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.36, adjRatio: 0.74 },
-  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.36, adjRatio: 0.76 },
-  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.35, adjRatio: 0.64 },
-  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.48, adjRatio: 0.42 },
+  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.40, adjRatio: 0.78 },
+  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.40, adjRatio: 0.80 },
+  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.40, adjRatio: 0.82 },
+  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.38, adjRatio: 0.68 },
+  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.52, adjRatio: 0.44 },
 ];
 
 let visionModulePromise = null;
@@ -326,10 +326,10 @@ export function sampleFingerWidthAndLight(
           sample.b - centerPxRgb.b
         );
         const lumaDrop = centerPxRgb.luma - sample.luma;
-        // Detect either external background edge or dark shadow crease between touching fingers
+        // Detect external background edge or dark inter-finger crease while ignoring gentle skin shading
         if (
-          colorDiff > 36 ||
-          (lumaDrop > centerPxRgb.luma * 0.26 && sample.luma < prevLuma - 4)
+          colorDiff > 48 ||
+          (lumaDrop > centerPxRgb.luma * 0.34 && sample.luma < prevLuma - 5)
         ) {
           return distPx;
         }
@@ -348,7 +348,7 @@ export function sampleFingerWidthAndLight(
 
     const lumaNorm = centerPxRgb.luma / 255;
     return {
-      widthPx: clamp(measuredWidthPx, estWidthPx * 0.62, estWidthPx * 1.15),
+      widthPx: clamp(measuredWidthPx, estWidthPx * 0.82, estWidthPx * 1.24),
       ambient: {
         r: centerPxRgb.r / 255,
         g: centerPxRgb.g / 255,
@@ -800,9 +800,9 @@ export function computeRing3DPose(
     );
     if (sampled) {
       fingerWidthPx = clamp(
-        fingerWidthPx * 0.32 + sampled.widthPx * 0.68,
-        12,
-        boxW * 0.22
+        fingerWidthPx * 0.45 + sampled.widthPx * 0.55,
+        14,
+        boxW * 0.24
       );
       ambient = sampled.ambient;
     }
