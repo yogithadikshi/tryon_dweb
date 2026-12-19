@@ -655,9 +655,55 @@ function splitRingFrontAndBackCanvas(canvas) {
   }
   const featherSpan = Math.max(2, Math.round(w * 0.03));
 
+  // Estimate global back-band cut curve (interpolation across narrow side touches next to crown prongs)
+  const holeXs = [];
+  for (let x = 0; x < w; x++) {
+    if (colInfo[x]) holeXs.push(x);
+  }
+  const getInterpCutY = (qx) => {
+    let leftX = -1;
+    let rightX = -1;
+    for (let i = 0; i < holeXs.length; i++) {
+      if (holeXs[i] <= qx) leftX = holeXs[i];
+      if (holeXs[i] >= qx && rightX === -1) {
+        rightX = holeXs[i];
+        break;
+      }
+    }
+    if (leftX === -1 || rightX === -1) return null;
+    if (rightX - leftX > w * 0.14) return null; // Never cut across wide solid center diamond crown
+    const lInfo = colInfo[leftX];
+    const rInfo = colInfo[rightX];
+    const t = rightX === leftX ? 0 : (qx - leftX) / (rightX - leftX);
+    return backIsTop
+      ? Math.round(lInfo.topGap[1] + (rInfo.topGap[1] - lInfo.topGap[1]) * t)
+      : Math.round(lInfo.botGap[0] + (rInfo.botGap[0] - lInfo.botGap[0]) * t);
+  };
+
   for (let x = 0; x < w; x++) {
     const info = colInfo[x];
     if (!info) {
+      // Clear any narrow back-band stub bridging into a side prong/shoulder
+      const interpCut = getInterpCutY(x);
+      if (interpCut !== null) {
+        if (backIsTop) {
+          for (let y = 0; y <= interpCut; y++) {
+            frontImg.data[(y * w + x) * 4 + 3] = 0;
+          }
+          for (let y = interpCut + 1; y < h; y++) {
+            backImg.data[(y * w + x) * 4 + 3] = 0;
+          }
+        } else {
+          for (let y = interpCut; y < h; y++) {
+            frontImg.data[(y * w + x) * 4 + 3] = 0;
+          }
+          for (let y = 0; y < interpCut; y++) {
+            backImg.data[(y * w + x) * 4 + 3] = 0;
+          }
+        }
+        continue;
+      }
+
       if (x >= minHoleX - featherSpan && x < minHoleX && colInfo[minHoleX]) {
         const t = 1 - (minHoleX - x) / (featherSpan + 1);
         const ref = colInfo[minHoleX];
@@ -710,6 +756,53 @@ function splitRingFrontAndBackCanvas(canvas) {
 
   fctx.putImageData(frontImg, 0, 0);
   bctx.putImageData(backImg, 0, 0);
+
+  // Align frontCanvas vertically on its side-band rims so v=0.5 joins the 360° closed band loop seamlessly
+  const trimmedFront = trimAlphaCanvas(frontWork);
+  const fw = trimmedFront.width;
+  const fh = trimmedFront.height;
+  const fReadCtx = trimmedFront.getContext('2d', { willReadFrequently: true });
+  const fData = fReadCtx.getImageData(0, 0, fw, fh);
+  let sideSumY = 0;
+  let sideCount = 0;
+  let sideMinX = fw;
+  let sideMaxX = 0;
+  const edgeSpan = Math.max(4, Math.floor(fw * 0.12));
+  for (let y = 0; y < fh; y++) {
+    for (let x = 0; x < fw; x++) {
+      if (x > edgeSpan && x < fw - edgeSpan) continue;
+      if (fData.data[(y * fw + x) * 4 + 3] > 28) {
+        sideSumY += y;
+        sideCount++;
+        if (x < sideMinX) sideMinX = x;
+        if (x > sideMaxX) sideMaxX = x;
+      }
+    }
+  }
+
+  // Softly feather the extreme outermost 5% side tips so they melt into the continuous 360° band loop
+  const sideFeatherPx = Math.max(3, Math.round(fw * 0.05));
+  for (let y = 0; y < fh; y++) {
+    for (let x = 0; x < fw; x++) {
+      const idx = (y * fw + x) * 4 + 3;
+      if (fData.data[idx] === 0) continue;
+      if (x < sideFeatherPx) {
+        fData.data[idx] = Math.round(fData.data[idx] * (x / sideFeatherPx));
+      } else if (x >= fw - sideFeatherPx) {
+        fData.data[idx] = Math.round(fData.data[idx] * ((fw - 1 - x) / sideFeatherPx));
+      }
+    }
+  }
+  fReadCtx.putImageData(fData, 0, 0);
+
+  const sideMidY = sideCount > 0 ? sideSumY / sideCount : fh * 0.5;
+  const halfSymH = Math.max(sideMidY, fh - 1 - sideMidY);
+  const symH = Math.max(fh, Math.ceil(halfSymH * 2));
+  const alignedFront = document.createElement('canvas');
+  alignedFront.width = fw;
+  alignedFront.height = symH;
+  const afCtx = alignedFront.getContext('2d');
+  afCtx.drawImage(trimmedFront, 0, Math.round(symH * 0.5 - sideMidY));
 
   // Level the arched back-band columns onto a flat horizontal strip so it wraps smoothly 360° around the finger back
   const leveledBack = document.createElement('canvas');
@@ -769,7 +862,7 @@ function splitRingFrontAndBackCanvas(canvas) {
   }
 
   return {
-    frontCanvas: trimAlphaCanvas(frontWork),
+    frontCanvas: alignedFront,
     backCanvas: outBackH >= 8 ? leveledBack : trimmedBack,
   };
 }
