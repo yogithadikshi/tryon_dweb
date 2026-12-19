@@ -332,92 +332,132 @@ function OuterGoldenRing() {
 function TryOnGoldIcon({ isTapped }) {
   return (
     <span
-      className="gold-nav-icon-wrap w-9 h-9 sm:w-10 sm:h-10"
-      data-tapped={isTapped ? 'true' : 'false'}
+      className="relative inline-flex flex-col items-center"
       aria-hidden="true"
     >
-      <OuterGoldenRing />
+      <span
+        className="gold-nav-icon-wrap w-9 h-9 sm:w-10 sm:h-10"
+        data-tapped={isTapped ? 'true' : 'false'}
+      >
+        <OuterGoldenRing />
 
-      {/* Metallic gold AR try-on camera, aperture focus, shutter press & radial flash */}
-      <span className="absolute inset-[18%] block" style={{ zIndex: 2 }}>
-        <svg viewBox="0 0 100 100" fill="none" className="gold-nav-icon-img block w-full h-full overflow-visible">
-          <defs>
-            <linearGradient id="tryOnBodyGrad" x1="15%" y1="15%" x2="88%" y2="88%">
-              <stop offset="0%" stopColor="#FCE7A2" />
-              <stop offset="35%" stopColor="#E6AF3C" />
-              <stop offset="72%" stopColor="#B86F08" />
-              <stop offset="100%" stopColor="#F0BD4F" />
-            </linearGradient>
-            <linearGradient id="tryOnLensRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#FFF5CE" />
-              <stop offset="50%" stopColor="#DDA02E" />
-              <stop offset="100%" stopColor="#8F5105" />
-            </linearGradient>
-            <radialGradient id="tryOnLensGlassGrad" cx="40%" cy="35%" r="65%">
-              <stop offset="0%" stopColor="#264C87" />
-              <stop offset="65%" stopColor="#0C2144" />
-              <stop offset="100%" stopColor="#061227" />
-            </radialGradient>
-          </defs>
+        {/* Metallic gold AR try-on camera, aperture focus & sparkle */}
+        <span className="absolute inset-[18%] block" style={{ zIndex: 2 }}>
+          <svg viewBox="0 0 100 100" fill="none" className="gold-nav-icon-img block w-full h-full overflow-visible">
+            <defs>
+              <linearGradient id="tryOnBodyGrad" x1="15%" y1="15%" x2="88%" y2="88%">
+                <stop offset="0%" stopColor="#FCE7A2" />
+                <stop offset="35%" stopColor="#E6AF3C" />
+                <stop offset="72%" stopColor="#B86F08" />
+                <stop offset="100%" stopColor="#F0BD4F" />
+              </linearGradient>
+              <linearGradient id="tryOnLensRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#FFF5CE" />
+                <stop offset="50%" stopColor="#DDA02E" />
+                <stop offset="100%" stopColor="#8F5105" />
+              </linearGradient>
+              <radialGradient id="tryOnLensGlassGrad" cx="40%" cy="35%" r="65%">
+                <stop offset="0%" stopColor="#264C87" />
+                <stop offset="65%" stopColor="#0C2144" />
+                <stop offset="100%" stopColor="#061227" />
+              </radialGradient>
+            </defs>
 
-          <g className="camera-press-group">
-            {/* Camera body */}
-            <path
-              d="M 16 33 C 16 28.5 19.5 25 24 25 H 34 L 39 18 H 61 L 66 25 H 76 C 80.5 25 84 28.5 84 33 V 70 C 84 74.5 80.5 78 76 78 H 24 C 19.5 78 16 74.5 16 70 V 33 Z"
-              fill="url(#tryOnBodyGrad)"
-              stroke="#753F04"
-              strokeWidth="2.8"
-              strokeLinejoin="round"
-            />
+            <g className="camera-press-group">
+              {/* Camera body */}
+              <path
+                d="M 16 33 C 16 28.5 19.5 25 24 25 H 34 L 39 18 H 61 L 66 25 H 76 C 80.5 25 84 28.5 84 33 V 70 C 84 74.5 80.5 78 76 78 H 24 C 19.5 78 16 74.5 16 70 V 33 Z"
+                fill="url(#tryOnBodyGrad)"
+                stroke="#753F04"
+                strokeWidth="2.8"
+                strokeLinejoin="round"
+              />
 
-            {/* Top highlight strip */}
-            <path
-              d="M 41 21.5 H 59"
-              stroke="#FFF4CC"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              opacity="0.85"
-            />
+              {/* Top highlight strip */}
+              <path
+                d="M 41 21.5 H 59"
+                stroke="#FFF4CC"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                opacity="0.85"
+              />
 
-            {/* Outer metallic lens bezel */}
-            <circle
-              cx="50"
-              cy="52"
-              r="18"
-              fill="url(#tryOnLensRingGrad)"
-              stroke="#753F04"
-              strokeWidth="2.4"
-            />
+              {/* Outer metallic lens bezel */}
+              <circle
+                cx="50"
+                cy="52"
+                r="18"
+                fill="url(#tryOnLensRingGrad)"
+                stroke="#753F04"
+                strokeWidth="2.4"
+              />
 
-            {/* Deep navy mirror/camera lens ring (aperture focus contraction/expansion) */}
-            <circle
-              cx="50"
-              cy="52"
-              r="12.5"
-              fill="url(#tryOnLensGlassGrad)"
-              stroke="#FCE49A"
-              strokeWidth="1.5"
-              className="camera-aperture-ring"
-            />
+              {/* Deep navy mirror/camera lens ring (aperture focus contraction/expansion) */}
+              <circle
+                cx="50"
+                cy="52"
+                r="12.5"
+                fill="url(#tryOnLensGlassGrad)"
+                stroke="#FCE49A"
+                strokeWidth="1.5"
+                className="camera-aperture-ring"
+              />
 
-            {/* Center golden diamond sparkle inside lens */}
-            <path
-              d="M 50 43.5 L 52.3 49.7 L 58.5 52 L 52.3 54.3 L 50 60.5 L 47.7 54.3 L 41.5 52 L 47.7 49.7 Z"
-              fill="#FFE9A3"
-            />
+              {/* Center golden diamond sparkle inside lens */}
+              <path
+                d="M 50 43.5 L 52.3 49.7 L 58.5 52 L 52.3 54.3 L 50 60.5 L 47.7 54.3 L 41.5 52 L 47.7 49.7 Z"
+                fill="#FFE9A3"
+              />
 
-            {/* Corner luxury sparkle */}
-            <path
-              d="M 84 14 L 86.4 20.6 L 93 23 L 86.4 25.4 L 84 32 L 81.6 25.4 L 75 23 L 81.6 20.6 Z"
-              fill="#FFF0B8"
-              stroke="#8C5208"
-              strokeWidth="1.4"
-              strokeLinejoin="round"
-              className="camera-sparkle-star"
-            />
-          </g>
-        </svg>
+              {/* Corner luxury sparkle */}
+              <path
+                d="M 84 14 L 86.4 20.6 L 93 23 L 86.4 25.4 L 84 32 L 81.6 25.4 L 75 23 L 81.6 20.6 Z"
+                fill="#FFF0B8"
+                stroke="#8C5208"
+                strokeWidth="1.4"
+                strokeLinejoin="round"
+                className="camera-sparkle-star"
+              />
+            </g>
+          </svg>
+        </span>
       </span>
+
+      {/* Curved golden serif "Try On" text hugging the bottom of the ring */}
+      <svg
+        viewBox="0 0 120 34"
+        fill="none"
+        className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[calc(100%-4px)] w-[54px] sm:w-[60px] h-[16px] sm:h-[18px] overflow-visible"
+      >
+        <defs>
+          <linearGradient id="tryOnLabelGoldGrad" x1="0%" y1="0%" x2="100%" y2="85%">
+            <stop offset="0%" stopColor="#FFF0B2" />
+            <stop offset="28%" stopColor="#F1C653" />
+            <stop offset="55%" stopColor="#FFF6CE" />
+            <stop offset="80%" stopColor="#D79822" />
+            <stop offset="100%" stopColor="#B8760C" />
+          </linearGradient>
+          <path id="tryOnCurvedLabelArc" d="M 14 2 A 58 58 0 0 0 106 2" />
+        </defs>
+        <text
+          fill="url(#tryOnLabelGoldGrad)"
+          stroke="#5C3203"
+          strokeWidth="0.6"
+          paintOrder="stroke"
+          fontFamily="Georgia, 'Times New Roman', serif"
+          fontSize="19.5"
+          fontWeight="700"
+          letterSpacing="1"
+        >
+          <textPath
+            href="#tryOnCurvedLabelArc"
+            startOffset="50%"
+            textAnchor="middle"
+          >
+            Try On
+          </textPath>
+        </text>
+      </svg>
     </span>
   );
 }

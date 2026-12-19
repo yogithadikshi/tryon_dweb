@@ -180,20 +180,59 @@ public class ProductsController(ApplicationDbContext db) : ControllerBase
             });
         }
 
-        if (await db.Products.AnyAsync(
-            x => x.ItemCode == r.ItemCode.Trim()))
+        var trimmedItemCode = r.ItemCode.Trim();
+        var existing = await db.Products
+            .FirstOrDefaultAsync(x => x.ItemCode == trimmedItemCode);
+
+        if (existing != null)
         {
-            return Conflict(new
+            if (existing.IsActive)
             {
-                message = "ItemCode already exists"
-            });
+                return Conflict(new
+                {
+                    message = $"ItemCode '{trimmedItemCode}' already exists. Use a different Item Code or edit the existing product."
+                });
+            }
+
+            // Reactivate a previously deactivated product when recreated with its ItemCode,
+            // clearing stale image records so newly uploaded assets become primary.
+            var staleImages = await db.ProductImages
+                .Where(img => img.ProductId == existing.ProductId)
+                .ToListAsync();
+            if (staleImages.Count > 0)
+            {
+                db.ProductImages.RemoveRange(staleImages);
+            }
+
+            existing.GenderCategoryId = r.GenderCategoryId;
+            existing.ProductName = r.ProductName.Trim();
+            existing.MetalType = r.MetalType.Trim();
+            existing.Description = r.Description;
+            existing.IsActive = true;
+            existing.UpdatedAt = DateTime.UtcNow;
+
+            await db.SaveChangesAsync();
+
+            return CreatedAtAction(
+                nameof(Get),
+                new { id = existing.ProductId },
+                new
+                {
+                    message = "Product created successfully",
+                    existing.ProductId,
+                    existing.ProductName,
+                    existing.ItemCode,
+                    existing.MetalType,
+                    existing.Description,
+                    existing.GenderCategoryId
+                });
         }
 
         var product = new Product
         {
             GenderCategoryId = r.GenderCategoryId,
             ProductName = r.ProductName.Trim(),
-            ItemCode = r.ItemCode.Trim(),
+            ItemCode = trimmedItemCode,
             MetalType = r.MetalType.Trim(),
             Description = r.Description,
             CreatedAt = DateTime.UtcNow

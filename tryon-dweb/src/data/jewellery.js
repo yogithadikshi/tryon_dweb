@@ -98,7 +98,7 @@ export function getDefaultPosForCategory(category = '') {
     case 'nosepin':
       return { x: 53, y: 47, scale: 0.6 };
     case 'maang-tikka':
-      return { x: 50, y: 24, scale: 0.85 };
+      return { x: 50, y: 14, scale: 0.8 };
     case 'necklace':
       return { x: 50, y: 63, scale: 1.1 };
     case 'ring':

@@ -7,9 +7,11 @@ import {
   FINGER_OPTIONS,
   computeFaceAnchors,
   computeHandAnchors,
+  computePoseWristAnchor,
   computeRing3DPose,
   getFaceLandmarker,
   getHandLandmarker,
+  getPoseLandmarker,
   isFaceZone,
   isHandZone,
   smoothAnchors,
@@ -49,26 +51,26 @@ export default function TryOnStudio({
   const stageRef = useRef(null);
   const ringCanvasRef = useRef(null);
   const lastVideoTimeRef = useRef(-1);
-  const smoothedAnchorsRef = useRef(null);
+  const smoothedAnchorsByZoneRef = useRef({});
   const smoothedRingPoseRef = useRef(null);
+  const missedHandFramesRef = useRef(0);
+  const missedFramesByZoneRef = useRef({});
 
   const [cameraError, setCameraError] = useState('');
   const [cameraReady, setCameraReady] = useState(false);
   const [snapshotUrl, setSnapshotUrl] = useState(null);
   const [autoTrack, setAutoTrack] = useState(true);
+  const [multiWear, setMultiWear] = useState(true);
+  const [wornPieces, setWornPieces] = useState(() =>
+    selectedPiece ? [selectedPiece] : []
+  );
+  const [pieceAdjustments, setPieceAdjustments] = useState({});
   const [selectedFinger, setSelectedFinger] = useState('ring');
   const [trackingStatus, setTrackingStatus] = useState('Standby');
-  const [trackedAnchors, setTrackedAnchors] = useState(null);
+  const [trackedAnchorsByZone, setTrackedAnchorsByZone] = useState({});
   const [ringPose, setRingPose] = useState(null);
-  const [activeImageUrl, setActiveImageUrl] = useState(null);
-
-  const [manualOffset, setManualOffset] = useState({ x: 0, y: 0 });
-  const [overlayPos, setOverlayPos] = useState(
-    selectedPiece?.defaultPos || { x: 50, y: 58, scale: 1 }
-  );
-  const [scaleMultiplier, setScaleMultiplier] = useState(1);
-  const [rotation, setRotation] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [draggingPieceId, setDraggingPieceId] = useState(null);
 
   const activeMode = uploadedImage
     ? 'upload'
@@ -78,41 +80,164 @@ export default function TryOnStudio({
     ? mode
     : 'preview';
 
-  const tryOnZone = useMemo(
+  const getPieceZone = (piece) =>
+    piece?.tryOnZone || getTryOnZoneForCategory(piece?.category || '');
+
+  // Sync wornPieces when selectedPiece changes (layer across zones in Multi-Wear, or single piece)
+  useEffect(() => {
+    if (!selectedPiece) return;
+    const nextZone = getPieceZone(selectedPiece);
+    setWornPieces((prev) => {
+      if (!multiWear) {
+        return [selectedPiece];
+      }
+      const existingIdx = prev.findIndex((p) => p.id === selectedPiece.id);
+      if (existingIdx !== -1) {
+        const next = [...prev];
+        next[existingIdx] = selectedPiece;
+        return next;
+      }
+      const sameZoneIdx = prev.findIndex((p) => getPieceZone(p) === nextZone);
+      if (sameZoneIdx !== -1) {
+        const next = [...prev];
+        next[sameZoneIdx] = selectedPiece;
+        return next;
+      }
+      return [...prev, selectedPiece];
+    });
+  }, [selectedPiece, multiWear]);
+
+  const wornZones = useMemo(
+    () => Array.from(new Set(wornPieces.map((p) => getPieceZone(p)))),
+    [wornPieces]
+  );
+  const wornZonesKey = useMemo(
+    () => [...wornZones].sort().join(','),
+    [wornZones]
+  );
+  const wornCategoriesKey = useMemo(
     () =>
-      selectedPiece?.tryOnZone ||
-      getTryOnZoneForCategory(selectedPiece?.category || ''),
-    [selectedPiece]
+      wornPieces
+        .map((p) => `${getPieceZone(p)}:${p.category || ''}`)
+        .sort()
+        .join('|'),
+    [wornPieces]
   );
 
-  // Sync defaults when selectedPiece changes
-  useEffect(() => {
-    if (selectedPiece?.defaultPos) {
-      setOverlayPos(selectedPiece.defaultPos);
-      setManualOffset({ x: 0, y: 0 });
-      setScaleMultiplier(1);
-      setRotation(0);
-      smoothedAnchorsRef.current = null;
-      smoothedRingPoseRef.current = null;
-      setTrackedAnchors(null);
-      setRingPose(null);
+  const wornRingPiece = useMemo(
+    () => wornPieces.find((p) => getPieceZone(p) === 'ring') || null,
+    [wornPieces]
+  );
+
+  const hasTrackableZone = useMemo(
+    () => wornZones.some((z) => isFaceZone(z) || isHandZone(z)),
+    [wornZones]
+  );
+
+  const getPieceAdj = (piece) => {
+    if (!piece) {
+      return {
+        manualOffset: { x: 0, y: 0 },
+        overlayPos: { x: 50, y: 58, scale: 1 },
+        scaleMultiplier: 1,
+        rotation: 0,
+        activeImageUrl: null,
+      };
     }
-    setActiveImageUrl(selectedPiece?.primaryImageUrl || null);
-  }, [selectedPiece]);
+    const saved = pieceAdjustments[piece.id] || {};
+    return {
+      manualOffset: saved.manualOffset || { x: 0, y: 0 },
+      overlayPos: saved.overlayPos || piece.defaultPos || { x: 50, y: 58, scale: 1 },
+      scaleMultiplier: saved.scaleMultiplier ?? 1,
+      rotation: saved.rotation ?? 0,
+      activeImageUrl: saved.activeImageUrl ?? null,
+    };
+  };
+
+  const updatePieceAdj = (pieceId, updater) => {
+    if (!pieceId) return;
+    setPieceAdjustments((prev) => {
+      const current = prev[pieceId] || {};
+      const patch = typeof updater === 'function' ? updater(current) : updater;
+      return { ...prev, [pieceId]: { ...current, ...patch } };
+    });
+  };
+
+  const activeAdj = getPieceAdj(selectedPiece);
+  const activeImageUrl = activeAdj.activeImageUrl;
+  const scaleMultiplier = activeAdj.scaleMultiplier;
+  const rotation = activeAdj.rotation;
+
+  const getEffectivePiece = (piece) => {
+    if (!piece) return null;
+    const imgUrl = pieceAdjustments[piece.id]?.activeImageUrl;
+    if (!imgUrl || imgUrl === piece.primaryImageUrl) {
+      return piece;
+    }
+    return { ...piece, primaryImageUrl: imgUrl };
+  };
+
+  const effectivePiece = useMemo(
+    () => getEffectivePiece(selectedPiece),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedPiece, pieceAdjustments]
+  );
 
   // Reset ring pose smoothing when switching fingers
   useEffect(() => {
     smoothedRingPoseRef.current = null;
-    setManualOffset({ x: 0, y: 0 });
-  }, [selectedFinger]);
-
-  const effectivePiece = useMemo(() => {
-    if (!selectedPiece) return null;
-    if (!activeImageUrl || activeImageUrl === selectedPiece.primaryImageUrl) {
-      return selectedPiece;
+    if (wornRingPiece?.id) {
+      updatePieceAdj(wornRingPiece.id, { manualOffset: { x: 0, y: 0 } });
     }
-    return { ...selectedPiece, primaryImageUrl: activeImageUrl };
-  }, [selectedPiece, activeImageUrl]);
+  }, [selectedFinger, wornRingPiece?.id]);
+
+  const handleToggleLayerPiece = (piece) => {
+    if (!piece) return;
+    const alreadyWorn = wornPieces.some((p) => p.id === piece.id);
+    if (alreadyWorn) {
+      if (wornPieces.length > 1) {
+        handleRemoveWornPiece(piece);
+      }
+      return;
+    }
+    if (!multiWear) {
+      setMultiWear(true);
+    }
+    setWornPieces((prev) => {
+      if (getPieceZone(piece) === 'ring') {
+        // Only one 3D ring canvas renders at a time; swap ring slot cleanly
+        return [...prev.filter((p) => getPieceZone(p) !== 'ring'), piece];
+      }
+      return [...prev, piece];
+    });
+    onSelectPiece?.(piece);
+  };
+
+  const handleRemoveWornPiece = (pieceToRemove) => {
+    if (!pieceToRemove) return;
+    const zoneRemoved = getPieceZone(pieceToRemove);
+    setWornPieces((prev) => {
+      const remaining = prev.filter((p) => p.id !== pieceToRemove.id);
+      if (selectedPiece?.id === pieceToRemove.id && remaining.length > 0) {
+        onSelectPiece?.(remaining[0]);
+      }
+      return remaining;
+    });
+    if (zoneRemoved === 'ring') {
+      smoothedRingPoseRef.current = null;
+      setRingPose(null);
+    }
+  };
+
+  const handleToggleMultiWear = () => {
+    setMultiWear((prev) => {
+      const next = !prev;
+      if (!next && selectedPiece) {
+        setWornPieces([selectedPiece]);
+      }
+      return next;
+    });
+  };
 
   // Camera stream lifecycle
   useEffect(() => {
@@ -173,22 +298,30 @@ export default function TryOnStudio({
     };
   }, [mode, uploadedImage, snapshotUrl]);
 
-  // MediaPipe live tracking loop for webcam video
+  // MediaPipe live tracking loop for webcam video (supports multiple worn ornaments simultaneously)
   useEffect(() => {
     const isLiveVideo =
       (activeMode === 'camera' || activeMode === 'capture') &&
       cameraReady &&
       !cameraError;
 
-    if (!autoTrack || !isLiveVideo || tryOnZone === 'manual') {
+    if (!autoTrack || !isLiveVideo || !hasTrackableZone) {
       if (!autoTrack) {
+        smoothedAnchorsByZoneRef.current = {};
+        smoothedRingPoseRef.current = null;
+        setTrackedAnchorsByZone({});
+        setRingPose(null);
         setTrackingStatus('Manual Adjust Mode');
-        setTrackedAnchors(null);
+      } else if (wornZones.length > 0 && !hasTrackableZone) {
+        smoothedAnchorsByZoneRef.current = {};
+        smoothedRingPoseRef.current = null;
+        setTrackedAnchorsByZone({});
         setRingPose(null);
-      } else if (tryOnZone === 'manual') {
         setTrackingStatus('Drag to Position');
-        setTrackedAnchors(null);
+      } else if (wornZones.length === 0) {
+        setTrackedAnchorsByZone({});
         setRingPose(null);
+        setTrackingStatus('Select ornaments to try on');
       }
       return undefined;
     }
@@ -200,15 +333,28 @@ export default function TryOnStudio({
 
     async function startTracking() {
       try {
-        const useHand = isHandZone(tryOnZone);
-        const landmarker = useHand
-          ? await getHandLandmarker('VIDEO')
-          : await getFaceLandmarker('VIDEO');
+        const activeZones = wornZonesKey ? wornZonesKey.split(',').filter(Boolean) : [];
+        const needsFace = activeZones.some((z) => isFaceZone(z));
+        const needsHand = activeZones.some((z) => isHandZone(z));
+        const needsPose =
+          activeZones.includes('necklace') || activeZones.includes('bracelet');
+
+        const [faceLandmarker, handLandmarker, poseLandmarker] = await Promise.all([
+          needsFace ? getFaceLandmarker('VIDEO') : Promise.resolve(null),
+          needsHand ? getHandLandmarker('VIDEO') : Promise.resolve(null),
+          needsPose
+            ? getPoseLandmarker('VIDEO').catch(() => null)
+            : Promise.resolve(null),
+        ]);
 
         if (cancelled) return;
         setTrackingStatus(
-          useHand
+          activeZones.length > 1
+            ? 'Show face, neck, or hand to auto-fit all ornaments'
+            : needsHand
             ? 'Show hand in camera to auto-fit'
+            : activeZones.includes('necklace')
+            ? 'Show shoulders & neckline to auto-fit'
             : 'Center face in camera to auto-fit'
         );
 
@@ -226,14 +372,31 @@ export default function TryOnStudio({
           ) {
             lastVideoTimeRef.current = video.currentTime;
             const box = stage.getBoundingClientRect();
-            const result = landmarker.detectForVideo(video, performance.now());
+            const now = performance.now();
+            const faceResult = faceLandmarker
+              ? faceLandmarker.detectForVideo(video, now)
+              : null;
+            const handResult = handLandmarker
+              ? handLandmarker.detectForVideo(video, now)
+              : null;
+            const poseResult = poseLandmarker
+              ? poseLandmarker.detectForVideo(video, now)
+              : null;
 
-            let computed = null;
-            if (useHand && result?.landmarks?.[0]) {
-              if (tryOnZone === 'ring') {
+            const faceLm = faceResult?.faceLandmarks?.[0] || null;
+            const handLm = handResult?.landmarks?.[0] || null;
+            const poseLm = poseResult?.landmarks?.[0] || null;
+
+            const activeLabels = [];
+            const nextAnchorsMap = { ...smoothedAnchorsByZoneRef.current };
+            let anchorsChanged = false;
+
+            if (activeZones.includes('ring')) {
+              if (handLm) {
+                missedHandFramesRef.current = 0;
                 const handedness =
-                  result?.handednesses?.[0]?.[0]?.categoryName || null;
-                const rawPose = computeRing3DPose(result.landmarks[0], {
+                  handResult?.handednesses?.[0]?.[0]?.categoryName || null;
+                const rawPose = computeRing3DPose(handLm, {
                   fingerId: selectedFinger,
                   handedness,
                   mediaEl: video,
@@ -250,50 +413,91 @@ export default function TryOnStudio({
                   );
                   smoothedRingPoseRef.current = smoothedPose;
                   setRingPose(smoothedPose);
-                  setTrackingStatus(smoothedPose.trackedLabel);
+                  activeLabels.push(smoothedPose.trackedLabel);
                 }
               } else {
-                computed = computeHandAnchors(result.landmarks[0], tryOnZone, {
-                  mediaW: video.videoWidth,
-                  mediaH: video.videoHeight,
-                  boxW: box.width,
-                  boxH: box.height,
-                  mirrored: true,
-                });
-              }
-            } else if (!useHand && result?.faceLandmarks?.[0]) {
-              computed = computeFaceAnchors(
-                result.faceLandmarks[0],
-                tryOnZone,
-                {
-                  mediaW: video.videoWidth,
-                  mediaH: video.videoHeight,
-                  boxW: box.width,
-                  boxH: box.height,
-                  mirrored: true,
-                  category: selectedPiece?.category || '',
+                missedHandFramesRef.current += 1;
+                if (missedHandFramesRef.current >= 3) {
+                  smoothedRingPoseRef.current = null;
+                  setRingPose(null);
                 }
-              );
+              }
             }
 
-            if (tryOnZone !== 'ring') {
-              if (computed && computed.anchors?.length) {
-                const smoothed = smoothAnchors(
-                  smoothedAnchorsRef.current,
-                  computed.anchors
-                );
-                smoothedAnchorsRef.current = smoothed;
-                setTrackedAnchors(smoothed);
-                setTrackingStatus(computed.trackedLabel);
-              } else {
-                setTrackingStatus(
-                  useHand
-                    ? 'Show hand in camera to auto-fit'
-                    : 'Center face in camera to auto-fit'
-                );
-              }
-            } else if (!result?.landmarks?.[0]) {
-              setTrackingStatus('Show hand in camera to fit 3D ring');
+            activeZones
+              .filter((z) => z !== 'ring' && z !== 'manual')
+              .forEach((zone) => {
+                let computed = null;
+                if (zone === 'bracelet') {
+                  if (handLm) {
+                    computed = computeHandAnchors(handLm, 'bracelet', {
+                      mediaW: video.videoWidth,
+                      mediaH: video.videoHeight,
+                      boxW: box.width,
+                      boxH: box.height,
+                      mirrored: true,
+                    });
+                  } else if (poseLm) {
+                    computed = computePoseWristAnchor(poseLm, {
+                      mediaW: video.videoWidth,
+                      mediaH: video.videoHeight,
+                      boxW: box.width,
+                      boxH: box.height,
+                      mirrored: true,
+                    });
+                  }
+                } else if (faceLm || (zone === 'necklace' && poseLm)) {
+                  const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
+                  computed = computeFaceAnchors(faceLm, zone, {
+                    mediaW: video.videoWidth,
+                    mediaH: video.videoHeight,
+                    boxW: box.width,
+                    boxH: box.height,
+                    mirrored: true,
+                    category: zonePiece?.category || '',
+                    poseLandmarks: poseLm,
+                  });
+                }
+
+                if (computed && computed.anchors?.length) {
+                  missedFramesByZoneRef.current[zone] = 0;
+                  const smoothed = smoothAnchors(
+                    smoothedAnchorsByZoneRef.current[zone],
+                    computed.anchors
+                  );
+                  smoothedAnchorsByZoneRef.current[zone] = smoothed;
+                  nextAnchorsMap[zone] = smoothed;
+                  anchorsChanged = true;
+                  activeLabels.push(computed.trackedLabel);
+                } else {
+                  const missed = (missedFramesByZoneRef.current[zone] || 0) + 1;
+                  missedFramesByZoneRef.current[zone] = missed;
+                  if (missed >= 10 && nextAnchorsMap[zone]) {
+                    delete smoothedAnchorsByZoneRef.current[zone];
+                    delete nextAnchorsMap[zone];
+                    anchorsChanged = true;
+                  }
+                }
+              });
+
+            if (anchorsChanged) {
+              setTrackedAnchorsByZone(nextAnchorsMap);
+            }
+
+            if (activeLabels.length > 0) {
+              setTrackingStatus(
+                activeLabels.length > 1
+                  ? `Tracking ${activeLabels.length} zones active`
+                  : activeLabels[0]
+              );
+            } else {
+              setTrackingStatus(
+                activeZones.length === 1 && activeZones[0] === 'ring'
+                  ? 'Show hand in camera to fit 3D ring'
+                  : needsHand && !needsFace
+                  ? 'Show hand in camera to auto-fit'
+                  : 'Center face or body in camera to auto-fit'
+              );
             }
           }
 
@@ -304,7 +508,7 @@ export default function TryOnStudio({
       } catch {
         if (!cancelled) {
           setTrackingStatus('MediaPipe offline · Manual Mode');
-          setTrackedAnchors(null);
+          setTrackedAnchorsByZone({});
           setRingPose(null);
         }
       }
@@ -316,14 +520,16 @@ export default function TryOnStudio({
       cancelled = true;
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [activeMode, cameraReady, cameraError, autoTrack, tryOnZone, selectedPiece?.category, selectedFinger]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeMode, cameraReady, cameraError, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger]);
 
   // MediaPipe static image detection for uploaded portrait or captured snapshot
   useEffect(() => {
     const displayImage = uploadedImage || snapshotUrl;
-    if (!autoTrack || !displayImage || tryOnZone === 'manual') {
+    if (!autoTrack || !displayImage || !hasTrackableZone) {
       if (!autoTrack) {
         setRingPose(null);
+        setTrackedAnchorsByZone({});
       }
       return undefined;
     }
@@ -336,72 +542,103 @@ export default function TryOnStudio({
       if (!imgEl.complete || imgEl.naturalWidth === 0 || !stageRef.current) return;
       try {
         setTrackingStatus('Detecting landmarks…');
-        const useHand = isHandZone(tryOnZone);
-        const landmarker = useHand
-          ? await getHandLandmarker('IMAGE')
-          : await getFaceLandmarker('IMAGE');
+        const activeZones = wornZonesKey ? wornZonesKey.split(',').filter(Boolean) : [];
+        const needsFace = activeZones.some((z) => isFaceZone(z));
+        const needsHand = activeZones.some((z) => isHandZone(z));
+        const needsPose =
+          activeZones.includes('necklace') || activeZones.includes('bracelet');
+
+        const [faceLandmarker, handLandmarker, poseLandmarker] = await Promise.all([
+          needsFace ? getFaceLandmarker('IMAGE') : Promise.resolve(null),
+          needsHand ? getHandLandmarker('IMAGE') : Promise.resolve(null),
+          needsPose
+            ? getPoseLandmarker('IMAGE').catch(() => null)
+            : Promise.resolve(null),
+        ]);
         if (cancelled) return;
 
         const box = stageRef.current.getBoundingClientRect();
-        const result = landmarker.detect(imgEl);
-        let computed = null;
-        if (useHand && result?.landmarks?.[0]) {
-          if (tryOnZone === 'ring') {
-            const handedness =
-              result?.handednesses?.[0]?.[0]?.categoryName || null;
-            const pose = computeRing3DPose(result.landmarks[0], {
-              fingerId: selectedFinger,
-              handedness,
-              mediaEl: imgEl,
-              mediaW: imgEl.naturalWidth,
-              mediaH: imgEl.naturalHeight,
-              boxW: box.width,
-              boxH: box.height,
-              mirrored: false,
-            });
-            if (!cancelled) {
-              if (pose) {
-                setRingPose(pose);
-                setTrackingStatus(pose.trackedLabel);
-              } else {
-                setRingPose(null);
-                setTrackingStatus('No hand landmark found · Drag manually');
-              }
-            }
-            return;
-          }
-          computed = computeHandAnchors(result.landmarks[0], tryOnZone, {
+        const faceResult = faceLandmarker ? faceLandmarker.detect(imgEl) : null;
+        const handResult = handLandmarker ? handLandmarker.detect(imgEl) : null;
+        const poseResult = poseLandmarker ? poseLandmarker.detect(imgEl) : null;
+
+        const faceLm = faceResult?.faceLandmarks?.[0] || null;
+        const handLm = handResult?.landmarks?.[0] || null;
+        const poseLm = poseResult?.landmarks?.[0] || null;
+
+        const nextAnchorsMap = {};
+        let nextRingPose = null;
+        const activeLabels = [];
+
+        if (activeZones.includes('ring') && handLm) {
+          const handedness =
+            handResult?.handednesses?.[0]?.[0]?.categoryName || null;
+          nextRingPose = computeRing3DPose(handLm, {
+            fingerId: selectedFinger,
+            handedness,
+            mediaEl: imgEl,
             mediaW: imgEl.naturalWidth,
             mediaH: imgEl.naturalHeight,
             boxW: box.width,
             boxH: box.height,
             mirrored: false,
           });
-        } else if (!useHand && result?.faceLandmarks?.[0]) {
-          computed = computeFaceAnchors(result.faceLandmarks[0], tryOnZone, {
-            mediaW: imgEl.naturalWidth,
-            mediaH: imgEl.naturalHeight,
-            boxW: box.width,
-            boxH: box.height,
-            mirrored: false,
-            category: selectedPiece?.category || '',
-          });
+          if (nextRingPose) activeLabels.push(nextRingPose.trackedLabel);
         }
 
+        activeZones
+          .filter((z) => z !== 'ring' && z !== 'manual')
+          .forEach((zone) => {
+            let computed = null;
+            if (zone === 'bracelet') {
+              if (handLm) {
+                computed = computeHandAnchors(handLm, 'bracelet', {
+                  mediaW: imgEl.naturalWidth,
+                  mediaH: imgEl.naturalHeight,
+                  boxW: box.width,
+                  boxH: box.height,
+                  mirrored: false,
+                });
+              } else if (poseLm) {
+                computed = computePoseWristAnchor(poseLm, {
+                  mediaW: imgEl.naturalWidth,
+                  mediaH: imgEl.naturalHeight,
+                  boxW: box.width,
+                  boxH: box.height,
+                  mirrored: false,
+                });
+              }
+            } else if (faceLm || (zone === 'necklace' && poseLm)) {
+              const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
+              computed = computeFaceAnchors(faceLm, zone, {
+                mediaW: imgEl.naturalWidth,
+                mediaH: imgEl.naturalHeight,
+                boxW: box.width,
+                boxH: box.height,
+                mirrored: false,
+                category: zonePiece?.category || '',
+                poseLandmarks: poseLm,
+              });
+            }
+            if (computed && computed.anchors?.length) {
+              nextAnchorsMap[zone] = computed.anchors;
+              activeLabels.push(computed.trackedLabel);
+            }
+          });
+
         if (!cancelled) {
-          if (computed && computed.anchors?.length) {
-            setTrackedAnchors(computed.anchors);
-            setTrackingStatus(computed.trackedLabel);
-          } else {
-            setTrackedAnchors(null);
-            setRingPose(null);
-            setTrackingStatus('No landmark found · Drag manually');
-          }
+          setRingPose(nextRingPose);
+          setTrackedAnchorsByZone(nextAnchorsMap);
+          setTrackingStatus(
+            activeLabels.length > 1
+              ? `Tracking ${activeLabels.length} zones active`
+              : activeLabels[0] || 'No landmark found · Drag manually'
+          );
         }
       } catch {
         if (!cancelled) {
           setTrackingStatus('MediaPipe offline · Drag manually');
-          setTrackedAnchors(null);
+          setTrackedAnchorsByZone({});
           setRingPose(null);
         }
       }
@@ -416,7 +653,8 @@ export default function TryOnStudio({
     return () => {
       cancelled = true;
     };
-  }, [uploadedImage, snapshotUrl, autoTrack, tryOnZone, selectedPiece?.category, selectedFinger]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uploadedImage, snapshotUrl, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger]);
 
   const handleCaptureFrame = () => {
     const video = videoRef.current;
@@ -463,7 +701,7 @@ export default function TryOnStudio({
       ctx.drawImage(sourceEl, drawX, drawY, drawW, drawH);
     }
 
-    if (ringCanvasRef.current && tryOnZone === 'ring') {
+    if (ringCanvasRef.current && wornRingPiece) {
       ctx.drawImage(ringCanvasRef.current, 0, 0, outW, outH);
     }
 
@@ -479,19 +717,35 @@ export default function TryOnStudio({
     const pointerX = Math.min(94, Math.max(6, ((e.clientX - rect.left) / rect.width) * 100));
     const pointerY = Math.min(94, Math.max(6, ((e.clientY - rect.top) / rect.height) * 100));
 
-    if (autoTrack && tryOnZone === 'ring' && ringPose) {
-      setManualOffset({
-        x: pointerX - ringPose.xPct,
-        y: pointerY - ringPose.yPct,
+    const targetPiece =
+      wornPieces.find((p) => p.id === draggingPieceId) || selectedPiece;
+    if (!targetPiece) return;
+    const targetZone = getPieceZone(targetPiece);
+    const targetAnchors = trackedAnchorsByZone[targetZone];
+
+    if (autoTrack && targetZone === 'ring' && ringPose) {
+      updatePieceAdj(targetPiece.id, {
+        manualOffset: {
+          x: pointerX - ringPose.xPct,
+          y: pointerY - ringPose.yPct,
+        },
       });
-    } else if (autoTrack && trackedAnchors?.length) {
-      const primary = trackedAnchors[0];
-      setManualOffset({
-        x: pointerX - primary.x,
-        y: pointerY - primary.y,
+    } else if (autoTrack && targetAnchors?.length) {
+      const primary = targetAnchors[0];
+      updatePieceAdj(targetPiece.id, {
+        manualOffset: {
+          x: pointerX - primary.x,
+          y: pointerY - primary.y,
+        },
       });
     } else {
-      setOverlayPos((prev) => ({ ...prev, x: pointerX, y: pointerY }));
+      updatePieceAdj(targetPiece.id, (prev) => ({
+        overlayPos: {
+          ...(prev.overlayPos || targetPiece.defaultPos || { x: 50, y: 58, scale: 1 }),
+          x: pointerX,
+          y: pointerY,
+        },
+      }));
     }
   };
 
@@ -507,27 +761,76 @@ export default function TryOnStudio({
     search: searchQuery,
   });
 
-  // Render either live MediaPipe anchors (1 or 2 ears) or manual position fallback
-  const activeOverlays =
-    autoTrack && trackedAnchors?.length
-      ? trackedAnchors.map((anchor) => ({
-          key: anchor.key,
-          x: anchor.x + manualOffset.x,
-          y: anchor.y + manualOffset.y,
-          scale: anchor.scale * scaleMultiplier,
-          rotation: anchor.rotation + rotation,
-          singleEarring: tryOnZone === 'earrings',
-        }))
-      : [
+  // Build live overlays for every worn non-ring ornament simultaneously
+  const activeOverlays = wornPieces.flatMap((wornPiece) => {
+    const zone = getPieceZone(wornPiece);
+    if (zone === 'ring') return [];
+    const adj = getPieceAdj(wornPiece);
+    const pieceVisual = getEffectivePiece(wornPiece);
+    const zoneAnchors = autoTrack ? trackedAnchorsByZone[zone] : null;
+    const isFocused = wornPiece.id === selectedPiece?.id;
+
+    if (zoneAnchors?.length) {
+      return zoneAnchors.map((anchor) => ({
+        key: `${wornPiece.id}-${anchor.key}`,
+        piece: wornPiece,
+        pieceVisual,
+        isFocused,
+        x: anchor.x + adj.manualOffset.x,
+        y: anchor.y + adj.manualOffset.y,
+        scale: anchor.scale * adj.scaleMultiplier,
+        rotation: anchor.rotation + adj.rotation,
+        opacity: anchor.opacity ?? 1,
+        singleEarring: zone === 'earrings',
+        foldMaangTikka: zone === 'maang-tikka',
+        earSide:
+          anchor.key === 'ear-left'
+            ? 'left'
+            : anchor.key === 'ear-right'
+            ? 'right'
+            : null,
+      }));
+    }
+
+    if (activeMode !== 'preview' && autoTrack && isFaceZone(zone)) {
+      if (activeMode === 'upload' || activeMode === 'snapshot') {
+        return [
           {
-            key: 'manual',
-            x: overlayPos.x,
-            y: overlayPos.y,
-            scale: overlayPos.scale * scaleMultiplier,
-            rotation,
+            key: `${wornPiece.id}-manual`,
+            piece: wornPiece,
+            pieceVisual,
+            isFocused,
+            x: adj.overlayPos.x,
+            y: adj.overlayPos.y,
+            scale: adj.overlayPos.scale * adj.scaleMultiplier,
+            rotation: adj.rotation,
+            opacity: 1,
             singleEarring: false,
+            foldMaangTikka: zone === 'maang-tikka',
+            earSide: null,
           },
         ];
+      }
+      return [];
+    }
+
+    return [
+      {
+        key: `${wornPiece.id}-manual`,
+        piece: wornPiece,
+        pieceVisual,
+        isFocused,
+        x: adj.overlayPos.x,
+        y: adj.overlayPos.y,
+        scale: adj.overlayPos.scale * adj.scaleMultiplier,
+        rotation: adj.rotation,
+        opacity: 1,
+        singleEarring: false,
+        foldMaangTikka: zone === 'maang-tikka',
+        earSide: null,
+      },
+    ];
+  });
 
   return (
     <div className={wrapperClass}>
@@ -554,7 +857,21 @@ export default function TryOnStudio({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {(isFaceZone(tryOnZone) || isHandZone(tryOnZone)) && (
+          <button
+            type="button"
+            onClick={handleToggleMultiWear}
+            className={`rounded-full px-4 py-2 text-xs font-semibold border transition ${
+              multiWear
+                ? 'bg-[#091933] text-gold-300 border-gold-400/60'
+                : isFullScreen
+                ? 'bg-white/10 text-white border-white/20'
+                : 'bg-white text-[#091933] border-[#091933]/20'
+            }`}
+          >
+            {multiWear ? `Multi-Wear: ON (${wornPieces.length})` : 'Multi-Wear: OFF'}
+          </button>
+
+          {hasTrackableZone && (
             <button
               type="button"
               onClick={() => setAutoTrack((prev) => !prev)}
@@ -614,9 +931,16 @@ export default function TryOnStudio({
         <div className="lg:col-span-8 flex flex-col">
           <div
             ref={stageRef}
+            aria-label="Virtual try-on stage"
             onPointerMove={handlePointerMove}
-            onPointerUp={() => setIsDragging(false)}
-            onPointerLeave={() => setIsDragging(false)}
+            onPointerUp={() => {
+              setIsDragging(false);
+              setDraggingPieceId(null);
+            }}
+            onPointerLeave={() => {
+              setIsDragging(false);
+              setDraggingPieceId(null);
+            }}
             className="relative w-full aspect-[16/10] min-h-[340px] rounded-[22px] overflow-hidden mirror-radial-bg border border-[#1E3B6E]/65 shadow-[0_24px_65px_rgba(9,25,51,0.28)] select-none"
           >
             {/* Background Portrait / Camera Stream / Silhouette */}
@@ -662,58 +986,87 @@ export default function TryOnStudio({
               </div>
             )}
 
-            {/* 3D Ring WebGL Renderer (with finger occlusion & lighting) OR 2D Tracked Overlay(s) */}
-            {effectivePiece && tryOnZone === 'ring' ? (
-              <RingTryOnCanvas
-                piece={effectivePiece}
-                ringPose={autoTrack ? ringPose : null}
-                manualOffset={manualOffset}
-                scaleMultiplier={scaleMultiplier}
-                rotationOffset={rotation}
-                fallbackPos={overlayPos}
-                canvasRefExternal={ringCanvasRef}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-              />
-            ) : (
-              effectivePiece &&
-              activeOverlays.map((ov) => (
-                <div
-                  key={ov.key}
-                  role="presentation"
+            {/* 3D Ring WebGL Renderer (with finger occlusion & lighting) AND 2D Tracked Overlay(s) */}
+            {wornRingPiece && (() => {
+              const ringAdj = getPieceAdj(wornRingPiece);
+              const ringVisual = getEffectivePiece(wornRingPiece);
+              return (
+                <RingTryOnCanvas
+                  piece={ringVisual}
+                  ringPose={autoTrack ? ringPose : null}
+                  hideWhenUntracked={autoTrack && activeMode !== 'preview'}
+                  manualOffset={ringAdj.manualOffset}
+                  scaleMultiplier={ringAdj.scaleMultiplier}
+                  rotationOffset={ringAdj.rotation}
+                  fallbackPos={ringAdj.overlayPos}
+                  canvasRefExternal={ringCanvasRef}
                   onPointerDown={(e) => {
                     e.preventDefault();
+                    onSelectPiece?.(wornRingPiece);
+                    setDraggingPieceId(wornRingPiece.id);
                     setIsDragging(true);
                   }}
-                  style={{
-                    left: `${ov.x}%`,
-                    top: `${ov.y}%`,
-                    transform: `translate(-50%, -50%) scale(${ov.scale}) rotate(${ov.rotation}deg)`,
-                  }}
-                  className="absolute cursor-grab active:cursor-grabbing drop-shadow-[0_10px_24px_rgba(0,0,0,0.45)] touch-none"
-                  title="Drag to fine-tune position"
-                >
-                  <JewelleryVisual
-                    piece={effectivePiece}
-                    singleEarring={ov.singleEarring}
-                    className={
-                      ov.singleEarring
-                        ? 'w-16 h-24 sm:w-20 sm:h-28 pointer-events-none'
-                        : 'w-36 h-36 sm:w-44 sm:h-44 pointer-events-none'
-                    }
-                  />
-                </div>
-              ))
-            )}
+                />
+              );
+            })()}
+
+            {activeOverlays.map((ov) => (
+              <div
+                key={ov.key}
+                role="presentation"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelectPiece?.(ov.piece);
+                  setDraggingPieceId(ov.piece.id);
+                  setIsDragging(true);
+                }}
+                style={{
+                  left: `${ov.x}%`,
+                  top: `${ov.y}%`,
+                  opacity: ov.opacity ?? 1,
+                  zIndex: ov.isFocused ? 20 : 12,
+                  transition: 'opacity 120ms ease',
+                  transformOrigin: ov.singleEarring
+                    ? '50% 9%'
+                    : ov.foldMaangTikka
+                    ? '50% 0%'
+                    : 'center center',
+                  transform: `${
+                    ov.singleEarring
+                      ? 'translate(-50%, -9%)'
+                      : ov.foldMaangTikka
+                      ? 'translate(-50%, 0%)'
+                      : 'translate(-50%, -50%)'
+                  } scale(${ov.scale}) rotate(${ov.rotation}deg)`,
+                }}
+                className="absolute cursor-grab active:cursor-grabbing drop-shadow-[0_10px_24px_rgba(0,0,0,0.45)] touch-none"
+                title={`Drag to fine-tune ${ov.piece.name}`}
+              >
+                <JewelleryVisual
+                  piece={ov.pieceVisual}
+                  singleEarring={ov.singleEarring}
+                  earSide={ov.earSide}
+                  foldMaangTikka={ov.foldMaangTikka}
+                  className={
+                    ov.singleEarring
+                      ? 'w-12 h-20 sm:w-14 sm:h-24 pointer-events-none'
+                      : ov.foldMaangTikka
+                      ? 'w-14 h-16 sm:w-16 sm:h-20 pointer-events-none'
+                      : 'w-36 h-36 sm:w-44 sm:h-44 pointer-events-none'
+                  }
+                />
+              </div>
+            ))}
 
             {/* Top Overlay Badges */}
-            <div className="absolute top-4 left-4 right-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+            <div className="absolute top-4 left-4 right-4 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-2 rounded-full bg-[#091933]/85 backdrop-blur px-3.5 py-1.5 text-[11px] font-semibold tracking-[0.14em] uppercase text-gold-300 border border-white/10">
                   <span className="w-2 h-2 rounded-full bg-gold-300 animate-pulse" />
-                  {selectedPiece?.name}
+                  {wornPieces.length > 1
+                    ? `${wornPieces.length} Ornaments · ${selectedPiece?.name || ''}`
+                    : selectedPiece?.name}
                 </span>
 
                 {(cameraReady || displayImage) && (
@@ -769,7 +1122,7 @@ export default function TryOnStudio({
                   <button
                     key={img.imageId}
                     type="button"
-                    onClick={() => setActiveImageUrl(img.url)}
+                    onClick={() => updatePieceAdj(selectedPiece?.id, { activeImageUrl: img.url })}
                     className={`w-12 h-12 rounded-lg overflow-hidden border transition shrink-0 bg-[#091933] ${
                       active ? 'border-gold-400 ring-2 ring-gold-300/40' : 'border-slate-300/50 opacity-80 hover:opacity-100'
                     }`}
@@ -788,9 +1141,58 @@ export default function TryOnStudio({
             </div>
           )}
 
+          {/* Currently Worn Ornaments Bar (for multi-ornament try-on) */}
+          {wornPieces.length > 0 && (
+            <div className="mt-4 rounded-2xl bg-[#091933] text-white px-4 py-3 border border-white/10 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 font-semibold mr-1">
+                Wearing ({wornPieces.length}):
+              </span>
+              {wornPieces.map((wp) => {
+                const isFocused = wp.id === selectedPiece?.id;
+                return (
+                  <div
+                    key={wp.id}
+                    className={`inline-flex items-center gap-1.5 rounded-full pl-3 pr-1.5 py-1 text-xs border transition ${
+                      isFocused
+                        ? 'bg-[#102A52] border-gold-300 text-gold-200 font-semibold'
+                        : 'bg-white/[0.05] border-white/15 text-slate-200 hover:border-white/30'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectPiece?.(wp)}
+                      className="text-left"
+                    >
+                      {wp.category}: {wp.name}
+                    </button>
+                    {wornPieces.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Remove ${wp.name}`}
+                        onClick={() => handleRemoveWornPiece(wp)}
+                        className="w-4 h-4 rounded-full bg-white/10 hover:bg-rose-500/70 text-[11px] leading-none flex items-center justify-center"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              {wornPieces.length > 1 && selectedPiece && (
+                <button
+                  type="button"
+                  onClick={() => setWornPieces([selectedPiece])}
+                  className="ml-auto text-[11px] text-slate-300 hover:text-gold-300 underline"
+                >
+                  Keep Only Selected
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Fit Controls */}
-          <div className="mt-4 rounded-2xl bg-[#091933] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-4 border border-white/10">
-            {tryOnZone === 'ring' && (
+          <div className="mt-3 rounded-2xl bg-[#091933] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-4 border border-white/10">
+            {wornRingPiece && (
               <div className="flex flex-wrap items-center gap-1.5 w-full pb-3 border-b border-white/10">
                 <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 mr-1.5 font-semibold">
                   Finger:
@@ -801,7 +1203,10 @@ export default function TryOnStudio({
                     <button
                       key={f.id}
                       type="button"
-                      onClick={() => setSelectedFinger(f.id)}
+                      onClick={() => {
+                        setSelectedFinger(f.id);
+                        onSelectPiece?.(wornRingPiece);
+                      }}
                       className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
                         isActive
                           ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
@@ -823,7 +1228,11 @@ export default function TryOnStudio({
                 max="1.8"
                 step="0.05"
                 value={scaleMultiplier}
-                onChange={(e) => setScaleMultiplier(parseFloat(e.target.value))}
+                onChange={(e) =>
+                  updatePieceAdj(selectedPiece?.id, {
+                    scaleMultiplier: parseFloat(e.target.value),
+                  })
+                }
                 className="accent-[#D4AF63]"
               />
             </label>
@@ -836,19 +1245,25 @@ export default function TryOnStudio({
                 max="35"
                 step="1"
                 value={rotation}
-                onChange={(e) => setRotation(parseInt(e.target.value, 10))}
+                onChange={(e) =>
+                  updatePieceAdj(selectedPiece?.id, {
+                    rotation: parseInt(e.target.value, 10),
+                  })
+                }
                 className="accent-[#D4AF63]"
               />
             </label>
 
             <button
               type="button"
-              onClick={() => {
-                setOverlayPos(selectedPiece?.defaultPos || { x: 50, y: 58, scale: 1 });
-                setManualOffset({ x: 0, y: 0 });
-                setScaleMultiplier(1);
-                setRotation(0);
-              }}
+              onClick={() =>
+                updatePieceAdj(selectedPiece?.id, {
+                  overlayPos: selectedPiece?.defaultPos || { x: 50, y: 58, scale: 1 },
+                  manualOffset: { x: 0, y: 0 },
+                  scaleMultiplier: 1,
+                  rotation: 0,
+                })
+              }
               className="text-xs font-medium text-gold-300 hover:text-gold-400 transition"
             >
               Reset Position
@@ -962,31 +1377,60 @@ export default function TryOnStudio({
             ) : (
               filteredPieces.map((piece) => {
                 const isSelected = selectedPiece?.id === piece.id;
+                const isWorn = wornPieces.some((wp) => wp.id === piece.id);
                 return (
-                  <button
+                  <div
                     key={piece.id}
-                    type="button"
-                    onClick={() => onSelectPiece(piece)}
-                    className={`flex items-center gap-3.5 p-3 rounded-xl text-left border transition ${
+                    className={`flex items-center gap-2 p-2.5 rounded-xl border transition ${
                       isSelected
                         ? 'bg-[#102A52] border-gold-300/75 shadow-[0_0_22px_rgba(229,202,138,0.20)]'
+                        : isWorn
+                        ? 'bg-[#0E2448] border-gold-400/45'
                         : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
                     }`}
                   >
-                    <div className="w-14 h-14 rounded-lg bg-[#050F21] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
-                      <JewelleryVisual piece={piece} className="w-12 h-12" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[10px] uppercase tracking-[0.14em] text-gold-300">
-                        {piece.category}
-                      </span>
-                      <p className="text-sm font-semibold text-white truncate">{piece.name}</p>
-                      <p className="text-xs text-[#B7C3D7] truncate">{piece.karat}</p>
-                      {piece.price && (
-                        <p className="text-xs font-medium text-gold-300 mt-1">{piece.price}</p>
-                      )}
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectPiece(piece)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                    >
+                      <div className="w-14 h-14 rounded-lg bg-[#050F21] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+                        <JewelleryVisual piece={piece} className="w-12 h-12" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] uppercase tracking-[0.14em] text-gold-300">
+                            {piece.category}
+                          </span>
+                          {isWorn && (
+                            <span className="text-[9px] uppercase tracking-[0.1em] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                              Wearing
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm font-semibold text-white truncate">{piece.name}</p>
+                        <p className="text-xs text-[#B7C3D7] truncate">{piece.karat}</p>
+                        {piece.price && (
+                          <p className="text-xs font-medium text-gold-300 mt-1">{piece.price}</p>
+                        )}
+                      </div>
+                    </button>
+                    {multiWear && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleLayerPiece(piece)}
+                        aria-label={isWorn ? `Remove ${piece.name} from worn look` : `Layer ${piece.name} onto look`}
+                        title={isWorn ? 'Remove from worn ornaments' : 'Add / layer with current ornaments'}
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold border transition ${
+                          isWorn
+                            ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200 hover:bg-rose-500/30 hover:border-rose-400/50 hover:text-rose-100'
+                            : 'bg-white/10 border-white/20 text-gold-200 hover:bg-gold-400 hover:text-[#091933]'
+                        }`}
+                      >
+                        {isWorn ? '✓' : '+'}
+                      </button>
+                    )}
+                  </div>
                 );
               })
             )}

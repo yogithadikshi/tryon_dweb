@@ -5,21 +5,25 @@ const FACE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const HAND_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const POSE_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 export const FINGER_OPTIONS = [
-  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.43, adjRatio: 0.82 },
-  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.43, adjRatio: 0.84 },
-  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.42, adjRatio: 0.86 },
-  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.42, adjRatio: 0.70 },
-  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.56, adjRatio: 0.46 },
+  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.36, adjRatio: 0.72 },
+  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.36, adjRatio: 0.74 },
+  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.36, adjRatio: 0.76 },
+  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.35, adjRatio: 0.64 },
+  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.48, adjRatio: 0.42 },
 ];
 
 let visionModulePromise = null;
 let filesetPromise = null;
 let faceLandmarkerPromise = null;
 let handLandmarkerPromise = null;
+let poseLandmarkerPromise = null;
 let currentFaceMode = null;
 let currentHandMode = null;
+let currentPoseMode = null;
 let sampleCanvas = null;
 let sampleCtx = null;
 
@@ -50,9 +54,9 @@ export async function getFaceLandmarker(runningMode = 'VIDEO') {
       },
       runningMode,
       numFaces: 1,
-      minFaceDetectionConfidence: 0.45,
-      minFacePresenceConfidence: 0.45,
-      minTrackingConfidence: 0.45,
+      minFaceDetectionConfidence: 0.35,
+      minFacePresenceConfidence: 0.32,
+      minTrackingConfidence: 0.32,
     }).catch(() =>
       FaceLandmarker.createFromOptions(vision, {
         baseOptions: {
@@ -102,6 +106,40 @@ export async function getHandLandmarker(runningMode = 'VIDEO') {
   if (currentHandMode !== runningMode) {
     await instance.setOptions({ runningMode });
     currentHandMode = runningMode;
+  }
+  return instance;
+}
+
+export async function getPoseLandmarker(runningMode = 'VIDEO') {
+  if (!poseLandmarkerPromise) {
+    const { PoseLandmarker } = await getVisionModule();
+    const vision = await getFilesetResolver();
+    currentPoseMode = runningMode;
+    poseLandmarkerPromise = PoseLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: POSE_MODEL_URL,
+        delegate: 'GPU',
+      },
+      runningMode,
+      numPoses: 1,
+      minPoseDetectionConfidence: 0.45,
+      minPosePresenceConfidence: 0.45,
+      minTrackingConfidence: 0.45,
+    }).catch(() =>
+      PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: POSE_MODEL_URL,
+        },
+        runningMode,
+        numPoses: 1,
+      })
+    );
+  }
+
+  const instance = await poseLandmarkerPromise;
+  if (currentPoseMode !== runningMode) {
+    await instance.setOptions({ runningMode });
+    currentPoseMode = runningMode;
   }
   return instance;
 }
@@ -284,7 +322,7 @@ export function sampleFingerWidthAndLight(
 
     const lumaNorm = centerPxRgb.luma / 255;
     return {
-      widthPx: clamp(measuredWidthPx, estWidthPx * 0.80, estWidthPx * 1.22),
+      widthPx: clamp(measuredWidthPx, estWidthPx * 0.62, estWidthPx * 1.15),
       ambient: {
         r: centerPxRgb.r / 255,
         g: centerPxRgb.g / 255,
@@ -297,11 +335,157 @@ export function sampleFingerWidthAndLight(
   }
 }
 
+function isPoseLandmarkVisible(pt) {
+  if (!pt) return false;
+  const vis = pt.visibility ?? 1;
+  const pres = pt.presence ?? 1;
+  return (
+    vis >= 0.22 &&
+    pres >= 0.22 &&
+    pt.x >= -0.18 &&
+    pt.x <= 1.18 &&
+    pt.y >= -0.05 &&
+    pt.y <= 1.15
+  );
+}
+
+/**
+ * Computes necklace placement anchored to the user's body/shoulders (PoseLandmarker
+ * landmarks 11 & 12) so head tilts, head turns, and chin lifts do not move or
+ * rotate the necklace off the collarbone/chest.
+ */
+export function computeNecklaceBodyAnchor(
+  poseLandmarks,
+  {
+    faceLandmarks: _faceLandmarks = null,
+    mediaW,
+    mediaH,
+    boxW,
+    boxH,
+    mirrored = false,
+    category = '',
+  } = {}
+) {
+  if (!poseLandmarks || poseLandmarks.length < 13) return null;
+  const p11 = poseLandmarks[11];
+  const p12 = poseLandmarks[12];
+  if (!isPoseLandmarkVisible(p11) || !isPoseLandmarkVisible(p12)) return null;
+
+  const b11 = mapPointToBox(p11, mediaW, mediaH, boxW, boxH, mirrored);
+  const b12 = mapPointToBox(p12, mediaW, mediaH, boxW, boxH, mirrored);
+  const sLeft = b11.x <= b12.x ? b11 : b12;
+  const sRight = b11.x <= b12.x ? b12 : b11;
+
+  const shoulderWidth = Math.max(10, dist(sLeft, sRight));
+  const shoulderMidX = (sLeft.x + sRight.x) * 0.5;
+  const shoulderMidY = (sLeft.y + sRight.y) * 0.5;
+
+  // Body roll follows shoulders/torso only, never head roll
+  let bodyRoll = (Math.atan2(sRight.y - sLeft.y, sRight.x - sLeft.x) * 180) / Math.PI;
+  if (bodyRoll > 90) bodyRoll -= 180;
+  if (bodyRoll < -90) bodyRoll += 180;
+  bodyRoll = clamp(bodyRoll, -38, 38);
+
+  // Unit vector perpendicular to shoulder line pointing down the chest
+  const sdx = (sRight.x - sLeft.x) / shoulderWidth;
+  const sdy = (sRight.y - sLeft.y) / shoulderWidth;
+  const chestDownX = -sdy;
+  const chestDownY = sdx;
+
+  const catLower = category.toLowerCase();
+  const isLong = catLower.includes('haram') || catLower.includes('dollar');
+  const isChoker = catLower.includes('choker');
+  // Focus strictly on the neck/collarbone line between shoulders (11/12);
+  // never couple anchorY/rotation to head or chin landmarks so head motion does not shift the necklace.
+  const chestDropRatio = isLong ? 0.16 : isChoker ? -0.02 : 0.05;
+
+  const anchorX = shoulderMidX + chestDownX * shoulderWidth * chestDropRatio;
+  const anchorY = shoulderMidY + chestDownY * shoulderWidth * chestDropRatio;
+
+  return {
+    trackedLabel: 'Body & Collarbone Active',
+    anchors: [
+      {
+        key: 'necklace',
+        x: clamp(anchorX, 6, 94),
+        y: clamp(anchorY, 10, 94),
+        scale: clamp(shoulderWidth / 40, 0.52, 1.85),
+        rotation: bodyRoll,
+      },
+    ],
+  };
+}
+
+/**
+ * Fallback wrist tracking from PoseLandmarker (elbows 13/14 and wrists 15/16)
+ * when fingers are not extended for HandLandmarker.
+ */
+export function computePoseWristAnchor(
+  poseLandmarks,
+  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+) {
+  if (!poseLandmarks || poseLandmarks.length < 17) return null;
+  const pairs = [
+    { elbow: poseLandmarks[13], wrist: poseLandmarks[15] },
+    { elbow: poseLandmarks[14], wrist: poseLandmarks[16] },
+  ];
+
+  const visible = pairs
+    .filter((p) => isPoseLandmarkVisible(p.wrist))
+    .sort((a, b) => (b.wrist.visibility ?? 1) - (a.wrist.visibility ?? 1));
+
+  if (visible.length === 0) return null;
+  const chosen = visible[0];
+  const wrist = mapPointToBox(chosen.wrist, mediaW, mediaH, boxW, boxH, mirrored);
+  const elbow = isPoseLandmarkVisible(chosen.elbow)
+    ? mapPointToBox(chosen.elbow, mediaW, mediaH, boxW, boxH, mirrored)
+    : { x: wrist.x, y: wrist.y + 12 };
+
+  const forearmLen = Math.max(6, dist(elbow, wrist));
+  const angle =
+    (Math.atan2(wrist.y - elbow.y, wrist.x - elbow.x) * 180) / Math.PI + 90;
+
+  return {
+    trackedLabel: 'Body Wrist Landmark Active',
+    anchors: [
+      {
+        key: 'bracelet',
+        x: clamp(wrist.x, 6, 94),
+        y: clamp(wrist.y, 6, 94),
+        scale: clamp(forearmLen / 18, 0.45, 1.55),
+        rotation: angle,
+      },
+    ],
+  };
+}
+
 export function computeFaceAnchors(
   landmarks,
   zone,
-  { mediaW, mediaH, boxW, boxH, mirrored = false, category = '' } = {}
+  {
+    mediaW,
+    mediaH,
+    boxW,
+    boxH,
+    mirrored = false,
+    category = '',
+    poseLandmarks = null,
+  } = {}
 ) {
+  // For necklaces, prioritize body/shoulder landmarks so head motion never moves the necklace
+  if (zone === 'necklace' && poseLandmarks) {
+    const bodyNecklace = computeNecklaceBodyAnchor(poseLandmarks, {
+      faceLandmarks: landmarks,
+      mediaW,
+      mediaH,
+      boxW,
+      boxH,
+      mirrored,
+      category,
+    });
+    if (bodyNecklace) return bodyNecklace;
+  }
+
   if (!landmarks || landmarks.length < 455) return null;
 
   const toBox = (idx) =>
@@ -310,6 +494,7 @@ export function computeFaceAnchors(
   const leftEye = toBox(33);
   const rightEye = toBox(263);
   const forehead = toBox(10);
+  const noseTip = landmarks[1] ? toBox(1) : toBox(279);
   const chin = toBox(152);
   const leftCheek = toBox(234);
   const rightCheek = toBox(454);
@@ -317,8 +502,17 @@ export function computeFaceAnchors(
   const rightJaw = toBox(401);
   const noseWing = toBox(279);
 
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
   const faceWidth = Math.max(8, dist(leftCheek, rightCheek));
   const faceHeight = Math.max(10, dist(forehead, chin));
+  const faceHeightPx = Math.max(
+    20,
+    Math.hypot(
+      ((chin.x - forehead.x) / 100) * safeBoxW,
+      ((chin.y - forehead.y) / 100) * safeBoxH
+    )
+  );
   const dx = rightEye.x - leftEye.x;
   const dy = rightEye.y - leftEye.y;
   let roll = (Math.atan2(dy, dx) * 180) / Math.PI;
@@ -329,24 +523,70 @@ export function computeFaceAnchors(
   const ux = (chin.x - forehead.x) / axisLen;
   const uy = (chin.y - forehead.y) / axisLen;
 
+  // Estimate horizontal head yaw (-0.52 turned to one side, 0 centered, +0.52 other side)
+  const faceSpanX = Math.max(4, Math.abs(rightCheek.x - leftCheek.x));
+  const faceMinX = Math.min(leftCheek.x, rightCheek.x);
+  const yawOffset = clamp((noseTip.x - faceMinX) / faceSpanX - 0.5, -0.52, 0.52);
+  const neutralWidthPct = Math.max(
+    faceWidth,
+    ((faceHeightPx * 0.62) / safeBoxW) * 100
+  );
+
   if (zone === 'earrings') {
-    const earScale = clamp(faceWidth / 34, 0.38, 1.35);
+    const earScale = clamp(neutralWidthPct / 38, 0.36, 1.25);
     const faceCenterX = (leftCheek.x + rightCheek.x) / 2;
     const leftOutward = leftJaw.x < faceCenterX ? -1 : 1;
     const rightOutward = rightJaw.x < faceCenterX ? -1 : 1;
+
+    // Hide far-side ear when head turns sharply sideways in 3D
+    const leftEarHidden =
+      (leftJaw.x < faceCenterX && yawOffset < -0.26) ||
+      (leftJaw.x > faceCenterX && yawOffset > 0.26);
+    const rightEarHidden =
+      (rightJaw.x < faceCenterX && yawOffset < -0.26) ||
+      (rightJaw.x > faceCenterX && yawOffset > 0.26);
+
+    // Anchor horizontal X to the outer cheek/tragus edge (234/454) rather than inward jaw (177/401),
+    // applying symmetric front earlobe offset plus 3D pinna projection on the facing ear when yawed.
+    const yawEarBackPct = (outwardDir) => {
+      const basePct = neutralWidthPct * 0.034;
+      const absYaw = Math.abs(yawOffset);
+      if (absYaw < 0.02) return basePct;
+      const isFacingEar = outwardDir * yawOffset < 0;
+      if (!isFacingEar) {
+        return basePct * clamp(1 - absYaw / 0.22, 0, 1);
+      }
+      const pinnaProjectionPx = faceHeightPx * 0.18 * absYaw;
+      return basePct + (pinnaProjectionPx / safeBoxW) * 100;
+    };
+
     const leftAnchor = {
       key: 'ear-left',
-      x: clamp(leftJaw.x + leftOutward * faceWidth * 0.08, 4, 96),
-      y: clamp(leftJaw.y + faceHeight * 0.03, 6, 94),
+      x: clamp(
+        leftCheek.x * 0.85 +
+          leftJaw.x * 0.15 +
+          leftOutward * yawEarBackPct(leftOutward),
+        4,
+        96
+      ),
+      y: clamp(leftCheek.y * 0.50 + leftJaw.y * 0.50, 6, 94),
       scale: earScale,
-      rotation: roll * 0.5,
+      rotation: roll * 0.2,
+      opacity: leftEarHidden ? 0 : 1,
     };
     const rightAnchor = {
       key: 'ear-right',
-      x: clamp(rightJaw.x + rightOutward * faceWidth * 0.08, 4, 96),
-      y: clamp(rightJaw.y + faceHeight * 0.03, 6, 94),
+      x: clamp(
+        rightCheek.x * 0.85 +
+          rightJaw.x * 0.15 +
+          rightOutward * yawEarBackPct(rightOutward),
+        4,
+        96
+      ),
+      y: clamp(rightCheek.y * 0.50 + rightJaw.y * 0.50, 6, 94),
       scale: earScale,
-      rotation: roll * 0.5,
+      rotation: roll * 0.2,
+      opacity: rightEarHidden ? 0 : 1,
     };
     return {
       trackedLabel: 'Face & Ear Landmarks Active',
@@ -362,8 +602,9 @@ export function computeFaceAnchors(
           key: 'nosepin',
           x: clamp(noseWing.x, 6, 94),
           y: clamp(noseWing.y, 6, 94),
-          scale: clamp(faceWidth / 52, 0.25, 0.95),
+          scale: clamp(neutralWidthPct / 50, 0.32, 1.0),
           rotation: roll * 0.6,
+          opacity: 1,
         },
       ],
     };
@@ -375,28 +616,32 @@ export function computeFaceAnchors(
       anchors: [
         {
           key: 'maang-tikka',
-          x: clamp(forehead.x - ux * faceHeight * 0.08, 6, 94),
-          y: clamp(forehead.y - uy * faceHeight * 0.08, 4, 92),
-          scale: clamp(faceWidth / 28, 0.45, 1.45),
+          x: clamp(forehead.x - ux * faceHeight * 0.21, 6, 94),
+          y: clamp(forehead.y - uy * faceHeight * 0.21, 4, 92),
+          scale: clamp(neutralWidthPct / 34, 0.4, 1.25),
           rotation: roll,
+          opacity: 1,
         },
       ],
     };
   }
 
+  // Face-only fallback for necklace when shoulders are outside camera frame:
+  // Anchor horizontally to neck-axis midpoint (cheek center) rather than swinging chin tip.
   const isLong =
     category.toLowerCase().includes('haram') ||
     category.toLowerCase().includes('dollar');
-  const neckDrop = isLong ? 0.58 : 0.46;
+  const neckDrop = isLong ? 0.52 : 0.42;
+  const neckCenterX = (leftCheek.x + rightCheek.x) * 0.5;
   return {
     trackedLabel: 'Neckline Landmark Active',
     anchors: [
       {
         key: 'necklace',
-        x: clamp(chin.x + ux * faceHeight * neckDrop, 6, 94),
-        y: clamp(chin.y + uy * faceHeight * neckDrop, 8, 94),
-        scale: clamp(faceWidth / 20, 0.55, 1.85),
-        rotation: roll * 0.85,
+        x: clamp(neckCenterX, 6, 94),
+        y: clamp(chin.y + faceHeight * neckDrop, 8, 94),
+        scale: clamp(neutralWidthPct / 20, 0.55, 1.85),
+        rotation: 0,
       },
     ],
   };
@@ -448,8 +693,8 @@ export function computeRing3DPose(
   const dip = to3D(finger.dip);
   const adjMcp = to3D(finger.adjacent);
 
-  // Proximal phalanx ring anchor (~38% from MCP toward PIP, near base of finger)
-  const tPos = fingerId === 'thumb' ? 0.46 : 0.38;
+  // Proximal phalanx ring seat (~46% from MCP toward PIP, cleanly above webbing & palmar crease)
+  const tPos = fingerId === 'thumb' ? 0.50 : 0.46;
   const centerPx = mcp.px * (1 - tPos) + pip.px * tPos;
   const centerPy = mcp.py * (1 - tPos) + pip.py * tPos;
   const centerTx = mcp.tx * (1 - tPos) + pip.tx * tPos;
@@ -506,9 +751,9 @@ export function computeRing3DPose(
     );
     if (sampled) {
       fingerWidthPx = clamp(
-        fingerWidthPx * 0.52 + sampled.widthPx * 0.48,
-        14,
-        boxW * 0.25
+        fingerWidthPx * 0.32 + sampled.widthPx * 0.68,
+        12,
+        boxW * 0.22
       );
       ambient = sampled.ambient;
     }
@@ -581,13 +826,14 @@ export function computeRing3DPose(
 
 export function smoothRingPose(prev, next) {
   if (!prev || prev.fingerId !== next.fingerId) return next;
-  // Adaptive smoothing: steady when still, responsive when moving fast
+  // Tighter real-time lock: only smooth micro-jitter when stationary, lock tightly on movement
   const movePx = Math.hypot(
     next.centerTx - prev.centerTx,
     next.centerTy - prev.centerTy
   );
-  const alpha = movePx > 14 ? 0.58 : movePx > 4 ? 0.36 : 0.22;
-  const lerp = (a, b) => a + (b - a) * alpha;
+  const alpha = movePx > 10 ? 0.90 : movePx > 2.5 ? 0.68 : 0.38;
+  const rotAlpha = Math.min(0.92, alpha + 0.1);
+  const lerp = (a, b, t = alpha) => a + (b - a) * t;
   return {
     ...next,
     xPct: lerp(prev.xPct, next.xPct),
@@ -595,28 +841,28 @@ export function smoothRingPose(prev, next) {
     centerTx: lerp(prev.centerTx, next.centerTx),
     centerTy: lerp(prev.centerTy, next.centerTy),
     centerTz: 0,
-    fingerRadiusPx: lerp(prev.fingerRadiusPx, next.fingerRadiusPx),
-    fingerLengthPx: lerp(prev.fingerLengthPx, next.fingerLengthPx),
+    fingerRadiusPx: lerp(prev.fingerRadiusPx, next.fingerRadiusPx, 0.42),
+    fingerLengthPx: lerp(prev.fingerLengthPx, next.fingerLengthPx, 0.48),
     axis3D: normalize3({
-      x: lerp(prev.axis3D.x, next.axis3D.x),
-      y: lerp(prev.axis3D.y, next.axis3D.y),
-      z: lerp(prev.axis3D.z, next.axis3D.z),
+      x: lerp(prev.axis3D.x, next.axis3D.x, rotAlpha),
+      y: lerp(prev.axis3D.y, next.axis3D.y, rotAlpha),
+      z: lerp(prev.axis3D.z, next.axis3D.z, rotAlpha),
     }),
     nextAxis3D: normalize3({
-      x: lerp(prev.nextAxis3D.x, next.nextAxis3D.x),
-      y: lerp(prev.nextAxis3D.y, next.nextAxis3D.y),
-      z: lerp(prev.nextAxis3D.z, next.nextAxis3D.z),
+      x: lerp(prev.nextAxis3D.x, next.nextAxis3D.x, rotAlpha),
+      y: lerp(prev.nextAxis3D.y, next.nextAxis3D.y, rotAlpha),
+      z: lerp(prev.nextAxis3D.z, next.nextAxis3D.z, rotAlpha),
     }),
     dorsalNormal: normalize3({
-      x: lerp(prev.dorsalNormal.x, next.dorsalNormal.x),
-      y: lerp(prev.dorsalNormal.y, next.dorsalNormal.y),
-      z: lerp(prev.dorsalNormal.z, next.dorsalNormal.z),
+      x: lerp(prev.dorsalNormal.x, next.dorsalNormal.x, rotAlpha),
+      y: lerp(prev.dorsalNormal.y, next.dorsalNormal.y, rotAlpha),
+      z: lerp(prev.dorsalNormal.z, next.dorsalNormal.z, rotAlpha),
     }),
     ambient: {
-      r: lerp(prev.ambient.r, next.ambient.r),
-      g: lerp(prev.ambient.g, next.ambient.g),
-      b: lerp(prev.ambient.b, next.ambient.b),
-      luminance: lerp(prev.ambient.luminance, next.ambient.luminance),
+      r: lerp(prev.ambient.r, next.ambient.r, 0.35),
+      g: lerp(prev.ambient.g, next.ambient.g, 0.35),
+      b: lerp(prev.ambient.b, next.ambient.b, 0.35),
+      luminance: lerp(prev.ambient.luminance, next.ambient.luminance, 0.35),
     },
   };
 }
@@ -675,13 +921,15 @@ export function computeHandAnchors(
   };
 }
 
-export function smoothAnchors(prevAnchors, nextAnchors, alpha = 0.38) {
+export function smoothAnchors(prevAnchors, nextAnchors) {
   if (!prevAnchors || prevAnchors.length !== nextAnchors.length) {
     return nextAnchors;
   }
   return nextAnchors.map((next, idx) => {
     const prev = prevAnchors[idx];
     if (!prev || prev.key !== next.key) return next;
+    const movePct = Math.hypot(next.x - prev.x, next.y - prev.y);
+    const alpha = movePct > 1.8 ? 0.88 : movePct > 0.5 ? 0.65 : 0.42;
     return {
       ...next,
       x: prev.x + (next.x - prev.x) * alpha,

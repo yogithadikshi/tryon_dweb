@@ -58,6 +58,7 @@ const TABS = [
 export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   const [activeTab, setActiveTab] = useState('products');
   const [banner, setBanner] = useState(null); // { type: 'success' | 'error', text }
+  const [formNotice, setFormNotice] = useState(null); // { type: 'success' | 'error', text }
   const [busy, setBusy] = useState(false);
 
   // Reference datasets
@@ -233,7 +234,11 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   const handleQueueFiles = (fileList, target) => {
     const { valid, invalid } = validateImageFiles(fileList);
     if (invalid.length > 0) {
-      setBanner({ type: 'error', text: invalid.join(' ') });
+      const msg = invalid.join(' ');
+      setBanner({ type: 'error', text: msg });
+      if (target === 'form') {
+        setFormNotice({ type: 'error', text: msg });
+      }
     }
     if (target === 'form') {
       setFormFiles((prev) => [...prev, ...valid]);
@@ -243,16 +248,47 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   };
 
   // --- Product handlers ---
+  const showFormFeedback = (type, text) => {
+    setBanner({ type, text });
+    setFormNotice({ type, text });
+  };
+
   const handleProductSubmit = async (e) => {
     e.preventDefault();
-    if (!productForm.genderCategoryId) {
-      setBanner({
-        type: 'error',
-        text: 'Select a valid Gender and Category before saving the product.',
-      });
+    setFormNotice(null);
+
+    const missingFields = [];
+    if (!productForm.genderId) missingFields.push('Gender');
+    if (!productForm.categoryId) missingFields.push('Category');
+    if (!productForm.metalType.trim()) missingFields.push('Metal Type');
+    if (!productForm.productName.trim()) missingFields.push('Product Name');
+    if (!productForm.itemCode.trim()) missingFields.push('Item Code');
+
+    if (missingFields.length > 0) {
+      showFormFeedback(
+        'error',
+        `Please fill in required field(s): ${missingFields.join(', ')}.`
+      );
       return;
     }
+
+    if (!productForm.genderCategoryId) {
+      showFormFeedback(
+        'error',
+        'Select a valid Gender and Category before saving the product.'
+      );
+      return;
+    }
+
     setBusy(true);
+    let createdDuringSubmit = false;
+    let savedProductId = editingProductId;
+    let savedSummary = {
+      productId: editingProductId,
+      productName: productForm.productName.trim(),
+      itemCode: productForm.itemCode.trim(),
+    };
+
     try {
       const payload = {
         genderCategoryId: Number(productForm.genderCategoryId),
@@ -260,12 +296,6 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         itemCode: productForm.itemCode.trim(),
         metalType: productForm.metalType.trim(),
         description: productForm.description.trim() || null,
-      };
-      let savedProductId = editingProductId;
-      let savedSummary = {
-        productId: editingProductId,
-        productName: payload.productName,
-        itemCode: payload.itemCode,
       };
 
       if (editingProductId) {
@@ -278,6 +308,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         };
       } else {
         const created = await productsApi.create(payload);
+        createdDuringSubmit = Boolean(created?.productId);
         savedProductId = created?.productId;
         savedSummary = {
           productId: savedProductId,
@@ -297,7 +328,8 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         setProductImages(imgs || []);
       }
 
-      showSuccess(
+      showFormFeedback(
+        'success',
         editingProductId
           ? 'Product updated successfully.'
           : formFiles.length > 0
@@ -307,7 +339,20 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
       resetProductForm();
       await refreshAll();
     } catch (err) {
-      showError(err);
+      const errText =
+        err?.message || 'Operation failed. Verify TryonBackend is running.';
+      if (createdDuringSubmit && savedProductId) {
+        // Prevent duplicate 409 ItemCode error if user fixes the image and clicks submit again
+        setEditingProductId(savedProductId);
+        setImageManagerProduct(savedSummary);
+        await refreshAll();
+        showFormFeedback(
+          'error',
+          `Product "${savedSummary.productName}" (${savedSummary.itemCode}) was created, but image upload failed: ${errText}. Adjust the image(s) and click Update Product.`
+        );
+      } else {
+        showFormFeedback('error', errText);
+      }
     } finally {
       setBusy(false);
     }
@@ -585,6 +630,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Product Create / Edit Form */}
           <form
+            noValidate
             onSubmit={handleProductSubmit}
             className="lg:col-span-4 rounded-2xl bg-[#091933] text-white p-5 border border-white/10 shadow-lg space-y-3.5 h-fit"
           >
@@ -789,20 +835,50 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
               )}
             </div>
 
+            {formNotice && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-start justify-between gap-2 border ${
+                  formNotice.type === 'success'
+                    ? 'bg-emerald-950/70 border-emerald-400/40 text-emerald-200'
+                    : 'bg-rose-950/70 border-rose-400/50 text-rose-200'
+                }`}
+              >
+                <span>{formNotice.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setFormNotice(null)}
+                  className="text-[11px] font-semibold underline shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center gap-2 pt-1">
               <button
                 type="submit"
                 disabled={busy}
-                className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold"
+                className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold disabled:opacity-60 disabled:cursor-wait"
               >
                 <span className="relative z-10">
-                  {editingProductId ? 'Update Product' : 'Create Product'}
+                  {busy
+                    ? formFiles.length > 0
+                      ? 'Uploading & Saving...'
+                      : 'Saving...'
+                    : editingProductId
+                    ? 'Update Product'
+                    : 'Create Product'}
                 </span>
               </button>
               {editingProductId && (
                 <button
                   type="button"
-                  onClick={resetProductForm}
+                  onClick={() => {
+                    setFormNotice(null);
+                    resetProductForm();
+                  }}
                   className="rounded-full px-4 py-2 text-xs bg-white/10 hover:bg-white/20"
                 >
                   Cancel
@@ -919,6 +995,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                             const matchedGc = activeGenderCategories.find(
                               (gc) => gc.genderCategoryId === p.genderCategoryId
                             );
+                            setFormNotice(null);
                             setEditingProductId(p.productId);
                             setProductForm({
                               genderId: matchedGc ? String(matchedGc.genderId) : '',

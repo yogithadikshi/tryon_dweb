@@ -267,7 +267,7 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
   targetGroup.clear();
 
   if (style === 'band') {
-    const bandGeo = createContouredBandGeometry(1.032, 0.878, 0.082);
+    const bandGeo = createContouredBandGeometry(0.965, 0.815, 0.056);
     disposables.push(bandGeo);
     const bandMesh = new THREE.Mesh(bandGeo, metalMat);
     bandMesh.renderOrder = 2;
@@ -276,7 +276,7 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
   }
 
   if (style === 'infinity-pave') {
-    const shankGeo = createContouredBandGeometry(1.028, 0.872, 0.056);
+    const shankGeo = createContouredBandGeometry(0.965, 0.815, 0.044);
     disposables.push(shankGeo);
     const shankMesh = new THREE.Mesh(shankGeo, metalMat);
     shankMesh.renderOrder = 2;
@@ -284,8 +284,8 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
 
     const infPts = [];
     const infSteps = 84;
-    const infScaleX = 0.50;
-    const infScaleY = 0.21;
+    const infScaleX = 0.46;
+    const infScaleY = 0.20;
     const infTilt = 0.28;
     const cosT = Math.cos(infTilt);
     const sinT = Math.sin(infTilt);
@@ -296,11 +296,11 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
       const ly = (infScaleY * Math.sin(t) * Math.cos(t) * 1.48) / denom;
       const rx = lx * cosT - ly * sinT;
       const ry = lx * sinT + ly * cosT;
-      const zCurve = Math.sqrt(Math.max(0.25, 1 - rx * rx * 0.82)) * 0.885 + 0.028 * Math.abs(Math.sin(t));
+      const zCurve = Math.sqrt(Math.max(0.25, 1 - rx * rx * 0.82)) * 0.825 + 0.024 * Math.abs(Math.sin(t));
       infPts.push(new THREE.Vector3(rx, ry, zCurve));
     }
     const infCurve = new THREE.CatmullRomCurve3(infPts, true);
-    const infGeo = new THREE.TubeGeometry(infCurve, infSteps, 0.043, 12, true);
+    const infGeo = new THREE.TubeGeometry(infCurve, infSteps, 0.038, 12, true);
     disposables.push(infGeo);
     const infMesh = new THREE.Mesh(infGeo, metalMat);
     infMesh.renderOrder = 3;
@@ -314,13 +314,13 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
       const ly = (infScaleY * Math.sin(t) * Math.cos(t) * 1.48) / denom;
       const rx = lx * cosT - ly * sinT;
       const ry = lx * sinT + ly * cosT;
-      const zCurve = Math.sqrt(Math.max(0.25, 1 - rx * rx * 0.82)) * 0.885 + 0.048;
+      const zCurve = Math.sqrt(Math.max(0.25, 1 - rx * rx * 0.82)) * 0.825 + 0.042;
       const stone = createFacetedStoneMesh(
         gemGeo,
         gemMat,
         coreMat,
         [rx, ry, zCurve],
-        [0.044, 0.044, 0.032],
+        [0.04, 0.04, 0.03],
         [0, -rx * 0.75, 0]
       );
       targetGroup.add(stone);
@@ -330,21 +330,21 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
 
   if (style === 'oval-solitaire-split') {
     const upperRailGeo = createContouredBandGeometry(
-      1.03,
-      0.875,
-      0.050,
+      0.965,
+      0.815,
+      0.042,
       (a) => {
         const dorsal = Math.max(0, Math.sin(a));
-        return 0.135 * Math.pow(dorsal, 1.3);
+        return 0.125 * Math.pow(dorsal, 1.3);
       }
     );
     const lowerRailGeo = createContouredBandGeometry(
-      1.03,
-      0.875,
-      0.050,
+      0.965,
+      0.815,
+      0.042,
       (a) => {
         const dorsal = Math.max(0, Math.sin(a));
-        return -0.135 * Math.pow(dorsal, 1.3);
+        return -0.125 * Math.pow(dorsal, 1.3);
       }
     );
     disposables.push(upperRailGeo, lowerRailGeo);
@@ -355,32 +355,32 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
     lowerRail.renderOrder = 2;
     targetGroup.add(upperRail, lowerRail);
 
-    const bezelGeo = new THREE.CylinderGeometry(0.205, 0.155, 0.095, 28);
+    const bezelGeo = new THREE.CylinderGeometry(0.195, 0.145, 0.09, 28);
     disposables.push(bezelGeo);
     const bezelMesh = new THREE.Mesh(bezelGeo, metalMat);
     bezelMesh.rotation.x = Math.PI / 2;
-    bezelMesh.position.set(0, 0, 0.878);
+    bezelMesh.position.set(0, 0, 0.818);
     bezelMesh.scale.set(1.0, 1.0, crownAspect > 1.1 ? 1.35 : 1.25);
     bezelMesh.renderOrder = 3;
     targetGroup.add(bezelMesh);
 
-    addFineClawProngs(targetGroup, metalMat, 0.165, 0.23, 0.905, disposables);
+    addFineClawProngs(targetGroup, metalMat, 0.155, 0.215, 0.845, disposables);
 
     const centerStone = createFacetedStoneMesh(
       gemGeo,
       gemMat,
       coreMat,
-      [0, 0, 0.93],
-      [0.232, 0.32, 0.155]
+      [0, 0, 0.87],
+      [0.218, 0.30, 0.148]
     );
     targetGroup.add(centerStone);
 
-    [-0.31, 0.31].forEach((sx) => {
+    [-0.29, 0.29].forEach((sx) => {
       const tilt = sx > 0 ? 0.26 : -0.26;
       const sideCollar = new THREE.Mesh(bezelGeo, metalMat);
-      sideCollar.scale.set(0.48, 0.48, 0.48);
+      sideCollar.scale.set(0.46, 0.46, 0.46);
       sideCollar.rotation.set(Math.PI / 2, 0, -tilt);
-      sideCollar.position.set(sx, 0, 0.858);
+      sideCollar.position.set(sx, 0, 0.798);
       sideCollar.renderOrder = 3;
       targetGroup.add(sideCollar);
 
@@ -388,8 +388,8 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
         gemGeo,
         gemMat,
         coreMat,
-        [sx, 0, 0.884],
-        [0.102, 0.102, 0.075],
+        [sx, 0, 0.824],
+        [0.096, 0.096, 0.072],
         [0, tilt, 0]
       );
       targetGroup.add(sideStone);
@@ -398,8 +398,8 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
   }
 
   if (style === 'signet') {
-    const bandGeo = createContouredBandGeometry(1.032, 0.878, 0.076);
-    const bezelGeo = new THREE.CylinderGeometry(0.26, 0.22, 0.085, 28);
+    const bandGeo = createContouredBandGeometry(0.965, 0.815, 0.058);
+    const bezelGeo = new THREE.CylinderGeometry(0.24, 0.20, 0.08, 28);
     disposables.push(bandGeo, bezelGeo);
 
     const bandMesh = new THREE.Mesh(bandGeo, metalMat);
@@ -408,8 +408,8 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
 
     const signetTable = new THREE.Mesh(bezelGeo, metalMat);
     signetTable.rotation.x = Math.PI / 2;
-    signetTable.position.set(0, 0, 0.88);
-    signetTable.scale.set(0.98, 1.0, 1.28);
+    signetTable.position.set(0, 0, 0.818);
+    signetTable.scale.set(0.98, 1.0, 1.25);
     signetTable.renderOrder = 3;
     targetGroup.add(signetTable);
 
@@ -417,15 +417,15 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
       gemGeo,
       gemMat,
       coreMat,
-      [0, 0, 0.916],
-      [0.12, 0.12, 0.065]
+      [0, 0, 0.854],
+      [0.115, 0.115, 0.062]
     );
     targetGroup.add(insetStone);
     return;
   }
 
-  const shankGeo = createContouredBandGeometry(1.032, 0.875, 0.064);
-  const colletGeo = new THREE.CylinderGeometry(0.24, 0.19, 0.088, 32);
+  const shankGeo = createContouredBandGeometry(0.965, 0.815, 0.050);
+  const colletGeo = new THREE.CylinderGeometry(0.22, 0.175, 0.084, 32);
   const colletMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#EAEFF5'),
     metalness: 0.95,
@@ -441,18 +441,18 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
 
   const colletMesh = new THREE.Mesh(colletGeo, colletMat);
   colletMesh.rotation.x = Math.PI / 2;
-  colletMesh.position.set(0, 0, 0.878);
+  colletMesh.position.set(0, 0, 0.818);
   colletMesh.renderOrder = 3;
   targetGroup.add(colletMesh);
 
-  addFineClawProngs(targetGroup, colletMat, 0.172, 0.172, 0.902, disposables);
+  addFineClawProngs(targetGroup, colletMat, 0.16, 0.16, 0.842, disposables);
 
   const solitaireStone = createFacetedStoneMesh(
     gemGeo,
     gemMat,
     coreMat,
-    [0, 0, 0.925],
-    [0.228, 0.228, 0.145]
+    [0, 0, 0.865],
+    [0.212, 0.212, 0.138]
   );
   targetGroup.add(solitaireStone);
 }
@@ -460,6 +460,7 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
 export default function RingTryOnCanvas({
   piece,
   ringPose,
+  hideWhenUntracked = false,
   manualOffset = { x: 0, y: 0 },
   scaleMultiplier = 1,
   rotationOffset = 0,
@@ -473,6 +474,7 @@ export default function RingTryOnCanvas({
   const ringDisposablesRef = useRef([]);
   const latestPropsRef = useRef({
     ringPose,
+    hideWhenUntracked,
     manualOffset,
     scaleMultiplier,
     rotationOffset,
@@ -481,6 +483,7 @@ export default function RingTryOnCanvas({
 
   latestPropsRef.current = {
     ringPose,
+    hideWhenUntracked,
     manualOffset,
     scaleMultiplier,
     rotationOffset,
@@ -552,10 +555,10 @@ export default function RingTryOnCanvas({
       depthTest: true,
     });
 
-    const proximalGeo = new THREE.CylinderGeometry(0.955, 1.005, 2.8, 44, 1, false);
+    const proximalGeo = new THREE.CylinderGeometry(0.915, 0.965, 2.8, 44, 1, false);
     const fingerOccluder = new THREE.Mesh(proximalGeo, occluderMat);
     fingerOccluder.renderOrder = 0;
-    fingerOccluder.scale.set(0.985, 1.0, 0.82);
+    fingerOccluder.scale.set(0.98, 1.0, 0.805);
     fingerAnchor.add(fingerOccluder);
 
     // Distal phalanx occluder pivoted around PIP joint so bent fingers still occlude naturally
@@ -563,11 +566,11 @@ export default function RingTryOnCanvas({
     distalPivot.position.set(0, 1.8, 0);
     fingerAnchor.add(distalPivot);
 
-    const distalGeo = new THREE.CylinderGeometry(0.84, 0.955, 2.2, 36, 1, false);
+    const distalGeo = new THREE.CylinderGeometry(0.81, 0.915, 2.2, 36, 1, false);
     const distalOccluder = new THREE.Mesh(distalGeo, occluderMat);
     distalOccluder.renderOrder = 0;
     distalOccluder.position.set(0, 1.0, 0);
-    distalOccluder.scale.set(0.985, 1.0, 0.82);
+    distalOccluder.scale.set(0.98, 1.0, 0.805);
     distalPivot.add(distalOccluder);
 
     // 2. Soft Skin Contact Shadow Band & Compact Gemstone Cast Shadow
@@ -579,10 +582,10 @@ export default function RingTryOnCanvas({
       depthWrite: false,
       depthTest: true,
     });
-    const bandShadowGeo = new THREE.CylinderGeometry(0.992, 0.992, 0.28, 44, 1, true);
+    const bandShadowGeo = new THREE.CylinderGeometry(0.945, 0.945, 0.24, 44, 1, true);
     const bandShadowMesh = new THREE.Mesh(bandShadowGeo, bandShadowMat);
     bandShadowMesh.renderOrder = 1;
-    bandShadowMesh.scale.set(0.992, 1.0, 0.826);
+    bandShadowMesh.scale.set(0.98, 1.0, 0.805);
     fingerAnchor.add(bandShadowMesh);
 
     const gemShadowTex = createGemShadowTexture();
@@ -593,10 +596,10 @@ export default function RingTryOnCanvas({
       depthWrite: false,
       depthTest: true,
     });
-    const gemShadowGeo = new THREE.PlaneGeometry(0.56, 0.56);
+    const gemShadowGeo = new THREE.PlaneGeometry(0.50, 0.50);
     const gemShadowMesh = new THREE.Mesh(gemShadowGeo, gemShadowMat);
     gemShadowMesh.renderOrder = 1;
-    gemShadowMesh.position.set(0, 0, 0.832);
+    gemShadowMesh.position.set(0, 0, 0.785);
     fingerAnchor.add(gemShadowMesh);
 
     // 3. Shared Photorealistic PBR Materials & Brilliant Cut Diamond Geometry
@@ -696,6 +699,7 @@ export default function RingTryOnCanvas({
 
       const {
         ringPose: pose,
+        hideWhenUntracked: hideUntracked,
         manualOffset: mOff,
         scaleMultiplier: sMult,
         rotationOffset: rotDeg,
@@ -707,6 +711,7 @@ export default function RingTryOnCanvas({
       const boxH = Math.max(1, rect.height);
 
       if (pose) {
+        st.fingerAnchor.visible = true;
         const offsetPxX = (mOff.x / 100) * boxW;
         const offsetPxY = -(mOff.y / 100) * boxH;
         st.fingerAnchor.position.set(
@@ -763,8 +768,12 @@ export default function RingTryOnCanvas({
         st.hemiLight.intensity = 0.7 + amb.luminance * 0.62;
         st.keyLight.intensity = 1.2 + amb.luminance * 0.95;
         st.renderer.toneMappingExposure = 1.0 + amb.luminance * 0.36;
+      } else if (hideUntracked) {
+        // Never leave the ring floating in mid-air when no hand/finger is tracked
+        st.fingerAnchor.visible = false;
       } else {
-        // Studio showcase preview before hand enters frame
+        // Studio showcase preview or explicit manual positioning mode
+        st.fingerAnchor.visible = true;
         const px = ((fbPos.x - 50) / 100) * boxW;
         const py = -((fbPos.y - 50) / 100) * boxH;
         st.fingerAnchor.position.set(px, py, 0);
