@@ -1039,6 +1039,7 @@ export default function TryOnStudio({
                   ringPose={autoTrack ? ringPose : null}
                   ringView={ringView}
                   rawRingImage={hasBackOrSideUpload}
+                  rendererVersion="natural-3d-v2"
                   hideWhenUntracked={autoTrack && activeMode !== 'preview'}
                   manualOffset={ringAdj.manualOffset}
                   scaleMultiplier={ringAdj.scaleMultiplier}

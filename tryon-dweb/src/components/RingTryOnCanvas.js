@@ -460,12 +460,12 @@ function buildRingStyleMeshes(targetGroup, { style, crownAspect }, { metalMat, g
   targetGroup.add(solitaireStone);
 }
 
-export const RING_OCCLUDER_SCALE = { x: 0.96, y: 1.0, z: 0.66 };
+export const RING_OCCLUDER_SCALE = { x: 1.00, y: 1.0, z: 0.70 };
 export const RING_WRAP_ARC = {
-  startA: Math.PI * 0.88,
-  endA: Math.PI * 0.12,
-  visibleHalfW: 1.07,
-  rz: 0.84,
+  startA: Math.PI * 0.94,
+  endA: Math.PI * 0.06,
+  visibleHalfW: 1.03,
+  rz: 0.82,
 };
 
 /**
@@ -531,6 +531,11 @@ function createMatchedShoulderBandTexture(frontCanvas) {
   const sortedSpans = colSpans.map((c) => c.span).sort((a, b) => a - b);
   const medianSpan = sortedSpans[Math.floor(sortedSpans.length * 0.5)];
   const edgeHeightRatio = Math.max(0.36, Math.min(0.86, medianSpan / Math.max(1, h)));
+  const sortedCenters = colSpans
+    .map((c) => (c.topY + c.botY) * 0.5)
+    .sort((a, b) => a - b);
+  const medianCenter = sortedCenters[Math.floor(sortedCenters.length * 0.5)];
+  const centerRatioY = Math.max(0.2, Math.min(0.8, medianCenter / Math.max(1, h)));
 
   // Build a smooth vertical shading profile (64 rows) from the actual shoulder pixels
   const outH = 64;
@@ -583,7 +588,7 @@ function createMatchedShoulderBandTexture(frontCanvas) {
   }
   octx.putImageData(imgOut, 0, 0);
 
-  return { canvas: outCanvas, edgeHeightRatio, metalHex };
+  return { canvas: outCanvas, edgeHeightRatio, centerRatioY, metalHex };
 }
 
 export function computeCurvedRingWrapVertices(
@@ -663,6 +668,81 @@ export function createCurvedRingWrapGeometry(
   return geo;
 }
 
+/**
+ * Builds a solid 3D comfort-fit D-profile ring shank wrapping seamlessly around
+ * the finger so side and palm views show true metallic volume and rounded rims.
+ */
+function createContouredShankBandGeometry(
+  rx,
+  rz,
+  height,
+  startAngle,
+  endAngle,
+  thickness = 0.068,
+  segsX = 48,
+  profileSegs = 12
+) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const halfH = height * 0.5;
+  const ringCount = profileSegs + 1;
+
+  for (let i = 0; i <= segsX; i++) {
+    const u = i / segsX;
+    const a = startAngle + (endAngle - startAngle) * u;
+    const cosA = Math.cos(a);
+    const sinA = Math.sin(a);
+
+    // Taper radial profile gently into the front shoulders so joins stay invisible
+    const edgeTaper =
+      Math.min(1, u / 0.1) * Math.min(1, (1 - u) / 0.1);
+    const localThick = thickness * (0.45 + 0.55 * edgeTaper);
+
+    const cx = rx * cosA;
+    const cz = rz * sinA;
+    const nx = cosA;
+    const nz = sinA;
+    const nLen = Math.hypot(nx / Math.max(0.01, rx), nz / Math.max(0.01, rz)) || 1;
+    const outX = (nx / (rx * rx)) / (nLen * 1.0);
+    const outZ = (nz / (rz * rz)) / (nLen * 1.0);
+    const outNorm = Math.hypot(outX, outZ) || 1;
+    const rxOut = outX / outNorm;
+    const rzOut = outZ / outNorm;
+
+    for (let j = 0; j <= profileSegs; j++) {
+      const p = j / profileSegs;
+      const phi = p * Math.PI * 2;
+      // Comfort-fit D-profile: gently domed outer face (+radial), flatter inner face (-radial)
+      const cosP = Math.cos(phi);
+      const sinP = Math.sin(phi);
+      const radial =
+        cosP >= 0 ? cosP * localThick * 0.72 : cosP * localThick * 0.28;
+      const y = sinP * halfH;
+
+      positions.push(cx + rxOut * radial, y, cz + rzOut * radial);
+      uvs.push(u, 0.5 + 0.5 * sinP);
+    }
+  }
+
+  for (let i = 0; i < segsX; i++) {
+    for (let j = 0; j < profileSegs; j++) {
+      const a0 = i * ringCount + j;
+      const a1 = (i + 1) * ringCount + j;
+      const b0 = i * ringCount + j + 1;
+      const b1 = (i + 1) * ringCount + j + 1;
+      indices.push(a0, a1, b0, b0, a1, b1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function buildTexturedRingMeshes(
   targetGroup,
   textureSet,
@@ -672,7 +752,7 @@ function buildTexturedRingMeshes(
 ) {
   targetGroup.clear();
 
-  // Front crown hugging the finger contour (visibleHalfW=1.07) with zero side air gap
+  // Front crown hugging the finger contour (visibleHalfW=1.03) with zero side air gap
   const { startA, endA, visibleHalfW, rz } = RING_WRAP_ARC;
   const rx = visibleHalfW / Math.cos(endA);
   const usePlainBackLoop = ringView === 'back' && !showBackTex;
@@ -686,7 +766,7 @@ function buildTexturedRingMeshes(
     1.95,
     Math.max(0.46, (2 * visibleHalfW) / Math.max(0.65, textureSet.front.aspect))
   );
-  const sideBandH = bandH * (matchedBand?.edgeHeightRatio || 0.62);
+  const sideBandH = Math.min(bandH * 0.92, bandH * (matchedBand?.edgeHeightRatio || 0.62));
 
   if (usePlainBackLoop) {
     if (matchedBand?.canvas) {
@@ -694,21 +774,22 @@ function buildTexturedRingMeshes(
       bandTex.colorSpace = THREE.SRGBColorSpace;
       bandTex.anisotropy = 4;
       bandTex.needsUpdate = true;
-      const bandMat = new THREE.MeshBasicMaterial({
+      const bandMat = new THREE.MeshPhysicalMaterial({
         map: bandTex,
-        side: THREE.DoubleSide,
-        depthTest: true,
-        depthWrite: true,
-        toneMapped: false,
+        metalness: 0.45,
+        roughness: 0.28,
+        clearcoat: 0.22,
+        envMapIntensity: 1.2,
       });
-      const fullGeo = createCurvedRingWrapGeometry(
+      const fullGeo = createContouredShankBandGeometry(
         visibleHalfW * 0.99,
-        rz * 0.92,
+        rz * 0.94,
         sideBandH,
         0,
         Math.PI * 2,
-        true,
-        48
+        0.068,
+        56,
+        12
       );
       disposables.push(bandTex, bandMat, fullGeo);
       const fullMesh = new THREE.Mesh(fullGeo, bandMat);
@@ -761,41 +842,45 @@ function buildTexturedRingMeshes(
   frontMesh.renderOrder = 3;
   targetGroup.add(frontMesh);
 
-  // Seamless side-and-back shank in the ring's own metal & shoulder height (no thin wire or protruding tab)
-  const backSpanRx = visibleHalfW * 0.985;
-  const backSpanRz = 0.78;
+  // Solid 3D comfort-fit palm shank tucked slightly inside the front shoulders so dorsal views stay clean
+  // while oblique/palm views show one continuous solid gold band in the exact same metal.
+  const backSpanRx = rx * 0.975;
+  const backSpanRz = rz * 0.93;
+  const sideYOffset = matchedBand ? (0.5 - matchedBand.centerRatioY) * bandH : 0;
   if (matchedBand?.canvas) {
     const backBandTex = new THREE.CanvasTexture(matchedBand.canvas);
     backBandTex.colorSpace = THREE.SRGBColorSpace;
     backBandTex.anisotropy = 4;
     backBandTex.needsUpdate = true;
 
-    const backBandMat = new THREE.MeshBasicMaterial({
+    const backBandMat = new THREE.MeshPhysicalMaterial({
       map: backBandTex,
-      side: THREE.DoubleSide,
-      depthTest: true,
-      depthWrite: true,
-      toneMapped: false,
+      metalness: 0.45,
+      roughness: 0.28,
+      clearcoat: 0.22,
+      envMapIntensity: 1.2,
     });
-    const backBandGeo = createCurvedRingWrapGeometry(
+    const backBandGeo = createContouredShankBandGeometry(
       backSpanRx,
       backSpanRz,
       sideBandH,
-      startA - 0.05,
-      Math.PI * 2 + endA + 0.05,
-      false,
-      40
+      startA - 0.12,
+      Math.PI * 2 + endA + 0.12,
+      0.064,
+      48,
+      12
     );
     disposables.push(backBandTex, backBandMat, backBandGeo);
 
     const backBandMesh = new THREE.Mesh(backBandGeo, backBandMat);
+    backBandMesh.position.y = sideYOffset;
     backBandMesh.renderOrder = 2;
     targetGroup.add(backBandMesh);
   } else {
     const arcPts = [];
     const arcSteps = 40;
-    const arcStart = startA - 0.05;
-    const arcEnd = Math.PI * 2 + endA + 0.05;
+    const arcStart = startA - 0.08;
+    const arcEnd = Math.PI * 2 + endA + 0.08;
     for (let i = 0; i <= arcSteps; i++) {
       const a = arcStart + (i / arcSteps) * (arcEnd - arcStart);
       arcPts.push(new THREE.Vector3(backSpanRx * Math.cos(a), 0, backSpanRz * Math.sin(a)));
@@ -820,6 +905,7 @@ export default function RingTryOnCanvas({
   scaleMultiplier = 1,
   rotationOffset = 0,
   fallbackPos = { x: 50, y: 66, scale: 1 },
+  rendererVersion = 'natural-3d-v2',
   onPointerDown,
   canvasRefExternal,
 }) {
@@ -1263,6 +1349,7 @@ export default function RingTryOnCanvas({
     piece?.metalType,
     ringView,
     rawRingImage,
+    rendererVersion,
   ]);
 
   return (

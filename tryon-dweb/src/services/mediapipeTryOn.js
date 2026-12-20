@@ -9,11 +9,11 @@ const POSE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 export const FINGER_OPTIONS = [
-  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.44, adjRatio: 0.84 },
-  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.44, adjRatio: 0.86 },
-  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.45, adjRatio: 0.88 },
-  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.41, adjRatio: 0.74 },
-  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.56, adjRatio: 0.48 },
+  { id: 'ring', label: 'Ring', mcp: 13, pip: 14, dip: 15, tip: 16, adjacent: 9, lengthRatio: 0.42, adjRatio: 0.81 },
+  { id: 'index', label: 'Index', mcp: 5, pip: 6, dip: 7, tip: 8, adjacent: 9, lengthRatio: 0.42, adjRatio: 0.83 },
+  { id: 'middle', label: 'Middle', mcp: 9, pip: 10, dip: 11, tip: 12, adjacent: 13, lengthRatio: 0.43, adjRatio: 0.85 },
+  { id: 'pinky', label: 'Pinky', mcp: 17, pip: 18, dip: 19, tip: 20, adjacent: 13, lengthRatio: 0.39, adjRatio: 0.71 },
+  { id: 'thumb', label: 'Thumb', mcp: 2, pip: 3, dip: 4, tip: 4, adjacent: 5, lengthRatio: 0.54, adjRatio: 0.46 },
 ];
 
 let visionModulePromise = null;
@@ -350,7 +350,7 @@ export function sampleFingerWidthAndLight(
 
     const lumaNorm = centerPxRgb.luma / 255;
     return {
-      widthPx: clamp(measuredWidthPx, estWidthPx * 0.94, estWidthPx * 1.28),
+      widthPx: clamp(measuredWidthPx, estWidthPx * 0.90, estWidthPx * 1.24),
       ambient: {
         r: centerPxRgb.r / 255,
         g: centerPxRgb.g / 255,
