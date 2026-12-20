@@ -113,10 +113,11 @@ export default function App() {
 
       setCatalogPieces(normalizedProducts);
       setSelectedPiece((prev) => {
+        if (!prev) return null;
         const match = normalizedProducts.find(
           (item) => item.productId === prev?.productId || item.id === prev?.id
         );
-        return match || normalizedProducts[0] || null;
+        return match || null;
       });
 
       if (nextAudiences.length > 0) {
@@ -154,15 +155,6 @@ export default function App() {
       }),
     [catalogPieces, selectedAudience, selectedSubcategory, selectedMetal, searchQuery]
   );
-
-  useEffect(() => {
-    if (
-      filteredPieces.length > 0 &&
-      !filteredPieces.some((item) => item.id === selectedPiece?.id)
-    ) {
-      setSelectedPiece(filteredPieces[0]);
-    }
-  }, [filteredPieces, selectedPiece]);
 
   const handleSelectAudience = (audienceId) => {
     setSelectedAudience(audienceId);
@@ -259,14 +251,17 @@ export default function App() {
       setSelectedAudience('all');
       setSelectedSubcategory('All');
       setSelectedMetal('All');
+      setSelectedPiece(null);
       setActivePage('collection');
       return;
     }
     if (tabId === 'live-studio' || tabId === 'catalog-admin') {
+      setSelectedPiece(null);
       setActivePage(tabId);
       return;
     }
     handleSelectAudience(tabId);
+    setSelectedPiece(null);
     setActivePage('collection');
   };
 
@@ -286,7 +281,10 @@ export default function App() {
         onSelectTab={handleHeaderTabSelect}
         searchQuery={searchQuery}
         onSearchChange={handleSearchChange}
-        onTryOnClick={() => handleOpenMirror('camera')}
+        onTryOnClick={() => {
+          setSelectedPiece(null);
+          handleOpenMirror('camera');
+        }}
       />
 
       <main>
@@ -310,7 +308,10 @@ export default function App() {
             onResetFilters={handleResetFilters}
             selectedPiece={selectedPiece}
             onTryProduct={handleTryProductFromCollection}
-            onOpenLiveStudio={() => setActivePage('live-studio')}
+            onOpenLiveStudio={() => {
+              setSelectedPiece(null);
+              setActivePage('live-studio');
+            }}
           />
         )}
 

@@ -47,6 +47,42 @@ function getViewLabel(index, existingCount = 0) {
   return VIEW_LABELS[existingCount + index] || `View ${existingCount + index + 1}`;
 }
 
+function PreviewBustSvg() {
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+      className="w-10 h-10 text-[#9c99c8]/75"
+    >
+      {/* Dashed neck/bust silhouette */}
+      <path
+        d="M23 11C23 9.5 24 8 26 8H38C40 8 41 9.5 41 11V17C41 21 44 24 50 26C52 26.7 53 28.5 52.5 31L49 48C48.5 51 46 53 43 53H21C18 53 15.5 51 15 48L11.5 31C11 28.5 12 26.7 14 26C20 24 23 21 23 17V11Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeDasharray="3 2.5"
+      />
+      {/* Necklace outline */}
+      <path
+        d="M21 19C23.5 27.5 40.5 27.5 43 19"
+        stroke="#d8d5ff"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+      <circle cx="24.5" cy="24.2" r="1.2" fill="#d8d5ff" />
+      <circle cx="28" cy="26" r="1.2" fill="#d8d5ff" />
+      <path
+        d="M32 25.8L34.2 29.2L32 32.5L29.8 29.2L32 25.8Z"
+        stroke="#e5e1ff"
+        strokeWidth="1.2"
+        fill="rgba(229,225,255,0.22)"
+      />
+      <circle cx="36" cy="26" r="1.2" fill="#d8d5ff" />
+      <circle cx="39.5" cy="24.2" r="1.2" fill="#d8d5ff" />
+    </svg>
+  );
+}
+
 const TABS = [
   { id: 'products', label: 'Products & Images' },
   { id: 'genders', label: 'Genders' },
@@ -94,6 +130,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   const [formFiles, setFormFiles] = useState([]);
   const [formPrimaryIndex, setFormPrimaryIndex] = useState(0);
   const [formRemoveBg, setFormRemoveBg] = useState(true);
+  const [isDragOverForm, setIsDragOverForm] = useState(false);
   const formUploadInputRef = useRef(null);
 
   // ProductImages drawer/panel state
@@ -656,7 +693,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
             ref={editFormRef}
             noValidate
             onSubmit={handleProductSubmit}
-            className="lg:col-span-4 rounded-2xl bg-[#091933] text-white p-5 border border-white/10 shadow-lg space-y-3.5 h-fit"
+            className="lg:col-span-5 rounded-2xl bg-[#091933] text-white p-5 border border-white/10 shadow-lg space-y-3.5 h-fit"
           >
             <h2 className="text-lg font-bold">
               {editingProductId ? 'Edit Product' : 'Add New Product'}
@@ -785,60 +822,400 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
               />
             </div>
 
-            <div className="rounded-xl bg-[#050F21] border border-white/15 p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="block text-xs font-semibold text-[#C8B99B]">
-                  7. Upload Images (Front / Side / Back)
-                </label>
-                <div className="inline-flex rounded-full bg-[#091933] p-0.5 border border-white/10">
+            <div className="relative pt-2 p-4 space-y-3.5">
+              {/* Layer 1 (Back): Glowing gold diamond ring nestled along the top-right curve */}
+              <svg
+                viewBox="0 0 80 80"
+                fill="none"
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1.5 right-4 z-0 w-[68px] h-[68px] drop-shadow-[0_0_12px_rgba(250,214,120,0.68)]"
+              >
+                <defs>
+                  <radialGradient id="ringGlowAura" cx="50%" cy="55%" r="50%">
+                    <stop offset="0%" stopColor="#fde68a" stopOpacity="0.45" />
+                    <stop offset="60%" stopColor="#f59e0b" stopOpacity="0.14" />
+                    <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
+                  </radialGradient>
+                  <linearGradient id="goldBandGrad" x1="16" y1="26" x2="64" y2="70" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#fff3c4" />
+                    <stop offset="45%" stopColor="#f5c962" />
+                    <stop offset="100%" stopColor="#c78d24" />
+                  </linearGradient>
+                </defs>
+                <circle cx="40" cy="44" r="34" fill="url(#ringGlowAura)" />
+                <g transform="rotate(14 40 44)">
+                  {/* Ring band */}
+                  <circle cx="40" cy="51" r="18" stroke="url(#goldBandGrad)" strokeWidth="4.4" />
+                  <circle cx="40" cy="51" r="15.8" stroke="#fff7d6" strokeOpacity="0.45" strokeWidth="0.9" />
+                  {/* Diamond setting prongs & crown */}
+                  <path
+                    d="M27 25L33 15.5H47L53 25L40 35.5L27 25Z"
+                    fill="#fef3c7"
+                    fillOpacity="0.18"
+                    stroke="url(#goldBandGrad)"
+                    strokeWidth="2.1"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M27 25H53" stroke="#fde68a" strokeWidth="1.6" />
+                  <path
+                    d="M33 15.5L36.5 25L40 35.5L43.5 25L47 15.5"
+                    stroke="#fef08a"
+                    strokeWidth="1.25"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M36.5 25L40 15.5L43.5 25" stroke="#ffffff" strokeOpacity="0.85" strokeWidth="1.1" />
+                </g>
+              </svg>
+
+              {/* Layer 2 (Middle): Sculpted navy-indigo card with dipped S-curve gold/violet border */}
+              <svg
+                viewBox="0 0 600 320"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-[1] w-full h-full drop-shadow-[0_0_16px_rgba(235,187,82,0.22)]"
+              >
+                <defs>
+                  <linearGradient id="sec7CardFill" x1="0" y1="0" x2="600" y2="320" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#0d142c" />
+                    <stop offset="55%" stopColor="#131936" />
+                    <stop offset="100%" stopColor="#1c193b" />
+                  </linearGradient>
+                  <linearGradient id="sec7BorderGrad" x1="0" y1="0" x2="600" y2="320" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#ffe59e" />
+                    <stop offset="32%" stopColor="#e6b756" />
+                    <stop offset="62%" stopColor="#b06be6" />
+                    <stop offset="82%" stopColor="#ffe394" />
+                    <stop offset="100%" stopColor="#f3be52" />
+                  </linearGradient>
+                </defs>
+                {/* Sculpted card shape matching top-right S-curve cutout */}
+                <path
+                  d="M 4 24 Q 4 4 24 4 L 382 4 C 446 4 468 46 516 50 C 556 54 596 60 596 86 L 596 296 Q 596 316 576 316 L 24 316 Q 4 316 4 296 Z"
+                  fill="url(#sec7CardFill)"
+                  stroke="url(#sec7BorderGrad)"
+                  strokeWidth="2.2"
+                  vectorEffect="non-scaling-stroke"
+                />
+                {/* Soft decorative silk wave along lower rim */}
+                <path
+                  d="M 6 268 C 120 306 230 278 360 300 C 470 318 545 292 594 268"
+                  fill="none"
+                  stroke="#f5cf72"
+                  strokeOpacity="0.16"
+                  strokeWidth="1"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </svg>
+
+              {/* Header */}
+              <div className="relative z-10 flex items-start gap-2.5 pr-16">
+                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#f5cf72]/45 bg-[#251f33]/75 text-[#f5cf72]">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-4 h-4">
+                    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                    <circle cx="9" cy="10" r="1.5" fill="currentColor" />
+                    <path d="M4 17l5.2-5 3.8 3.6 2.6-2.4L20 17" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold tracking-wide text-white">
+                    7. Upload Images (Front / Side / Back)
+                  </label>
+                  <span className="mt-1 block h-[2.5px] w-9 rounded-full bg-gradient-to-r from-[#fae19c] to-[#c7932c]" />
+                </div>
+              </div>
+
+              {/* Centered Remove BG / Don't Remove BG Toggle Pills */}
+              <div className="relative z-10 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setFormRemoveBg(true)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition border ${
+                    formRemoveBg
+                      ? 'bg-gradient-to-b from-[#fae19c] via-[#e7b94f] to-[#c7932c] text-[#111528] border-[#ffe8a3] shadow-[0_0_16px_rgba(235,187,82,0.45)]'
+                      : 'bg-[#1a1d3d]/85 text-slate-200 border-[#635e9c]/55 hover:border-[#f0c766]/65'
+                  }`}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="w-3.5 h-3.5">
+                    <path d="M15 4l5 5L8 21H3v-5L15 4z" strokeLinejoin="round" />
+                    <path d="M12 7l5 5" />
+                  </svg>
+                  <span>Remove BG</span>
+                  <svg viewBox="0 0 24 24" fill="currentColor" className="w-3.5 h-3.5 opacity-90">
+                    <path d="M12 2l1.6 4.4L18 8l-4.4 1.6L12 14l-1.6-4.4L6 8l4.4-1.6L12 2z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormRemoveBg(false)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition border ${
+                    !formRemoveBg
+                      ? 'bg-gradient-to-b from-[#fae19c] via-[#e7b94f] to-[#c7932c] text-[#111528] border-[#ffe8a3] shadow-[0_0_16px_rgba(235,187,82,0.45)] font-bold'
+                      : 'bg-[#1d2042]/90 text-slate-100 border-[#635e9c]/55 hover:border-[#f0c766]/65'
+                  }`}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-3.5 h-3.5 text-[#a99df5]">
+                    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                    <circle cx="9" cy="10" r="1.5" fill="currentColor" />
+                    <path d="M4 17l5-4.5 3.5 3.2 2.5-2.2L20 17" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span>Don&apos;t Remove BG</span>
+                </button>
+              </div>
+
+              {/* Hidden file input (kept accessible to Choose Files button & automated tests) */}
+              <input
+                ref={formUploadInputRef}
+                type="file"
+                multiple
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                aria-label="Upload product images"
+                onChange={(e) => {
+                  handleQueueFiles(e.target.files, 'form');
+                  e.target.value = '';
+                }}
+                className="sr-only"
+              />
+
+              {/* Split Body: Left Drag & Drop Zone | Right 3-Slot Preview */}
+              <div className="relative z-10 grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-stretch pt-0.5">
+                {/* Left Column: Drag & Drop + Choose Files */}
+                <div
+                  onDragEnter={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setIsDragOverForm(true);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!isDragOverForm) setIsDragOverForm(true);
+                  }}
+                  onDragLeave={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!e.currentTarget.contains(e.relatedTarget)) {
+                      setIsDragOverForm(false);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setIsDragOverForm(false);
+                    if (e.dataTransfer?.files?.length) {
+                      handleQueueFiles(e.dataTransfer.files, 'form');
+                    }
+                  }}
+                  className={`sm:col-span-6 rounded-xl border-2 border-dashed p-3.5 flex flex-col items-center justify-center text-center transition ${
+                    isDragOverForm
+                      ? 'border-[#fae19c] bg-[#262952]/90 shadow-[0_0_18px_rgba(245,207,114,0.3)]'
+                      : 'border-[#d8b467]/75 bg-[#1b1e3d]/75 hover:border-[#f0c766]'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    aria-hidden="true"
+                    className="w-10 h-10 text-[#f5cf72] drop-shadow-[0_0_8px_rgba(245,207,114,0.45)]"
+                  >
+                    <path
+                      d="M7 18a4.5 4.5 0 01-.5-8.97A5.5 5.5 0 0117.3 7.4 4.2 4.2 0 0117.5 18H7z"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path d="M12 16V10.5M9.5 12.8L12 10.2l2.5 2.6" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <p className="mt-1.5 text-xs sm:text-[13px] font-semibold text-white">
+                    Drag &amp; Drop Images Here
+                  </p>
+                  <span className="my-1 text-[11px] text-slate-400">or</span>
                   <button
                     type="button"
-                    onClick={() => setFormRemoveBg(true)}
-                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
-                      formRemoveBg
-                        ? 'bg-gold-400 text-[#091933]'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
+                    onClick={() => formUploadInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-b from-[#fae19c] via-[#e7b94f] to-[#c7932c] px-4 py-1.5 text-xs font-bold text-[#111528] shadow-[0_0_14px_rgba(235,187,82,0.4)] hover:brightness-105 transition border border-[#ffe8a3]"
                   >
-                    Remove BG
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3.5 h-3.5">
+                      <path
+                        d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span>Choose Files</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormRemoveBg(false)}
-                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
-                      !formRemoveBg
-                        ? 'bg-gold-400 text-[#091933]'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    Don&apos;t Remove BG
-                  </button>
+                  <p className="mt-2.5 text-[10px] text-slate-300">
+                    Supports: JPG, PNG, WEBP &nbsp;|&nbsp; Max: 5 MB per image
+                  </p>
+                </div>
+
+                {/* Right Column: Front / Side / Back Preview Slots */}
+                <div className="sm:col-span-6 sm:border-l sm:border-white/10 sm:pl-3.5 flex flex-col justify-between">
+                  <div className="flex items-center gap-1.5 mb-2">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      aria-hidden="true"
+                      className="w-4 h-4 text-[#f5cf72]"
+                    >
+                      <path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z" strokeLinejoin="round" />
+                      <circle cx="12" cy="12" r="2.6" />
+                    </svg>
+                    <span className="text-xs sm:text-[13px] font-semibold text-white">Preview</span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 my-auto">
+                    {['Front', 'Side', 'Back'].map((slotName, idx) => {
+                      const preview = formFilePreviews[idx];
+                      const isPrimary = Boolean(preview) && idx === formPrimaryIndex;
+                      return (
+                        <div key={slotName} className="flex flex-col items-center gap-1.5">
+                          <div
+                            onClick={() => {
+                              if (!preview) formUploadInputRef.current?.click();
+                              else setFormPrimaryIndex(idx);
+                            }}
+                            title={
+                              preview
+                                ? `${preview.name} (${preview.sizeKb} KB) — click to set Primary`
+                                : `Click to upload ${slotName} view`
+                            }
+                            className={`relative w-full aspect-square rounded-xl border flex items-center justify-center overflow-hidden p-1.5 transition cursor-pointer ${
+                              isPrimary
+                                ? 'border-[#f5cf72] bg-[#1d254c] shadow-[0_0_12px_rgba(245,207,114,0.35)]'
+                                : preview
+                                ? 'border-[#8a83cf]/70 bg-[#1c2042] hover:border-[#f5cf72]'
+                                : 'border-[#5c5894]/60 bg-[#191d3b]/80 hover:border-[#f0c766]/65'
+                            }`}
+                          >
+                            {preview ? (
+                              <>
+                                <img
+                                  src={preview.url}
+                                  alt={preview.name}
+                                  className="w-full h-full object-contain"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setFormFiles((prev) => prev.filter((_, i) => i !== idx));
+                                    setFormPrimaryIndex((prevIdx) =>
+                                      prevIdx === idx ? 0 : prevIdx > idx ? prevIdx - 1 : prevIdx
+                                    );
+                                  }}
+                                  aria-label={`Remove ${preview.name}`}
+                                  className="absolute top-1 right-1 h-4 w-4 rounded-full bg-[#091933]/90 text-rose-300 text-[10px] leading-none flex items-center justify-center border border-white/15 hover:bg-rose-600 hover:text-white"
+                                >
+                                  ×
+                                </button>
+                                {isPrimary && (
+                                  <span className="absolute top-1 left-1 rounded px-1 py-0.5 text-[7.5px] font-bold bg-gold-400 text-[#091933] leading-none">
+                                    ★
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <PreviewBustSvg />
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (preview) setFormPrimaryIndex(idx);
+                              else formUploadInputRef.current?.click();
+                            }}
+                            className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-[10px] font-medium border transition ${
+                              isPrimary
+                                ? 'bg-gold-400 text-[#091933] border-[#ffe8a3] font-bold'
+                                : preview
+                                ? 'bg-[#282b57] text-[#fae19c] border-[#f0c766]/50 hover:border-[#fae19c]'
+                                : 'bg-[#222248]/90 text-slate-200 border-[#5c5894]/45 hover:border-[#f0c766]/60'
+                            }`}
+                          >
+                            {isPrimary ? `${slotName} ★` : slotName}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {formFilePreviews.length > 3 && (
+                    <div className="grid grid-cols-3 gap-2 pt-2">
+                      {formFilePreviews.slice(3).map((preview, extraIdx) => {
+                        const idx = extraIdx + 3;
+                        const isPrimary = idx === formPrimaryIndex;
+                        return (
+                          <div
+                            key={`${preview.name}-${idx}`}
+                            className={`rounded-lg p-1 border text-center ${
+                              isPrimary
+                                ? 'border-gold-300 bg-[#102A52]'
+                                : 'border-white/10 bg-white/[0.03]'
+                            }`}
+                          >
+                            <img
+                              src={preview.url}
+                              alt={preview.name}
+                              className="w-full h-11 object-contain rounded bg-[#091933]"
+                            />
+                            <p className="text-[9px] text-gold-300 mt-0.5 truncate">{preview.viewLabel}</p>
+                            <div className="flex items-center justify-between gap-1 mt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setFormPrimaryIndex(idx)}
+                                className={`text-[8.5px] px-1 rounded ${
+                                  isPrimary ? 'bg-gold-400 text-[#091933] font-bold' : 'text-gold-200 underline'
+                                }`}
+                              >
+                                {isPrimary ? 'Primary' : 'Make Primary'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormFiles((prev) => prev.filter((_, i) => i !== idx));
+                                  setFormPrimaryIndex((prevIdx) =>
+                                    prevIdx === idx ? 0 : prevIdx > idx ? prevIdx - 1 : prevIdx
+                                  );
+                                }}
+                                className="text-[10px] text-rose-300"
+                                aria-label={`Remove ${preview.name}`}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
               {editingProductId && (
-                <div className="space-y-2 pb-1">
+                <div className="relative z-10 space-y-2 border-t border-white/10 pt-2.5">
                   <p className="text-[11px] font-semibold text-gold-300">
                     Existing Product Images ({productImages.length})
                   </p>
                   {productImages.length === 0 ? (
                     <p className="text-[11px] text-slate-400">
-                      No uploaded images yet. Select file(s) below and click Update Product.
+                      No uploaded images yet. Select file(s) above and click Update Product.
                     </p>
                   ) : (
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-3 gap-2">
                       {productImages.map((img, idx) => {
                         const isBroken = Boolean(brokenImageIds[img.imageId]);
                         return (
                           <div
                             key={img.imageId}
-                            className={`rounded-xl p-2 border ${
+                            className={`rounded-xl p-1.5 border ${
                               img.isPrimary
                                 ? 'border-gold-300 bg-[#102A52]'
                                 : 'border-white/15 bg-white/[0.03]'
                             }`}
                           >
-                            <div className="h-24 rounded-lg bg-[#091933] flex items-center justify-center overflow-hidden p-1.5">
+                            <div className="h-20 rounded-lg bg-[#091933] flex items-center justify-center overflow-hidden p-1">
                               {isBroken ? (
                                 <span className="text-[10px] text-amber-200 text-center">
                                   Image missing
@@ -860,12 +1237,12 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                                 />
                               )}
                             </div>
-                            <p className="text-[10px] text-gold-300 font-semibold mt-1 truncate">
+                            <p className="text-[9.5px] text-gold-300 font-semibold mt-1 truncate">
                               {getViewLabel(idx)}
                             </p>
                             <div className="flex items-center justify-between gap-1 mt-1">
                               {img.isPrimary ? (
-                                <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-gold-400 text-[#091933] font-bold">
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-gold-400 text-[#091933] font-bold">
                                   Primary
                                 </span>
                               ) : (
@@ -873,7 +1250,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                                   type="button"
                                   disabled={busy}
                                   onClick={() => handleSetPrimaryImage(img.imageId)}
-                                  className="text-[10px] text-gold-200 underline disabled:opacity-50"
+                                  className="text-[9.5px] text-gold-200 underline disabled:opacity-50"
                                 >
                                   Make Primary
                                 </button>
@@ -882,7 +1259,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => handleDeleteImage(img.imageId)}
-                                className="text-[10px] text-rose-300 hover:underline disabled:opacity-50"
+                                className="text-[9.5px] text-rose-300 hover:underline disabled:opacity-50"
                               >
                                 Delete
                               </button>
@@ -892,72 +1269,6 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                       })}
                     </div>
                   )}
-                </div>
-              )}
-
-              <input
-                ref={formUploadInputRef}
-                type="file"
-                multiple
-                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                onChange={(e) => {
-                  handleQueueFiles(e.target.files, 'form');
-                  e.target.value = '';
-                }}
-                className="w-full text-xs text-slate-200 file:mr-3 file:rounded-full file:border-0 file:bg-gold-400 file:px-3.5 file:py-1.5 file:text-xs file:font-semibold file:text-[#091933]"
-              />
-
-              {formFilePreviews.length > 0 && (
-                <div className="grid grid-cols-3 gap-2 pt-1">
-                  {formFilePreviews.map((preview, idx) => {
-                    const isPrimary = idx === formPrimaryIndex;
-                    return (
-                      <div
-                        key={`${preview.name}-${idx}`}
-                        className={`rounded-lg p-1.5 border text-center ${
-                          isPrimary
-                            ? 'border-gold-300 bg-[#102A52]'
-                            : 'border-white/10 bg-white/[0.03]'
-                        }`}
-                      >
-                        <img
-                          src={preview.url}
-                          alt={preview.name}
-                          className="w-full h-14 object-contain rounded bg-[#091933]"
-                        />
-                        <p className="text-[9.5px] font-semibold text-gold-300 mt-1 truncate">
-                          {preview.viewLabel}
-                        </p>
-                        <p className="text-[9px] text-slate-400">{preview.sizeKb} KB</p>
-                        <div className="flex items-center justify-between gap-1 mt-1">
-                          <button
-                            type="button"
-                            onClick={() => setFormPrimaryIndex(idx)}
-                            className={`text-[9.5px] px-1.5 py-0.5 rounded ${
-                              isPrimary
-                                ? 'bg-gold-400 text-[#091933] font-bold'
-                                : 'text-gold-200 underline'
-                            }`}
-                          >
-                            {isPrimary ? 'Primary' : 'Make Primary'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormFiles((prev) => prev.filter((_, i) => i !== idx));
-                              setFormPrimaryIndex((prevIdx) =>
-                                prevIdx === idx ? 0 : prevIdx > idx ? prevIdx - 1 : prevIdx
-                              );
-                            }}
-                            className="text-[10px] text-rose-300"
-                            aria-label={`Remove ${preview.name}`}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
                 </div>
               )}
             </div>
@@ -1015,7 +1326,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
           </form>
 
           {/* Products List + Pagination + Image Manager */}
-          <div className="lg:col-span-8 space-y-5">
+          <div className="lg:col-span-7 space-y-5">
             <div className="rounded-2xl bg-white p-5 border border-[#E2D6BE] shadow-sm space-y-4">
               <div className="flex flex-wrap items-center gap-3">
                 <input
