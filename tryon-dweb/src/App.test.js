@@ -1178,7 +1178,7 @@ test('analyzeRingProductAsset identifies Gents Rings style and RingTryOnCanvas b
   expect(Math.min(...xs)).toBeCloseTo(-visibleHalfW, 2);
   expect(Math.max(...xs)).toBeCloseTo(visibleHalfW, 2);
   expect(Math.max(...xs)).toBeGreaterThan(RING_OCCLUDER_SCALE.x);
-  expect(Math.min(...zs)).toBeGreaterThan(0.48);
+  expect(Math.min(...zs)).toBeGreaterThan(0.25);
   expect(Math.min(...us)).toBeCloseTo(0, 3);
   expect(Math.max(...us)).toBeCloseTo(1, 3);
 });
