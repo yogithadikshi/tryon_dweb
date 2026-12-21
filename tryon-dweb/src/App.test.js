@@ -785,7 +785,7 @@ test('anchors necklace to body shoulders instead of head tilt and handles ear ya
     mirrored: false,
   });
   expect(tikkaAnchor.anchors[0].y).toBeGreaterThan(20);
-  expect(tikkaAnchor.anchors[0].y).toBeLessThan(24);
+  expect(tikkaAnchor.anchors[0].y).toBeLessThan(26);
 
   // Pose wrist fallback produces bracelet anchor when fingers aren't visible
   const bracelet = computePoseWristAnchor(poseLandmarks, {
@@ -1022,7 +1022,8 @@ test('detectMaangTikkaSplit finds chain-to-pendant seam and JewelleryVisual fold
     expect(pendantImg).toHaveAttribute('src', 'data:image/png;base64,PENDANT');
     const chainImg = pendantImg.previousSibling;
     expect(chainImg).toHaveAttribute('src', 'data:image/png;base64,CHAIN');
-    expect(chainImg.style.transform).toContain('rotateX(64deg)');
+    expect(chainImg.style.transform).toContain('rotateX(18deg)');
+    expect(chainImg.style.maskImage || '').toBe('');
   });
 });
 

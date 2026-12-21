@@ -198,13 +198,10 @@ export default function JewelleryVisual({
   if (foldMaangTikka && resolvedImgUrl) {
     if (tikkaParts) {
       const chainPct = Math.round(
-        Math.min(115, Math.max(55, (tikkaParts.chainHeightRatio / tikkaParts.pendantHeightRatio) * 100))
-      );
-      const chainWidthPct = Math.round(
-        Math.min(100, Math.max(18, tikkaParts.chainWidthRatio * 100))
+        Math.min(145, Math.max(72, (tikkaParts.chainHeightRatio / tikkaParts.pendantHeightRatio) * 100))
       );
       return (
-        <div className={`${className} relative select-none`}>
+        <div className={`${className} relative select-none overflow-visible`}>
           <img
             src={tikkaParts.chainUrl}
             alt=""
@@ -213,15 +210,11 @@ export default function JewelleryVisual({
             style={{
               ...clarityStyle,
               height: `${chainPct}%`,
-              width: `${chainWidthPct}%`,
-              bottom: '88%',
+              width: '100%',
+              bottom: '86%',
               left: '50%',
               transformOrigin: 'bottom center',
-              transform: 'translateX(-50%) perspective(140px) rotateX(64deg) scaleY(0.46)',
-              WebkitMaskImage:
-                'linear-gradient(to top, rgba(0,0,0,0.94) 16%, rgba(0,0,0,0.52) 50%, rgba(0,0,0,0) 100%)',
-              maskImage:
-                'linear-gradient(to top, rgba(0,0,0,0.94) 16%, rgba(0,0,0,0.52) 50%, rgba(0,0,0,0) 100%)',
+              transform: 'translateX(-50%) perspective(240px) rotateX(18deg) scaleY(0.92)',
             }}
             className="absolute object-contain object-bottom pointer-events-none select-none"
           />
@@ -235,32 +228,29 @@ export default function JewelleryVisual({
             draggable={false}
             style={{
               ...clarityStyle,
-              transform: 'translateY(10%)',
+              transform: 'translateY(6%)',
             }}
-            className="w-full h-[82%] object-contain object-top select-none"
+            className="w-full h-[84%] object-contain object-top select-none"
           />
         </div>
       );
     }
 
-    // Fallback fold when canvas split is unavailable: pin lower pendant flat & compress top chain
+    // Fallback fold when canvas split is unavailable: show full chain & head loop cleanly
     return (
-      <div className={`${className} relative select-none`}>
+      <div className={`${className} relative select-none overflow-visible`}>
         <img
           src={resolvedImgUrl}
           alt=""
           aria-hidden="true"
           draggable={false}
           style={{
-            bottom: '94%',
+            ...clarityStyle,
+            bottom: '90%',
             left: '50%',
             clipPath: 'inset(0 0 46% 0)',
             transformOrigin: '50% 54%',
-            transform: 'translate(-50%, 46%) perspective(140px) rotateX(64deg) scaleY(0.52)',
-            WebkitMaskImage:
-              'linear-gradient(to top, rgba(0,0,0,1) 45%, rgba(0,0,0,0) 98%)',
-            maskImage:
-              'linear-gradient(to top, rgba(0,0,0,1) 45%, rgba(0,0,0,0) 98%)',
+            transform: 'translate(-50%, 46%) perspective(240px) rotateX(18deg) scaleY(0.92)',
           }}
           className="absolute w-full h-full object-contain pointer-events-none select-none"
         />

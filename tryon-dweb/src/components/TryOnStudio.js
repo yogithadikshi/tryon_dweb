@@ -1123,7 +1123,7 @@ export default function TryOnStudio({
                       : ov.foldMaangTikka
                       ? '50% 0%'
                       : ov.drapeNecklace
-                      ? '50% 72%'
+                      ? '50% 54%'
                       : 'center center',
                     transform: `perspective(560px) ${
                       ov.singleEarring
@@ -1131,7 +1131,7 @@ export default function TryOnStudio({
                         : ov.foldMaangTikka
                         ? 'translate(-50%, 0%)'
                         : ov.drapeNecklace
-                        ? 'translate(-50%, -72%)'
+                        ? 'translate(-50%, -54%)'
                         : 'translate(-50%, -50%)'
                     } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
                   }}

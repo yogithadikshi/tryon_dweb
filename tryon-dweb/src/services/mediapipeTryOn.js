@@ -838,9 +838,8 @@ export function computeFaceAnchors(
   }
 
   if (zone === 'maang-tikka') {
-    // Anchor top hook right at hairline / upper forehead edge using landmarks 10 -> 151/9 so the
-    // pendant sits cleanly on the center forehead across all forehead heights and head tilts
-    // while the chain drapes upward into the hair parting.
+    // Anchor top bail of pendant cleanly at the upper forehead just below the hairline (10 -> 151/9)
+    // so the pendant sits on the center forehead while the full chain and loop fix clearly onto the head.
     const hasForeheadMesh =
       glabella &&
       glabella.py > forehead.py + faceHeightPx * 0.08 &&
@@ -849,11 +848,11 @@ export function computeFaceAnchors(
     let tikkaPy = forehead.py;
     if (hasForeheadMesh && midForehead && midForehead.py > forehead.py) {
       const foreheadDropPx = pxDist(forehead, midForehead);
-      tikkaPx = forehead.px + uxPx * foreheadDropPx * 0.08;
-      tikkaPy = forehead.py + uyPx * foreheadDropPx * 0.08;
+      tikkaPx = forehead.px + uxPx * foreheadDropPx * 0.22;
+      tikkaPy = forehead.py + uyPx * foreheadDropPx * 0.22;
     } else {
-      tikkaPx = forehead.px - uxPx * faceHeightPx * 0.02;
-      tikkaPy = forehead.py - uyPx * faceHeightPx * 0.02;
+      tikkaPx = forehead.px + uxPx * faceHeightPx * 0.03;
+      tikkaPy = forehead.py + uyPx * faceHeightPx * 0.03;
     }
 
     return {
