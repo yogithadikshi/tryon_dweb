@@ -1543,6 +1543,7 @@ test('multi-person try-on adapts cleanly across faces, distances, head turns, an
   expect(tikkaShort.anchors[0].chainFlexPct).toBeGreaterThanOrEqual(88);
 
   // Backlit tall forehead (skin RGB 127,111,98 vs backlit hair RGB 89,106,116 below bright wall) detects high hairline (~1.44x)
+  let mockImgMode = 'backlit';
   const mockCanvas = document.createElement('canvas');
   mockCanvas.width = 100;
   mockCanvas.height = 100;
@@ -1551,10 +1552,20 @@ test('multi-person try-on adapts cleanly across faces, distances, head turns, an
     getImageData: (_x, _y, w, h) => {
       const data = new Uint8ClampedArray(w * h * 4);
       for (let py = 0; py < h; py++) {
-        let r = 127; let g = 111; let b = 98; // skin from y=44..99
-        if (py < 24) { r = 247; g = 255; b = 255; } // bright wall at top
-        else if (py < 44) { r = 89; g = 106; b = 116; } // backlit dark hair y=24..43
         for (let px = 0; px < w; px++) {
+          let r = 127; let g = 111; let b = 98; // skin y=44..99
+          if (py < 24) { r = 247; g = 255; b = 255; }
+          else if (py < 44) {
+            if (mockImgMode === 'parted' && Math.abs(px - 47) <= 1) {
+              r = 135; g = 115; b = 98; // visible parting peak at -3px
+            } else if (mockImgMode === 'backlit') {
+              r = 89; g = 106; b = 116; // backlit dark hair y=24..43
+            } else {
+              r = 60; g = 65; b = 70;
+            }
+          } else if (mockImgMode !== 'backlit') {
+            r = 135; g = 115; b = 98;
+          }
           const idx = (py * w + px) * 4;
           data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = 255;
         }
@@ -1570,8 +1581,32 @@ test('multi-person try-on adapts cleanly across faces, distances, head turns, an
   );
   expect(backlit.hairlineMult).toBeGreaterThan(1.32);
   expect(backlit.hairlineMult).toBeLessThan(1.60);
+  expect(backlit.partingOffsetMult).toBe(0);
   expect(backlit.ambientLight.brightness).toBeLessThan(1.0);
   expect(backlit.ambientLight.brightness).toBeGreaterThan(0.8);
+
+  // Visible middle hair partition (e.g. skin parting shifted slightly left at x=47) & src-change cache invalidation
+  mockImgMode = 'parted';
+  const partedImg = document.createElement('img');
+  partedImg.src = 'https://example.test/person-a.jpg';
+  Object.defineProperty(partedImg, 'naturalWidth', { value: 100 });
+  Object.defineProperty(partedImg, 'naturalHeight', { value: 100 });
+  const parted = sampleForeheadHairline(
+    partedImg,
+    { px: 50, py: 80 },
+    { px: 50, py: 55 },
+    { mediaW: 100, mediaH: 100, boxW: 100, boxH: 100, mirrored: false }
+  );
+  expect(parted.partingOffsetMult).toBeLessThan(-0.04);
+  partedImg.src = 'https://example.test/person-b.jpg';
+  mockImgMode = 'unparted';
+  const unparted = sampleForeheadHairline(
+    partedImg,
+    { px: 50, py: 80 },
+    { px: 50, py: 55 },
+    { mediaW: 100, mediaH: 100, boxW: 100, boxH: 100, mirrored: false }
+  );
+  expect(unparted.partingOffsetMult).toBe(0);
 
   // Per-face forehead geometry detects width, height, centre, eyebrow line, hairline & chain length
   const wideFace = makePerson({ cx: 0.5, spanX: 0.30, spanY: 0.38 });

@@ -381,14 +381,19 @@ export function sampleForeheadHairline(
   if (!srcW || !srcH || !boxW || !boxH) return null;
 
   const isVideo = typeof mediaEl.videoWidth === 'number' && mediaEl.videoWidth > 0;
+  const srcKey = isVideo ? 'video' : (mediaEl.currentSrc || mediaEl.src || '');
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const browTo10Pre = Math.hypot(foreheadPt.px - glabellaPt.px, foreheadPt.py - glabellaPt.py);
   const cached = hairlineSampleCache.get(mediaEl);
-  if (
-    cached &&
-    cached.boxW === boxW &&
-    cached.boxH === boxH &&
-    (!isVideo || now - cached.ts < 260)
-  ) {
+  const faceChanged =
+    !cached ||
+    cached.srcKey !== srcKey ||
+    cached.boxW !== boxW ||
+    cached.boxH !== boxH ||
+    Math.abs(browTo10Pre - (cached.browTo10Px || browTo10Pre)) > Math.max(8, (cached.browTo10Px || browTo10Pre) * 0.22) ||
+    Math.hypot(foreheadPt.px - (cached.centerPx ?? foreheadPt.px), foreheadPt.py - (cached.centerPy ?? foreheadPt.py)) > Math.max(18, browTo10Pre * 0.65);
+
+  if (!faceChanged && (!isVideo || now - cached.ts < 260)) {
     return cached.result;
   }
 
@@ -515,6 +520,7 @@ export function sampleForeheadHairline(
     }
 
     let hairlineMult = 1.02;
+    let partingOffsetMult = 0;
     if (hairPeakIdx >= 1) {
       const hairBand = profile[hairPeakIdx];
       const contrast = skinRef.luma - hairBand.luma;
@@ -550,13 +556,49 @@ export function sampleForeheadHairline(
           }
         }
         hairlineMult = clamp(edgeT, 0.84, 1.88);
+
+        // Scan laterally just inside the hairline band to detect a visible middle hair partition (Sindoor parting)
+        const partT = Math.min(2.05, hairlineMult + 0.14);
+        const partCx = glabellaPt.px + upDx * partT;
+        const partCy = glabellaPt.py + upDy * partT;
+        const lateralFracs = [-0.18, -0.12, -0.06, 0, 0.06, 0.12, 0.18];
+        const partSamples = lateralFracs
+          .map((f) => {
+            const s = readAtBoxPx(
+              partCx + pxPerpX * (f * browTo10Px),
+              partCy + pxPerpY * (f * browTo10Px)
+            );
+            return s ? { f, ...s } : null;
+          })
+          .filter(Boolean);
+        if (partSamples.length >= 5) {
+          const sortedLuma = [...partSamples].sort((a, b) => a.luma - b.luma);
+          const flankLuma = sortedLuma[Math.floor(sortedLuma.length * 0.45)].luma;
+          let bestPart = null;
+          for (const s of partSamples) {
+            if (Math.abs(s.f) > 0.12) continue;
+            if (!bestPart || s.luma > bestPart.luma) bestPart = s;
+          }
+          if (
+            bestPart &&
+            flankLuma < skinRef.luma - 10 &&
+            bestPart.luma - flankLuma >= 12 &&
+            bestPart.luma <= skinRef.luma + 30
+          ) {
+            partingOffsetMult = clamp(bestPart.f * 0.85, -0.09, 0.09);
+          }
+        }
       }
     }
 
-    const prevRes = isVideo ? cached?.result : null;
+    const prevRes = isVideo && !faceChanged ? cached?.result : null;
     const smoothHairMult = prevRes
       ? prevRes.hairlineMult + (hairlineMult - prevRes.hairlineMult) * 0.14
       : hairlineMult;
+    const smoothPartMult =
+      prevRes && typeof prevRes.partingOffsetMult === 'number'
+        ? prevRes.partingOffsetMult + (partingOffsetMult - prevRes.partingOffsetMult) * 0.14
+        : partingOffsetMult;
     const prevLight = prevRes?.ambientLight;
     const smoothedLight = prevLight
       ? {
@@ -569,10 +611,20 @@ export function sampleForeheadHairline(
 
     const result = {
       hairlineMult: smoothHairMult,
+      partingOffsetMult: smoothPartMult,
       crownSpanMult: 0.72,
       ambientLight: smoothedLight,
     };
-    hairlineSampleCache.set(mediaEl, { boxW, boxH, ts: now, result });
+    hairlineSampleCache.set(mediaEl, {
+      srcKey,
+      boxW,
+      boxH,
+      ts: now,
+      browTo10Px,
+      centerPx: foreheadPt.px,
+      centerPy: foreheadPt.py,
+      result,
+    });
     return result;
   } catch {
     return null;
@@ -697,10 +749,18 @@ export function analyzeForeheadGeometry(
   });
 
   const hairlineMult = sampled?.hairlineMult ?? 1.02;
+  const partingOffsetMult = sampled?.partingOffsetMult ?? 0;
+  const hairlinePartShiftPx = partingOffsetMult * browTo10Px;
   const crownSpanMult = sampled?.crownSpanMult ?? 0.72;
   const foreheadSpanPx = browTo10Px * hairlineMult;
-  const hairlinePx = templeMidPx * 0.45 + (glabella.px + upFromBrowX * foreheadSpanPx) * 0.55;
-  const hairlinePy = glabella.py + upFromBrowY * foreheadSpanPx;
+  const hairlinePx =
+    templeMidPx * 0.45 +
+    (glabella.px + upFromBrowX * foreheadSpanPx) * 0.55 +
+    -upFromBrowY * hairlinePartShiftPx;
+  const hairlinePy =
+    glabella.py +
+    upFromBrowY * foreheadSpanPx +
+    upFromBrowX * hairlinePartShiftPx;
 
   // Center of forehead sits mid-way between eyebrow ridge and estimated hairline
   const foreheadHeightPx = Math.max(16, Math.abs(eyebrowTopPy - hairlinePy));
@@ -710,9 +770,11 @@ export function analyzeForeheadGeometry(
     center151.py > hairlinePy &&
     center151.py < eyebrowTopPy &&
     Math.abs(center151.px - templeMidPx) < foreheadWidthPx * 0.3;
-  const foreheadCenterPx = valid151
-    ? templeMidPx * 0.5 + center151.px * 0.5
-    : (templeMidPx + hairlinePx) * 0.5;
+  const foreheadCenterPx =
+    (valid151
+      ? templeMidPx * 0.5 + center151.px * 0.5
+      : (templeMidPx + hairlinePx) * 0.5) +
+    -upFromBrowY * hairlinePartShiftPx * 0.5;
   const foreheadCenterPy = (hairlinePy + eyebrowTopPy) * 0.5;
 
   return {
@@ -740,6 +802,7 @@ export function analyzeForeheadGeometry(
       x: clamp((hairlinePx / safeBoxW) * 100, 6, 94),
       y: clamp((hairlinePy / safeBoxH) * 100, 4, 92),
       hairlineMult,
+      partingOffsetMult,
     },
     chainLengthPx: browTo10Px * crownSpanMult,
     ambientLight: sampled?.ambientLight || null,
