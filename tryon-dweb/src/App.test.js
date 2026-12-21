@@ -1418,4 +1418,21 @@ test('supports switching nose pin manually between Left and Right nostrils', () 
 
   fireEvent.click(rightBtn);
   expect(rightBtn.className).toContain('gold-shimmer-btn');
+
+  // Side view facing left keeps the nose pin back on the visible right-side nostril wing (away from left nose tip)
+  const leftSideView = faceLandmarks.map((pt) => ({ ...pt }));
+  leftSideView[1] = { x: 0.36, y: 0.48 }; // noseTip projects left in profile
+  leftSideView[279] = { x: 0.49, y: 0.49 }; // visible right-side alar wing sits back toward cheek
+  leftSideView[278] = { x: 0.48, y: 0.47 };
+
+  const sideNose = computeFaceAnchors(leftSideView, 'nosepin', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    noseSide: 'right',
+  });
+  expect(sideNose.anchors[0].x).toBeGreaterThan(46);
+  expect(sideNose.anchors[0].y).toBeLessThan(rightNose.anchors[0].y);
 });

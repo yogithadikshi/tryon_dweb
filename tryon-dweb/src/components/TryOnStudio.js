@@ -1144,7 +1144,7 @@ export default function TryOnStudio({
                         : ov.drapeNecklace
                         ? 'w-44 sm:w-52 pointer-events-none'
                         : ov.fitNosePin
-                        ? 'w-6 h-7 sm:w-7 sm:h-8 pointer-events-none'
+                        ? 'w-7 h-8 sm:w-8 sm:h-9 pointer-events-none'
                         : 'w-44 h-44 sm:w-52 sm:h-52 pointer-events-none'
                     }
                   />

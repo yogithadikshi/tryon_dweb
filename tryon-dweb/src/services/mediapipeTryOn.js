@@ -685,8 +685,8 @@ export function computeFaceAnchors(
       if (yawOffset < -0.14) chosenSide = 'right';
       else if (yawOffset > 0.14) chosenSide = 'left';
       else chosenSide = aIsLeft ? 'left' : 'right';
-    } else if (absYaw > 0.24) {
-      // Prevent pin from floating on the protruding nose tip if user turns extreme profile away from chosen manual side
+    } else if (absYaw > 0.16) {
+      // Prevent pin from sitting on the protruding nose tip when head turns into a 3/4 or side profile
       const chosenWingSpan =
         chosenSide === 'left'
           ? Math.abs(leftWing.x - noseTip.x)
@@ -695,7 +695,7 @@ export function computeFaceAnchors(
         chosenSide === 'left'
           ? Math.abs(rightWing.x - noseTip.x)
           : Math.abs(leftWing.x - noseTip.x);
-      if (chosenWingSpan < oppWingSpan * 0.45) {
+      if (chosenWingSpan < oppWingSpan * 0.55) {
         chosenSide = yawOffset < 0 ? 'right' : 'left';
       }
     }
@@ -703,19 +703,23 @@ export function computeFaceAnchors(
     const chosenWing = chosenSide === 'left' ? leftWing : rightWing;
     const chosenCrease = chosenSide === 'left' ? leftCrease : rightCrease;
 
-    // Reduce inward pull toward noseTip in side-view so pin stays centered on the visible side nostril wing
-    const sideBlend = smoothstepZero(0.1, 0.34, absYaw);
-    const tipPull = 0.26 * (1 - sideBlend) + 0.05 * sideBlend;
-    const wingWeight = 0.50 + 0.20 * sideBlend;
-    const creaseWeight = Math.max(0.16, 1 - wingWeight - tipPull);
+    // Reduce inward pull toward noseTip in side view and shift back onto the visible nostril dome (away from nose tip)
+    const sideT = clamp((absYaw - 0.08) / 0.24, 0, 1);
+    const sideBlend = sideT * sideT * (3 - 2 * sideT);
+    const tipPull = 0.25 * (1 - sideBlend);
+    const wingWeight = 0.50 + 0.22 * sideBlend;
+    const creaseWeight = Math.max(0.18, 1 - wingWeight - tipPull);
+    const sideBackShift = -yawOffset * faceWidth * 0.14;
 
-    const anchorX = chosenCrease
-      ? chosenWing.x * wingWeight + chosenCrease.x * creaseWeight + noseTip.x * tipPull
-      : chosenWing.x * (1 - tipPull) + noseTip.x * tipPull;
-    // Lift cleanly onto the upper-mid nostril dome (mela)
-    const anchorY = chosenCrease
-      ? chosenWing.y * 0.36 + chosenCrease.y * 0.64 - faceHeight * 0.028
-      : chosenWing.y - faceHeight * 0.028;
+    const anchorX =
+      (chosenCrease
+        ? chosenWing.x * wingWeight + chosenCrease.x * creaseWeight + noseTip.x * tipPull
+        : chosenWing.x * (1 - tipPull) + noseTip.x * tipPull) + sideBackShift;
+    // Lift cleanly onto the upper-mid nostril dome (mela), slightly higher in side profile
+    const upLift = faceHeight * (0.036 + sideBlend * 0.016);
+    const anchorY =
+      (chosenCrease ? chosenWing.y * 0.34 + chosenCrease.y * 0.66 : chosenWing.y) -
+      upLift;
     const resolvedSide = chosenWing.x >= noseTip.x ? 'right' : 'left';
 
     return {
@@ -725,11 +729,11 @@ export function computeFaceAnchors(
           key: 'nosepin',
           x: clamp(anchorX, 6, 94),
           y: clamp(anchorY, 6, 94),
-          scale: clamp(neutralWidthPct / 42, 0.34, 1.05),
+          scale: clamp(neutralWidthPct / 38, 0.38, 1.12),
           noseSide: resolvedSide,
           rotation: roll * 0.55,
           rotateX: clamp(pitchDeg * 0.4, -8, 8),
-          rotateY: clamp(yawDeg * 0.85, -24, 24),
+          rotateY: clamp(yawDeg * 1.1, -34, 34),
           opacity: 1,
         },
       ],

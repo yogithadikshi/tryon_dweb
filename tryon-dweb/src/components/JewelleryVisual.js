@@ -321,10 +321,10 @@ export default function JewelleryVisual({
     const hoopShiftX = noseSide === 'left' ? '-8%' : '8%';
     const noseClarityStyle = {
       ...clarityStyle,
-      filter: 'brightness(1.20) contrast(1.18) saturate(1.18)',
+      filter: 'brightness(1.06) contrast(1.16) saturate(1.15)',
       transform: isHoop
         ? `translate(${hoopShiftX}, 28%) scale(1.18)`
-        : 'scale(0.76)',
+        : 'scale(0.84)',
     };
     return (
       <div className={`${className} flex items-center justify-center select-none`}>

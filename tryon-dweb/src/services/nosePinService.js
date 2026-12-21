@@ -239,6 +239,8 @@ export function prepareNosePinImage(imageUrl, noseSide = 'right') {
         srcCanvas.height = srcH;
         const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
         if (!sctx) return null;
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = 'high';
         sctx.drawImage(img, 0, 0, srcW, srcH);
 
         const imgData = sctx.getImageData(0, 0, srcW, srcH);
