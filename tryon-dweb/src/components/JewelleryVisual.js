@@ -318,7 +318,14 @@ export default function JewelleryVisual({
 
   if (fitNosePin && nosePinParts?.url) {
     const isHoop = Boolean(nosePinParts.isHoop);
-    const hoopShiftX = noseSide === 'left' ? '-16%' : '16%';
+    const hoopShiftX = noseSide === 'left' ? '-8%' : '8%';
+    const noseClarityStyle = {
+      ...clarityStyle,
+      filter: 'brightness(1.20) contrast(1.18) saturate(1.18)',
+      transform: isHoop
+        ? `translate(${hoopShiftX}, 28%) scale(1.18)`
+        : 'scale(0.76)',
+    };
     return (
       <div className={`${className} flex items-center justify-center select-none`}>
         <img
@@ -329,12 +336,7 @@ export default function JewelleryVisual({
             setFailedCount((prev) => prev + 1);
           }}
           draggable={false}
-          style={{
-            ...clarityStyle,
-            transform: isHoop
-              ? `translate(${hoopShiftX}, 14%) scale(0.92)`
-              : 'scale(0.54)',
-          }}
+          style={noseClarityStyle}
           className="w-full h-full object-contain select-none pointer-events-none"
         />
       </div>

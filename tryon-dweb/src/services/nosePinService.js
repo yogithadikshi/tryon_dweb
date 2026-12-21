@@ -448,16 +448,19 @@ export function prepareNosePinImage(imageUrl, noseSide = 'right') {
         let workCanvas = cropCanvas;
 
         if (shape.isHoop) {
-          // Rotate horizontal rings upright so the jeweled side curves outward over the nostril rim
+          // Rotate horizontal rings vertical top-to-bottom so the jeweled side curves outward over the nostril rim
           const rotDeg = shape.needsVerticalRotate
             ? noseSide === 'left'
-              ? 82
-              : -82
+              ? 88
+              : -88
             : 0;
           const rad = (rotDeg * Math.PI) / 180;
           const cos = Math.abs(Math.cos(rad));
           const sin = Math.abs(Math.sin(rad));
-          const rw = Math.ceil(trimW * cos + trimH * sin) + 12;
+          // Gently un-compress perspective-flat ring photos so the vertical C-arc keeps natural hoop depth
+          const depthSpread = shape.aspect > 1.45 ? Math.min(1.28, 0.92 + (shape.aspect - 1.4) * 0.42) : 1;
+          const rawRw = Math.ceil(trimW * cos + trimH * sin);
+          const rw = Math.ceil(rawRw * depthSpread) + 12;
           const rh = Math.ceil(trimW * sin + trimH * cos) + 12;
 
           const rotCanvas = document.createElement('canvas');
@@ -466,29 +469,53 @@ export function prepareNosePinImage(imageUrl, noseSide = 'right') {
           const rctx = rotCanvas.getContext('2d', { willReadFrequently: true });
           if (!rctx) return null;
           rctx.translate(rw / 2, rh / 2);
+          rctx.scale(depthSpread, 1);
           rctx.rotate(rad);
           rctx.drawImage(cropCanvas, -trimW / 2, -trimH / 2);
 
-          // Occlude inner piercing hinge/back segment tucked inside nostril wall
+          // Measure tight rotated ring bounds before cutting away the inner half tucked inside the nostril
           const rImg = rctx.getImageData(0, 0, rw, rh);
           const rd = rImg.data;
-          const isLeftNostrilSide = noseSide === 'left';
+          let ringMinX = rw;
+          let ringMaxX = -1;
+          let ringMinY = rh;
+          let ringMaxY = -1;
           for (let y = 0; y < rh; y++) {
-            const v = y / Math.max(1, rh - 1);
+            const row = y * rw * 4;
             for (let x = 0; x < rw; x++) {
-              const u = x / Math.max(1, rw - 1); // 0 = left, 1 = right
-              // Inner edge faces nose tip (u ~ 0 for right-side nostril, u ~ 1 for left-side nostril)
-              const innerDist = isLeftNostrilSide ? 1 - u : u;
-              // Keep bottom inner curve subtle while hiding inner post inside nostril
-              const maskFactor = smoothstep(0.18, 0.44, innerDist);
-              const shade = 0.72 + 0.28 * smoothstep(0.22, 0.56, innerDist);
-              const off = (y * rw + x) * 4;
-              if (rd[off + 3] > 0) {
-                rd[off] = Math.round(rd[off] * shade);
-                rd[off + 1] = Math.round(rd[off + 1] * shade);
-                rd[off + 2] = Math.round(rd[off + 2] * shade);
-                rd[off + 3] = Math.round(rd[off + 3] * (v > 0.78 ? Math.max(maskFactor, 0.35) : maskFactor));
+              if (rd[row + x * 4 + 3] > 20) {
+                if (x < ringMinX) ringMinX = x;
+                if (x > ringMaxX) ringMaxX = x;
+                if (y < ringMinY) ringMinY = y;
+                if (y > ringMaxY) ringMaxY = y;
               }
+            }
+          }
+
+          const ringW = Math.max(1, ringMaxX - ringMinX);
+          const ringH = Math.max(1, ringMaxY - ringMinY);
+          const isLeftNostrilSide = noseSide === 'left';
+
+          for (let y = 0; y < rh; y++) {
+            const ringV = clamp((y - ringMinY) / ringH, 0, 1);
+            // Allow bottom tip to wrap slightly inward under the lower nostril rim while erasing top-mid back half
+            const cutStart = ringV > 0.72 ? 0.28 : 0.43;
+            const cutEnd = ringV > 0.72 ? 0.46 : 0.56;
+            for (let x = 0; x < rw; x++) {
+              const off = (y * rw + x) * 4;
+              if (rd[off + 3] === 0) continue;
+              const ringU = clamp((x - ringMinX) / ringW, 0, 1);
+              const ringInnerDist = isLeftNostrilSide ? 1 - ringU : ringU;
+              const maskFactor = smoothstep(cutStart, cutEnd, ringInnerDist);
+              if (maskFactor <= 0.02) {
+                rd[off + 3] = 0;
+                continue;
+              }
+              const shade = 0.82 + 0.18 * smoothstep(cutStart, 0.75, ringInnerDist);
+              rd[off] = Math.round(rd[off] * shade);
+              rd[off + 1] = Math.round(rd[off + 1] * shade);
+              rd[off + 2] = Math.round(rd[off + 2] * shade);
+              rd[off + 3] = Math.round(rd[off + 3] * maskFactor);
             }
           }
           rctx.putImageData(rImg, 0, 0);
@@ -523,8 +550,8 @@ export function prepareNosePinImage(imageUrl, noseSide = 'right') {
           }
         }
 
-        // Composite final image with a subtle natural skin-contact shadow underneath
-        const pad = Math.max(4, Math.round(Math.max(workCanvas.width, workCanvas.height) * 0.14));
+        // Composite final image with a tight natural skin-contact shadow underneath
+        const pad = Math.max(3, Math.round(Math.max(workCanvas.width, workCanvas.height) * 0.07));
         const outW = workCanvas.width + pad * 2;
         const outH = workCanvas.height + pad * 2;
         const finalCanvas = document.createElement('canvas');

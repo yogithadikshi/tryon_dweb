@@ -642,22 +642,17 @@ export function computeFaceAnchors(
 
   if (zone === 'nosepin') {
     const rawCrease = landmarks[278] ? toBox(278) : null;
-    const rawOuterAla = landmarks[294] ? toBox(294) : null;
     const hasCrease =
       rawCrease &&
       rawCrease.x !== noseWing.x &&
       dist(rawCrease, noseWing) < faceWidth * 0.22;
-    const hasOuter =
-      rawOuterAla &&
-      rawOuterAla.x !== noseWing.x &&
-      dist(rawOuterAla, noseWing) < faceWidth * 0.22;
 
     const anchorX = hasCrease
       ? noseWing.x * 0.44 + rawCrease.x * 0.22 + noseTip.x * 0.34
       : noseWing.x * 0.66 + noseTip.x * 0.34;
     const anchorY = hasCrease
-      ? noseWing.y * 0.56 + rawCrease.y * 0.26 + noseTip.y * 0.18
-      : noseWing.y * 0.82 + noseTip.y * 0.18;
+      ? noseWing.y * 0.44 + rawCrease.y * 0.56 - faceHeight * 0.018
+      : noseWing.y - faceHeight * 0.018;
     const noseSide = noseWing.x >= noseTip.x ? 'right' : 'left';
 
     return {
