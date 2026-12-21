@@ -580,6 +580,173 @@ export function sampleForeheadHairline(
 }
 
 /**
+ * Analyses an individual user's forehead geometry from MediaPipe Face Mesh landmarks
+ * (temples 54/284, forehead center 151, top 10, eyebrow peaks 105/334 & glabella 9)
+ * paired with skin-vs-hair segmentation (`sampleForeheadHairline`) to measure forehead
+ * width, height, centre point, eyebrow line, estimated hairline, and head-chain reach.
+ */
+export function analyzeForeheadGeometry(
+  landmarks,
+  {
+    mediaEl = null,
+    mediaW,
+    mediaH,
+    boxW = 845,
+    boxH = 528,
+    mirrored = false,
+  } = {}
+) {
+  if (!landmarks || landmarks.length < 455) return null;
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
+  const toBox = (idx) =>
+    mapPointToBox(landmarks[idx], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const pxDist = (a, b) => Math.hypot(b.px - a.px, b.py - a.py);
+
+  const forehead = toBox(10);
+  const glabella = landmarks[9] ? toBox(9) : null;
+  const chin = toBox(152);
+  const leftCheek = toBox(234);
+  const rightCheek = toBox(454);
+  const faceWidthPx = Math.max(24, pxDist(leftCheek, rightCheek));
+  const faceHeightPx = Math.max(30, pxDist(forehead, chin));
+
+  const hasForeheadMesh =
+    glabella &&
+    glabella.py > forehead.py + faceHeightPx * 0.08 &&
+    pxDist(forehead, glabella) < faceHeightPx * 0.55;
+
+  const leftTemple = landmarks[54] ? toBox(54) : null;
+  const rightTemple = landmarks[284] ? toBox(284) : null;
+  const hasTemples =
+    leftTemple &&
+    rightTemple &&
+    pxDist(leftTemple, rightTemple) > faceWidthPx * 0.35 &&
+    pxDist(leftTemple, rightTemple) < faceWidthPx * 1.15;
+
+  const foreheadWidthPx = hasTemples
+    ? pxDist(leftTemple, rightTemple)
+    : faceWidthPx * 0.84;
+
+  const templeMidPx = hasTemples
+    ? (leftTemple.px + rightTemple.px) * 0.5
+    : forehead.px;
+
+  // Locate highest eyebrow arch ridge (105/334/9) so pendant never overlaps eyebrows
+  const browCandidates = [glabella];
+  if (landmarks[105]) browCandidates.push(toBox(105));
+  if (landmarks[334]) browCandidates.push(toBox(334));
+  const validBrows = browCandidates.filter(
+    (b) =>
+      b &&
+      b.py > forehead.py + faceHeightPx * 0.06 &&
+      pxDist(forehead, b) < faceHeightPx * 0.58
+  );
+  const eyebrowTopPy = validBrows.length
+    ? Math.min(...validBrows.map((b) => b.py))
+    : glabella
+    ? glabella.py
+    : forehead.py + faceHeightPx * 0.28;
+  const eyebrowPosPx = {
+    px: glabella ? glabella.px : templeMidPx,
+    py: eyebrowTopPy,
+  };
+
+  if (!hasForeheadMesh) {
+    const fallbackSpanPx = faceHeightPx * 0.28;
+    const estHairPy = forehead.py;
+    const centerPy = (estHairPy + eyebrowTopPy) * 0.5;
+    return {
+      hasForeheadMesh: false,
+      foreheadWidthPx,
+      foreheadHeightPx: fallbackSpanPx,
+      foreheadCenter: {
+        px: templeMidPx,
+        py: centerPy,
+        x: clamp((templeMidPx / safeBoxW) * 100, 6, 94),
+        y: clamp((centerPy / safeBoxH) * 100, 4, 92),
+      },
+      eyebrowPosition: {
+        px: eyebrowPosPx.px,
+        py: eyebrowPosPx.py,
+        x: clamp((eyebrowPosPx.px / safeBoxW) * 100, 6, 94),
+        y: clamp((eyebrowPosPx.py / safeBoxH) * 100, 4, 92),
+      },
+      estimatedHairline: {
+        px: forehead.px,
+        py: estHairPy,
+        x: clamp((forehead.px / safeBoxW) * 100, 6, 94),
+        y: clamp((estHairPy / safeBoxH) * 100, 4, 92),
+        hairlineMult: 1.0,
+      },
+      chainLengthPx: fallbackSpanPx * 0.72,
+      ambientLight: null,
+    };
+  }
+
+  const browTo10Px = Math.max(14, pxDist(glabella, forehead));
+  const upFromBrowX = (forehead.px - glabella.px) / browTo10Px;
+  const upFromBrowY = (forehead.py - glabella.py) / browTo10Px;
+
+  const sampled = sampleForeheadHairline(mediaEl, glabella, forehead, {
+    mediaW,
+    mediaH,
+    boxW: safeBoxW,
+    boxH: safeBoxH,
+    mirrored,
+  });
+
+  const hairlineMult = sampled?.hairlineMult ?? 1.02;
+  const crownSpanMult = sampled?.crownSpanMult ?? 0.72;
+  const foreheadSpanPx = browTo10Px * hairlineMult;
+  const hairlinePx = templeMidPx * 0.45 + (glabella.px + upFromBrowX * foreheadSpanPx) * 0.55;
+  const hairlinePy = glabella.py + upFromBrowY * foreheadSpanPx;
+
+  // Center of forehead sits mid-way between eyebrow ridge and estimated hairline
+  const foreheadHeightPx = Math.max(16, Math.abs(eyebrowTopPy - hairlinePy));
+  const center151 = landmarks[151] ? toBox(151) : null;
+  const valid151 =
+    center151 &&
+    center151.py > hairlinePy &&
+    center151.py < eyebrowTopPy &&
+    Math.abs(center151.px - templeMidPx) < foreheadWidthPx * 0.3;
+  const foreheadCenterPx = valid151
+    ? templeMidPx * 0.5 + center151.px * 0.5
+    : (templeMidPx + hairlinePx) * 0.5;
+  const foreheadCenterPy = (hairlinePy + eyebrowTopPy) * 0.5;
+
+  return {
+    hasForeheadMesh: true,
+    foreheadWidthPx,
+    foreheadHeightPx,
+    foreheadSpanPx,
+    upFromBrowX,
+    upFromBrowY,
+    foreheadCenter: {
+      px: foreheadCenterPx,
+      py: foreheadCenterPy,
+      x: clamp((foreheadCenterPx / safeBoxW) * 100, 6, 94),
+      y: clamp((foreheadCenterPy / safeBoxH) * 100, 4, 92),
+    },
+    eyebrowPosition: {
+      px: eyebrowPosPx.px,
+      py: eyebrowTopPy,
+      x: clamp((eyebrowPosPx.px / safeBoxW) * 100, 6, 94),
+      y: clamp((eyebrowTopPy / safeBoxH) * 100, 4, 92),
+    },
+    estimatedHairline: {
+      px: hairlinePx,
+      py: hairlinePy,
+      x: clamp((hairlinePx / safeBoxW) * 100, 6, 94),
+      y: clamp((hairlinePy / safeBoxH) * 100, 4, 92),
+      hairlineMult,
+    },
+    chainLengthPx: browTo10Px * crownSpanMult,
+    ambientLight: sampled?.ambientLight || null,
+  };
+}
+
+/**
  * Picks the pose matching the primary foreground face (or largest foreground torso
  * when no face landmarks are present) so background people cannot steal necklaces/wrists.
  */
@@ -827,7 +994,6 @@ export function computeFaceAnchors(
   const leftEye = toBox(33);
   const rightEye = toBox(263);
   const forehead = toBox(10);
-  const glabella = landmarks[9] ? toBox(9) : null;
   const noseTip = landmarks[1] ? toBox(1) : toBox(279);
   const chin = toBox(152);
   const leftCheek = toBox(234);
@@ -1056,55 +1222,57 @@ export function computeFaceAnchors(
   }
 
   if (zone === 'maang-tikka') {
-    // Fit both the forehead pendant (strictly above eyebrows) AND the flexible head chain
-    // (reaching cleanly across the customer's real hairline onto the hair parting/crown)
-    // based on their individual forehead height, face shape, and head pitch.
-    const hasForeheadMesh =
-      glabella &&
-      glabella.py > forehead.py + faceHeightPx * 0.08 &&
-      pxDist(forehead, glabella) < faceHeightPx * 0.55;
+    const metrics = analyzeForeheadGeometry(landmarks, {
+      mediaEl,
+      mediaW,
+      mediaH,
+      boxW: safeBoxW,
+      boxH: safeBoxH,
+      mirrored,
+    });
 
     let tikkaPx = forehead.px;
     let tikkaPy = forehead.py;
     let tikkaScale = clamp(faceScaleUnit / 34, 0.22, 1.50);
     let chainFlexPct = 104;
-    let tikkaAmbient = null;
+    let tikkaAmbient = metrics?.ambientLight || null;
+    let chainLengthPx = metrics?.chainLengthPx || faceHeightPx * 0.2;
 
-    if (hasForeheadMesh) {
-      const browTo10Px = Math.max(14, pxDist(glabella, forehead));
-      const upFromBrowX = (forehead.px - glabella.px) / browTo10Px;
-      const upFromBrowY = (forehead.py - glabella.py) / browTo10Px;
+    if (metrics?.hasForeheadMesh) {
+      const {
+        foreheadSpanPx,
+        foreheadWidthPx,
+        upFromBrowX,
+        upFromBrowY,
+        estimatedHairline,
+        foreheadCenter,
+      } = metrics;
 
-      const sampled = sampleForeheadHairline(mediaEl, glabella, forehead, {
-        mediaW,
-        mediaH,
-        boxW: safeBoxW,
-        boxH: safeBoxH,
-        mirrored,
-      });
-      tikkaAmbient = sampled?.ambientLight || null;
-
-      const hairlineMult = sampled?.hairlineMult ?? 1.02;
-      const crownSpanMult = sampled?.crownSpanMult ?? 0.72;
-      const foreheadSpanPx = browTo10Px * hairlineMult;
-      const hairlinePx = glabella.px + upFromBrowX * foreheadSpanPx;
-      const hairlinePy = glabella.py + upFromBrowY * foreheadSpanPx;
-
-      // Seat the pendant's top edge cleanly at the front of the customer's hairline growth edge
-      // so the entire pendant rests flush on the forehead skin without sinking into the hair.
+      // Seat top bail flush below estimated hairline, aligned horizontally with forehead centre
       const bailDropPx = foreheadSpanPx * 0.08;
-      tikkaPx = hairlinePx - upFromBrowX * bailDropPx;
-      tikkaPy = hairlinePy - upFromBrowY * bailDropPx;
+      tikkaPx =
+        foreheadCenter.px * 0.45 +
+        (estimatedHairline.px - upFromBrowX * bailDropPx) * 0.55;
+      tikkaPy = estimatedHairline.py - upFromBrowY * bailDropPx;
 
-      const widthBasedScale = faceScaleUnit / 35;
+      const foreheadWidthUnit = (foreheadWidthPx / REF_STAGE_W) * 100;
+      const widthBasedScale = foreheadWidthUnit / 29.5;
       const foreheadFitScale = foreheadSpanPx / 88;
-      tikkaScale = clamp(widthBasedScale * 0.40 + foreheadFitScale * 0.60, 0.22, 1.45);
+      tikkaScale = clamp(
+        widthBasedScale * 0.36 + foreheadFitScale * 0.64,
+        0.22,
+        1.45
+      );
 
-      // Compute flexible head chain height so the loop/hook reaches over the hairline onto the crown
+      // Compute flexible head chain length proportional to customer crown depth & head pitch
       const pendantH = Math.max(14, 52 * tikkaScale);
-      const crownReachPx = browTo10Px * crownSpanMult * (1 - clamp(pitchOffset * 0.85, -0.32, 0.32));
+      const crownReachPx =
+        metrics.chainLengthPx * (1 - clamp(pitchOffset * 0.85, -0.32, 0.32));
       const targetChainPx = bailDropPx + crownReachPx * 0.82;
-      chainFlexPct = Math.round(clamp((targetChainPx / pendantH) * 100, 88, 170));
+      chainLengthPx = targetChainPx;
+      chainFlexPct = Math.round(
+        clamp((targetChainPx / pendantH) * 100, 88, 170)
+      );
     } else {
       tikkaPx = forehead.px + uxPx * faceHeightPx * 0.03;
       tikkaPy = forehead.py + uyPx * faceHeightPx * 0.03;
@@ -1119,6 +1287,8 @@ export function computeFaceAnchors(
           y: clamp(toPctY(tikkaPy), 4, 92),
           scale: tikkaScale,
           chainFlexPct,
+          chainLengthPx,
+          foreheadMetrics: metrics,
           ambientLight: tikkaAmbient,
           rotation: roll,
           rotateX: clamp(7 + pitchDeg * 0.55, 2, 18),

@@ -18,6 +18,7 @@ import { analyzeRingProductAsset } from './services/ringAssetAnalyzer';
 
 const {
   FINGER_OPTIONS,
+  analyzeForeheadGeometry,
   computeFaceAnchors,
   computeHandAnchors,
   computeNecklaceBodyAnchor,
@@ -1571,4 +1572,44 @@ test('multi-person try-on adapts cleanly across faces, distances, head turns, an
   expect(backlit.hairlineMult).toBeLessThan(1.60);
   expect(backlit.ambientLight.brightness).toBeLessThan(1.0);
   expect(backlit.ambientLight.brightness).toBeGreaterThan(0.8);
+
+  // Per-face forehead geometry detects width, height, centre, eyebrow line, hairline & chain length
+  const wideFace = makePerson({ cx: 0.5, spanX: 0.30, spanY: 0.38 });
+  wideFace[54] = { x: 0.36, y: 0.28, z: 0 };
+  wideFace[284] = { x: 0.64, y: 0.28, z: 0 };
+  wideFace[105] = { x: 0.43, y: 0.32, z: 0 };
+  wideFace[334] = { x: 0.57, y: 0.32, z: 0 };
+  const geoWide = analyzeForeheadGeometry(wideFace, { mediaW: 1280, mediaH: 720, boxW: 845, boxH: 528, mirrored: false });
+  expect(geoWide.foreheadWidthPx).toBeGreaterThan(200);
+  expect(geoWide.foreheadHeightPx).toBeGreaterThan(40);
+  expect(geoWide.foreheadCenter.x).toBeCloseTo(50, 0);
+  expect(geoWide.eyebrowPosition.y).toBeLessThan(34);
+  expect(geoWide.estimatedHairline.y).toBeLessThan(geoWide.foreheadCenter.y);
+  expect(geoWide.chainLengthPx).toBeGreaterThan(15);
+
+  // Automatic forehead positioning renders cleanly without manual Pos X / Pos Y sliders, while Size & Angle remain active
+  const tikkaPiece = {
+    id: 44,
+    name: 'Rosegold Maang Tikka',
+    category: 'Maang Tikka',
+    itemCode: 'RMT001',
+    tryOnZone: 'maang-tikka',
+    defaultPos: { x: 50, y: 14, scale: 0.8 },
+    renderSvg: (c) => <svg data-testid="svg-tikka-manual" className={c} />,
+  };
+  render(
+    <TryOnStudio
+      pieces={[tikkaPiece]}
+      selectedPiece={tikkaPiece}
+      mode="preview"
+      onSelectPiece={jest.fn()}
+    />
+  );
+  expect(screen.queryByLabelText('Pos X')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Pos Y')).not.toBeInTheDocument();
+  const angleSlider = screen.getByLabelText('Angle');
+  fireEvent.change(angleSlider, { target: { value: '12' } });
+  const stageEl = screen.getByLabelText('Virtual try-on stage');
+  const overlayDiv = within(stageEl).getByTestId('svg-tikka-manual').closest('div[role="presentation"]');
+  expect(overlayDiv.style.transform).toContain('rotate(12deg)');
 });
