@@ -21,6 +21,7 @@ export default function JewelleryVisual({
   singleEarring = false,
   earSide = null,
   foldMaangTikka = false,
+  ambientLight = null,
   drapeNecklace = false,
   fitNosePin = false,
   noseSide = 'right',
@@ -178,6 +179,20 @@ export default function JewelleryVisual({
   }, [singleEarring, splitResult, earSide]);
 
   const clarityStyle = useMemo(() => {
+    if (foldMaangTikka) {
+      const b = ambientLight?.brightness ?? 0.94;
+      const c = ambientLight?.contrast ?? 1.05;
+      const s = ambientLight?.saturate ?? 0.98;
+      const sx = ambientLight?.shadowOffsetX ?? 0.35;
+      return {
+        filter: `brightness(${b.toFixed(2)}) contrast(${c.toFixed(2)}) saturate(${s.toFixed(
+          2
+        )}) drop-shadow(0px 0.8px 1.1px rgba(24,14,7,0.58)) drop-shadow(${sx.toFixed(
+          1
+        )}px 1.6px 2.6px rgba(28,16,8,0.28))`,
+      };
+    }
+
     const base = enhanceClarity
       ? {
           filter: 'brightness(1.16) contrast(1.13) saturate(1.15)',
@@ -199,7 +214,7 @@ export default function JewelleryVisual({
       transformOrigin: '50% 9%',
       transform: `${studScale}translateY(${shiftPct.toFixed(1)}%)`,
     };
-  }, [enhanceClarity, singleEarring, activeEarringMeta]);
+  }, [enhanceClarity, foldMaangTikka, ambientLight, singleEarring, activeEarringMeta]);
 
   if ((singleEarring && isSplitting) || (foldMaangTikka && isSplittingTikka) || (fitNosePin && isPreparingNosePin)) {
     return <span className={`${className} inline-block pointer-events-none select-none`} aria-hidden="true" />;

@@ -837,6 +837,7 @@ export default function TryOnStudio({
           opacity: anchor.opacity ?? 1,
           singleEarring: zone === 'earrings',
           foldMaangTikka: zone === 'maang-tikka',
+          ambientLight: anchor.ambientLight ?? null,
           drapeNecklace: zone === 'necklace',
           fitNosePin: zone === 'nosepin',
           noseSide:
@@ -1138,7 +1139,7 @@ export default function TryOnStudio({
                     } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
                   }}
                   className={`absolute cursor-grab active:cursor-grabbing ${
-                    ov.drapeNecklace || ov.fitNosePin
+                    ov.drapeNecklace || ov.fitNosePin || ov.foldMaangTikka
                       ? ''
                       : 'drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]'
                   } touch-none`}
@@ -1149,6 +1150,7 @@ export default function TryOnStudio({
                     singleEarring={ov.singleEarring}
                     earSide={ov.earSide}
                     foldMaangTikka={ov.foldMaangTikka}
+                    ambientLight={ov.ambientLight}
                     drapeNecklace={ov.drapeNecklace}
                     fitNosePin={ov.fitNosePin}
                     noseSide={ov.noseSide}

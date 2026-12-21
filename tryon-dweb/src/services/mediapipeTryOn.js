@@ -387,7 +387,7 @@ export function sampleForeheadHairline(
     cached &&
     cached.boxW === boxW &&
     cached.boxH === boxH &&
-    (!isVideo || now - cached.ts < 140)
+    (!isVideo || now - cached.ts < 260)
   ) {
     return cached.result;
   }
@@ -461,6 +461,21 @@ export function sampleForeheadHairline(
     const sortedSkin = [...skinSamples].sort((a, b) => a.luma - b.luma);
     const skinRef = sortedSkin[Math.floor(sortedSkin.length * 0.4)];
 
+    // Measure lateral illumination balance across mid-forehead so contact shadow falls away from key light
+    const midCx = glabellaPt.px + upDx * 0.5;
+    const midCy = glabellaPt.py + upDy * 0.5;
+    const lightLeft = readAtBoxPx(midCx - halfLateral * 1.4, midCy);
+    const lightRight = readAtBoxPx(midCx + halfLateral * 1.4, midCy);
+    const sideDelta =
+      lightLeft && lightRight ? (lightLeft.luma - lightRight.luma) / 36 : 0;
+
+    const ambientLight = {
+      brightness: clamp(0.76 + (skinRef.luma / 165) * 0.28, 0.80, 1.04),
+      contrast: 1.05,
+      saturate: clamp(0.92 + ((skinRef.r - skinRef.b) / 90) * 0.14, 0.90, 1.06),
+      shadowOffsetX: clamp(sideDelta, -1.4, 1.4),
+    };
+
     const profile = [];
     let brightWallStreak = 0;
     for (let t = 0.62; t <= 2.08; t += 0.05) {
@@ -514,12 +529,23 @@ export function sampleForeheadHairline(
         cDiff >= 38
       ) {
         // Walk back down from the hair band to the exact skin-to-hair growth edge (~45% transition)
-        const edgeThresh = Math.max(12, bestHairScore * 0.45);
+        // with linear sub-step interpolation to avoid quantized step jumps
+        const edgeThresh = Math.min(34, Math.max(14, bestHairScore * 0.28));
         let edgeT = profile[hairPeakIdx].t;
         for (let i = hairPeakIdx; i >= 0; i--) {
           if (profile[i].hairScore >= edgeThresh) {
             edgeT = profile[i].t;
           } else {
+            const p0 = profile[i];
+            const p1 = profile[i + 1];
+            if (p1 && p1.hairScore > p0.hairScore) {
+              const frac = clamp(
+                (edgeThresh - p0.hairScore) / (p1.hairScore - p0.hairScore),
+                0,
+                1
+              );
+              edgeT = p0.t + (p1.t - p0.t) * frac;
+            }
             break;
           }
         }
@@ -527,9 +553,24 @@ export function sampleForeheadHairline(
       }
     }
 
+    const prevRes = isVideo ? cached?.result : null;
+    const smoothHairMult = prevRes
+      ? prevRes.hairlineMult + (hairlineMult - prevRes.hairlineMult) * 0.14
+      : hairlineMult;
+    const prevLight = prevRes?.ambientLight;
+    const smoothedLight = prevLight
+      ? {
+          brightness: prevLight.brightness + (ambientLight.brightness - prevLight.brightness) * 0.15,
+          contrast: 1.05,
+          saturate: prevLight.saturate + (ambientLight.saturate - prevLight.saturate) * 0.15,
+          shadowOffsetX: prevLight.shadowOffsetX + (ambientLight.shadowOffsetX - prevLight.shadowOffsetX) * 0.15,
+        }
+      : ambientLight;
+
     const result = {
-      hairlineMult,
+      hairlineMult: smoothHairMult,
       crownSpanMult: 0.72,
+      ambientLight: smoothedLight,
     };
     hairlineSampleCache.set(mediaEl, { boxW, boxH, ts: now, result });
     return result;
@@ -1027,6 +1068,7 @@ export function computeFaceAnchors(
     let tikkaPy = forehead.py;
     let tikkaScale = clamp(faceScaleUnit / 34, 0.22, 1.50);
     let chainFlexPct = 104;
+    let tikkaAmbient = null;
 
     if (hasForeheadMesh) {
       const browTo10Px = Math.max(14, pxDist(glabella, forehead));
@@ -1040,6 +1082,7 @@ export function computeFaceAnchors(
         boxH: safeBoxH,
         mirrored,
       });
+      tikkaAmbient = sampled?.ambientLight || null;
 
       const hairlineMult = sampled?.hairlineMult ?? 1.02;
       const crownSpanMult = sampled?.crownSpanMult ?? 0.72;
@@ -1047,9 +1090,9 @@ export function computeFaceAnchors(
       const hairlinePx = glabella.px + upFromBrowX * foreheadSpanPx;
       const hairlinePy = glabella.py + upFromBrowY * foreheadSpanPx;
 
-      // Seat the pendant's top edge right where the hair starts growing on the forehead (hairline),
-      // and fit pendant height inside ~70% of foreheadSpanPx so it never overlaps eyebrows.
-      const bailDropPx = foreheadSpanPx * 0.03;
+      // Seat the pendant's top edge cleanly at the front of the customer's hairline growth edge
+      // so the entire pendant rests flush on the forehead skin without sinking into the hair.
+      const bailDropPx = foreheadSpanPx * 0.08;
       tikkaPx = hairlinePx - upFromBrowX * bailDropPx;
       tikkaPy = hairlinePy - upFromBrowY * bailDropPx;
 
@@ -1076,8 +1119,9 @@ export function computeFaceAnchors(
           y: clamp(toPctY(tikkaPy), 4, 92),
           scale: tikkaScale,
           chainFlexPct,
+          ambientLight: tikkaAmbient,
           rotation: roll,
-          rotateX: clamp(pitchDeg * 0.45, -10, 10),
+          rotateX: clamp(7 + pitchDeg * 0.55, 2, 18),
           rotateY: clamp(yawDeg * 0.85, -26, 26),
           opacity: 1,
         },
@@ -1398,21 +1442,34 @@ export function smoothAnchors(prevAnchors, nextAnchors) {
     const prev = prevAnchors[idx];
     if (!prev || prev.key !== next.key) return next;
     const dx = next.x - prev.x;
-    const movePct = Math.hypot(dx, next.y - prev.y);
-    // Snap quickly when a new person enters the frame or jumps significantly
-    const alpha = movePct > 8.0 ? 1 : movePct > 1.8 ? 0.88 : movePct > 0.5 ? 0.65 : 0.42;
-    const rotAlpha = movePct > 8.0 ? 1 : Math.min(0.92, alpha + 0.1);
-
+    const dy = next.y - prev.y;
+    const movePct = Math.hypot(dx, dy);
+    // Deadband + velocity-adaptive EMA: locks rock-steady against webcam micro-jitter while
+    // catching up smoothly on deliberate head movement and snapping instantly for new faces.
+    const alpha =
+      movePct > 8.0
+        ? 1
+        : movePct > 2.2
+        ? 0.72
+        : movePct > 0.65
+        ? 0.36
+        : movePct > 0.18
+        ? 0.14
+        : 0.04;
+    const scaleAlpha = movePct > 8.0 ? 1 : Math.min(0.24, alpha * 0.75);
     const prevBaseRot = prev.baseRotation ?? prev.rotation ?? 0;
     const nextBaseRot = next.rotation ?? 0;
+    const rotDelta = Math.abs(nextBaseRot - prevBaseRot);
+    const rotAlpha =
+      movePct > 8.0 ? 1 : rotDelta < 0.8 ? 0.08 : Math.min(0.28, alpha);
     const baseRotation = prevBaseRot + (nextBaseRot - prevBaseRot) * rotAlpha;
 
-    // Damped pendulum swing for hanging earrings responding naturally to head motion
+    // Damped pendulum swing for hanging earrings responding naturally to real head motion
     const isEar = next.key === 'ear-left' || next.key === 'ear-right';
     let swingAngle = 0;
     if (isEar) {
-      const targetSwing = clamp(-dx * 3.8, -15, 15);
-      swingAngle = (prev.swingAngle || 0) * 0.68 + targetSwing * 0.32;
+      const targetSwing = Math.abs(dx) > 0.35 ? clamp(-dx * 3.4, -15, 15) : 0;
+      swingAngle = (prev.swingAngle || 0) * 0.74 + targetSwing * 0.26;
     }
 
     const prevRx = prev.rotateX ?? 0;
@@ -1420,16 +1477,33 @@ export function smoothAnchors(prevAnchors, nextAnchors) {
     const prevRy = prev.rotateY ?? 0;
     const nextRy = next.rotateY ?? 0;
 
+    let smoothedAmbient = next.ambientLight || null;
+    if (prev.ambientLight && next.ambientLight) {
+      smoothedAmbient = {
+        brightness:
+          prev.ambientLight.brightness +
+          (next.ambientLight.brightness - prev.ambientLight.brightness) * 0.1,
+        contrast: next.ambientLight.contrast,
+        saturate:
+          prev.ambientLight.saturate +
+          (next.ambientLight.saturate - prev.ambientLight.saturate) * 0.1,
+        shadowOffsetX:
+          prev.ambientLight.shadowOffsetX +
+          (next.ambientLight.shadowOffsetX - prev.ambientLight.shadowOffsetX) * 0.1,
+      };
+    }
+
     return {
       ...next,
       x: prev.x + dx * alpha,
-      y: prev.y + (next.y - prev.y) * alpha,
-      scale: prev.scale + (next.scale - prev.scale) * alpha,
+      y: prev.y + dy * alpha,
+      scale: prev.scale + (next.scale - prev.scale) * scaleAlpha,
       baseRotation,
       swingAngle,
       rotation: baseRotation + swingAngle,
       rotateX: prevRx + (nextRx - prevRx) * rotAlpha,
       rotateY: prevRy + (nextRy - prevRy) * rotAlpha,
+      ambientLight: smoothedAmbient,
     };
   });
 }

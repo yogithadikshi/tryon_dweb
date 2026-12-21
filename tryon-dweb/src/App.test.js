@@ -1569,4 +1569,6 @@ test('multi-person try-on adapts cleanly across faces, distances, head turns, an
   );
   expect(backlit.hairlineMult).toBeGreaterThan(1.32);
   expect(backlit.hairlineMult).toBeLessThan(1.60);
+  expect(backlit.ambientLight.brightness).toBeLessThan(1.0);
+  expect(backlit.ambientLight.brightness).toBeGreaterThan(0.8);
 });
