@@ -20,9 +20,11 @@ const {
   FINGER_OPTIONS,
   computeFaceAnchors,
   computeHandAnchors,
+  computeNecklaceBodyAnchor,
   computePoseWristAnchor,
   computeRing3DPose,
   selectPrimaryFaceLandmarks,
+  selectPrimaryPoseLandmarks,
   smoothRingPose,
 } = mediapipeTryOn;
 
@@ -774,7 +776,7 @@ test('anchors necklace to body shoulders instead of head tilt and handles ear ya
   });
   expect(fullLeftNose.anchors[0].opacity).toBe(1);
 
-  // Maang tikka anchors right at the hair parting (21% faceHeight above forehead landmark 10)
+  // Maang tikka anchors right at the upper-forehead hairline (landmark 10) so pendant sits on forehead, not hair
   const tikkaAnchor = computeFaceAnchors(yawedLeftFace, 'maang-tikka', {
     mediaW: 1280,
     mediaH: 720,
@@ -782,7 +784,8 @@ test('anchors necklace to body shoulders instead of head tilt and handles ear ya
     boxH: 720,
     mirrored: false,
   });
-  expect(tikkaAnchor.anchors[0].y).toBeCloseTo(11.6, 1);
+  expect(tikkaAnchor.anchors[0].y).toBeGreaterThan(20);
+  expect(tikkaAnchor.anchors[0].y).toBeLessThan(24);
 
   // Pose wrist fallback produces bracelet anchor when fingers aren't visible
   const bracelet = computePoseWristAnchor(poseLandmarks, {
@@ -1435,4 +1438,93 @@ test('supports switching nose pin manually between Left and Right nostrils', () 
   });
   expect(sideNose.anchors[0].x).toBeGreaterThan(46);
   expect(sideNose.anchors[0].y).toBeLessThan(rightNose.anchors[0].y);
+});
+
+test('multi-person try-on adapts cleanly across faces, distances, head turns, and screen sizes', () => {
+  const makePerson = ({ cx = 0.5, cy = 0.42, spanX = 0.24, spanY = 0.34, yawShift = 0 } = {}) => {
+    const lm = Array.from({ length: 468 }, () => ({ x: cx, y: cy, z: 0 }));
+    lm[10] = { x: cx, y: cy - spanY * 0.5, z: 0 };
+    lm[151] = { x: cx, y: cy - spanY * 0.36, z: 0 };
+    lm[9] = { x: cx, y: cy - spanY * 0.22, z: 0 };
+    lm[152] = { x: cx, y: cy + spanY * 0.5, z: 0 };
+    lm[33] = { x: cx - spanX * 0.28 + yawShift * 0.3, y: cy - spanY * 0.1, z: 0 };
+    lm[263] = { x: cx + spanX * 0.28 + yawShift * 0.3, y: cy - spanY * 0.1, z: 0 };
+    lm[234] = { x: cx - spanX * 0.5, y: cy, z: 0 };
+    lm[454] = { x: cx + spanX * 0.5, y: cy, z: 0 };
+    lm[177] = { x: cx - spanX * 0.45, y: cy + spanY * 0.22, z: 0 };
+    lm[401] = { x: cx + spanX * 0.45, y: cy + spanY * 0.22, z: 0 };
+    lm[1] = { x: cx + yawShift, y: cy + spanY * 0.08, z: -0.05 };
+    lm[279] = { x: cx + spanX * 0.12 + yawShift, y: cy + spanY * 0.11, z: -0.02 };
+    lm[278] = { x: cx + spanX * 0.1 + yawShift, y: cy + spanY * 0.08, z: -0.02 };
+    lm[49] = { x: cx - spanX * 0.12 + yawShift, y: cy + spanY * 0.11, z: -0.02 };
+    lm[48] = { x: cx - spanX * 0.1 + yawShift, y: cy + spanY * 0.08, z: -0.02 };
+    return lm;
+  };
+
+  // Foreground pose matching foreground face beats a background coworker pose
+  const fgFace = makePerson({ cx: 0.48, spanX: 0.24 });
+  const bgPose = Array.from({ length: 33 }, () => ({ x: 0.85, y: 0.45, visibility: 0.9, presence: 0.9 }));
+  bgPose[0] = { x: 0.85, y: 0.3, visibility: 0.9, presence: 0.9 };
+  bgPose[11] = { x: 0.78, y: 0.55, visibility: 0.9, presence: 0.9 };
+  bgPose[12] = { x: 0.92, y: 0.55, visibility: 0.9, presence: 0.9 };
+  const fgPose = Array.from({ length: 33 }, () => ({ x: 0.48, y: 0.75, visibility: 0.95, presence: 0.95 }));
+  fgPose[0] = { x: 0.48, y: 0.42, visibility: 0.95, presence: 0.95 };
+  fgPose[11] = { x: 0.28, y: 0.79, visibility: 0.95, presence: 0.95 };
+  fgPose[12] = { x: 0.68, y: 0.79, visibility: 0.95, presence: 0.95 };
+  expect(selectPrimaryPoseLandmarks([bgPose, fgPose], fgFace)).toBe(fgPose);
+
+  // Necklace sits anatomically on the collarbone between chin (59%) and shoulders (79%) rather than dropping to shoulder line
+  const collar = computeNecklaceBodyAnchor(fgPose, {
+    faceLandmarks: fgFace,
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+    category: 'Necklace',
+  });
+  expect(collar.anchors[0].x).toBeGreaterThan(47);
+  expect(collar.anchors[0].x).toBeLessThan(49);
+  expect(collar.anchors[0].y).toBeGreaterThan(75);
+  expect(collar.anchors[0].y).toBeLessThan(84);
+
+  // Maang Tikka stays anchored at the upper forehead hairline (~25%), never flying off above landmark 10
+  const tikka = computeFaceAnchors(fgFace, 'maang-tikka', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  expect(tikka.anchors[0].y).toBeGreaterThan(23);
+  expect(tikka.anchors[0].y).toBeLessThan(30);
+
+  // Narrow mobile viewport (375px) scales down proportionally with face pixel size compared to desktop (845px)
+  const earDesktop = computeFaceAnchors(fgFace, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  const earMobile = computeFaceAnchors(fgFace, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 375,
+    boxH: 340,
+    mirrored: false,
+  });
+  expect(earMobile.anchors[0].scale).toBeLessThan(earDesktop.anchors[0].scale * 0.65);
+
+  // Subtle ~12deg turn hides the occluded far-side ear so it never sticks onto the cheek
+  const turnedGirl = makePerson({ cx: 0.5, spanX: 0.24, yawShift: -0.05 });
+  const turnedEars = computeFaceAnchors(turnedGirl, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  expect(turnedEars.anchors[0].opacity).toBe(0);
+  expect(turnedEars.anchors[1].opacity).toBe(1);
 });

@@ -147,17 +147,17 @@ export async function getPoseLandmarker(runningMode = 'VIDEO') {
         delegate: 'GPU',
       },
       runningMode,
-      numPoses: 1,
-      minPoseDetectionConfidence: 0.45,
-      minPosePresenceConfidence: 0.45,
-      minTrackingConfidence: 0.45,
+      numPoses: 2,
+      minPoseDetectionConfidence: 0.35,
+      minPosePresenceConfidence: 0.35,
+      minTrackingConfidence: 0.35,
     }).catch(() =>
       PoseLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: POSE_MODEL_URL,
         },
         runningMode,
-        numPoses: 1,
+        numPoses: 2,
       })
     );
   }
@@ -217,10 +217,6 @@ function mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored) {
     y: (py / boxH) * 100,
     scaleFactor: renderedW,
   };
-}
-
-function dist(a, b) {
-  return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
 function clamp(value, min, max) {
@@ -363,29 +359,84 @@ export function sampleFingerWidthAndLight(
   }
 }
 
+const REF_STAGE_W = 845;
+
+/**
+ * Picks the pose matching the primary foreground face (or largest foreground torso
+ * when no face landmarks are present) so background people cannot steal necklaces/wrists.
+ */
+export function selectPrimaryPoseLandmarks(poseLandmarksList, primaryFaceLandmarks = null) {
+  if (!Array.isArray(poseLandmarksList) || poseLandmarksList.length === 0) {
+    return null;
+  }
+  if (poseLandmarksList.length === 1 && !primaryFaceLandmarks) {
+    return poseLandmarksList[0];
+  }
+
+  let faceCenter = null;
+  let faceSpanX = 0;
+  if (primaryFaceLandmarks && primaryFaceLandmarks.length >= 455) {
+    const nose = primaryFaceLandmarks[1] || primaryFaceLandmarks[10];
+    if (nose) {
+      faceCenter = { x: nose.x, y: nose.y };
+      faceSpanX = Math.max(
+        0.05,
+        Math.abs((primaryFaceLandmarks[454]?.x ?? nose.x) - (primaryFaceLandmarks[234]?.x ?? nose.x))
+      );
+    }
+  }
+
+  let best = null;
+  let bestScore = -Infinity;
+  for (const pose of poseLandmarksList) {
+    if (!pose || pose.length < 13) continue;
+    const p11 = pose[11];
+    const p12 = pose[12];
+    const poseNose = pose[0];
+    const shoulderSpan =
+      p11 && p12 ? Math.hypot(p12.x - p11.x, p12.y - p11.y) : 0;
+
+    if (faceCenter && poseNose) {
+      const dx = Math.abs(poseNose.x - faceCenter.x);
+      const dy = Math.abs(poseNose.y - faceCenter.y);
+      const alignScore = shoulderSpan - (dx + dy * 0.7) * 2.2;
+      if (dx <= Math.max(0.28, faceSpanX * 1.8) && alignScore > bestScore) {
+        bestScore = alignScore;
+        best = pose;
+      }
+    } else if (shoulderSpan > bestScore) {
+      bestScore = shoulderSpan;
+      best = pose;
+    }
+  }
+
+  return best || (faceCenter ? null : poseLandmarksList[0]);
+}
+
 function isPoseLandmarkVisible(pt) {
   if (!pt) return false;
   const vis = pt.visibility ?? 1;
   const pres = pt.presence ?? 1;
   return (
-    vis >= 0.22 &&
-    pres >= 0.22 &&
-    pt.x >= -0.18 &&
-    pt.x <= 1.18 &&
-    pt.y >= -0.05 &&
-    pt.y <= 1.15
+    vis >= 0.28 &&
+    pres >= 0.28 &&
+    pt.x >= -0.14 &&
+    pt.x <= 1.14 &&
+    pt.y >= -0.04 &&
+    pt.y <= 0.99
   );
 }
 
 /**
- * Computes necklace placement anchored to the user's body/shoulders (PoseLandmarker
- * landmarks 11 & 12) so head tilts, head turns, and chin lifts do not move or
- * rotate the necklace off the collarbone/chest.
+ * Computes collarbone/neck-base necklace placement anchored anatomically between
+ * the lower head (face landmarks) and shoulder line (PoseLandmarker 11 & 12),
+ * in isotropic pixel space so neck proportions stay consistent across all people
+ * and screen sizes without dropping off the chest.
  */
 export function computeNecklaceBodyAnchor(
   poseLandmarks,
   {
-    faceLandmarks: _faceLandmarks = null,
+    faceLandmarks = null,
     mediaW,
     mediaH,
     boxW,
@@ -399,49 +450,69 @@ export function computeNecklaceBodyAnchor(
   const p12 = poseLandmarks[12];
   if (!isPoseLandmarkVisible(p11) || !isPoseLandmarkVisible(p12)) return null;
 
-  const b11 = mapPointToBox(p11, mediaW, mediaH, boxW, boxH, mirrored);
-  const b12 = mapPointToBox(p12, mediaW, mediaH, boxW, boxH, mirrored);
-  const sLeft = b11.x <= b12.x ? b11 : b12;
-  const sRight = b11.x <= b12.x ? b12 : b11;
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
+  const b11 = mapPointToBox(p11, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const b12 = mapPointToBox(p12, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const sLeft = b11.px <= b12.px ? b11 : b12;
+  const sRight = b11.px <= b12.px ? b12 : b11;
 
-  const shoulderWidth = Math.max(10, dist(sLeft, sRight));
-  const shoulderMidX = (sLeft.x + sRight.x) * 0.5;
-  const shoulderMidY = (sLeft.y + sRight.y) * 0.5;
+  const shoulderWidthPx = Math.max(24, Math.hypot(sRight.px - sLeft.px, sRight.py - sLeft.py));
+  const shoulderMidPx = (sLeft.px + sRight.px) * 0.5;
+  const shoulderMidPy = (sLeft.py + sRight.py) * 0.5;
 
   // Body roll & yaw follow shoulders/torso only, never head motion
-  let bodyRoll = (Math.atan2(sRight.y - sLeft.y, sRight.x - sLeft.x) * 180) / Math.PI;
+  let bodyRoll = (Math.atan2(sRight.py - sLeft.py, sRight.px - sLeft.px) * 180) / Math.PI;
   if (bodyRoll > 90) bodyRoll -= 180;
   if (bodyRoll < -90) bodyRoll += 180;
-  bodyRoll = clamp(bodyRoll, -38, 38);
+  bodyRoll = clamp(bodyRoll, -34, 34);
 
   const torsoDz = (p12.z || 0) - (p11.z || 0);
   const bodyYaw = clamp((mirrored ? torsoDz : -torsoDz) * 70, -20, 20);
 
-  // Unit vector perpendicular to shoulder line pointing down the chest
-  const sdx = (sRight.x - sLeft.x) / shoulderWidth;
-  const sdy = (sRight.y - sLeft.y) / shoulderWidth;
+  // Unit vector perpendicular to shoulder line pointing down the chest (pixel space)
+  const sdx = (sRight.px - sLeft.px) / shoulderWidthPx;
+  const sdy = (sRight.py - sLeft.py) / shoulderWidthPx;
   const chestDownX = -sdy;
   const chestDownY = sdx;
 
   const catLower = category.toLowerCase();
   const isLong = catLower.includes('haram') || catLower.includes('dollar');
   const isChoker = catLower.includes('choker');
-  // Focus strictly on the neck/collarbone line between shoulders (11/12);
-  // never couple anchorY/rotation to head or chin landmarks so head motion does not shift the necklace.
-  const chestDropRatio = isLong ? 0.13 : isChoker ? -0.05 : 0.01;
 
-  const anchorX = shoulderMidX + chestDownX * shoulderWidth * chestDropRatio;
-  const anchorY = shoulderMidY + chestDownY * shoulderWidth * chestDropRatio;
+  let anchorPx = shoulderMidPx;
+  let anchorPy = shoulderMidPy;
+  let neckWidthPx = shoulderWidthPx * 0.34;
+
+  // Cross-validate that pose shoulders belong horizontally to the primary foreground face
+  if (faceLandmarks && faceLandmarks.length >= 455) {
+    const fLeftCheek = mapPointToBox(faceLandmarks[234], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+    const fRightCheek = mapPointToBox(faceLandmarks[454], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+    const fWidthPx = Math.max(20, Math.hypot(fRightCheek.px - fLeftCheek.px, fRightCheek.py - fLeftCheek.py));
+    const neckCenterPx = (fLeftCheek.px + fRightCheek.px) * 0.5;
+    if (Math.abs(shoulderMidPx - neckCenterPx) > fWidthPx * 1.45) {
+      return null;
+    }
+  }
+
+  // Keep necklace position/rotation strictly anchored to shoulders/torso (11/12) so head tilts,
+  // nods, and turns never move the necklace. Vertical CSS centering (-68%) lifts the curve cleanly
+  // onto the collarbone notch right above the shoulder line.
+  const chestDropRatio = isLong ? 0.11 : isChoker ? -0.01 : 0.01;
+  anchorPx = shoulderMidPx + chestDownX * shoulderWidthPx * chestDropRatio;
+  anchorPy = shoulderMidPy + chestDownY * shoulderWidthPx * chestDropRatio;
+
+  const neckRefUnit = (neckWidthPx / REF_STAGE_W) * 100;
 
   return {
     trackedLabel: 'Body & Collarbone Active',
     anchors: [
       {
         key: 'necklace',
-        x: clamp(anchorX, 6, 94),
-        y: clamp(anchorY, 10, 94),
-        scale: clamp(shoulderWidth / 46, 0.52, 1.72),
-        neckWidthPct: clamp(shoulderWidth * 0.36, 10, 54),
+        x: clamp((anchorPx / safeBoxW) * 100, 6, 94),
+        y: clamp((anchorPy / safeBoxH) * 100, 10, 92),
+        scale: clamp(neckRefUnit / 20.0, 0.28, 1.75),
+        neckWidthPct: clamp((neckWidthPx / safeBoxW) * 100, 8, 54),
         rotation: bodyRoll,
         rotateX: 18,
         rotateY: bodyYaw,
@@ -469,15 +540,18 @@ export function computePoseWristAnchor(
     .sort((a, b) => (b.wrist.visibility ?? 1) - (a.wrist.visibility ?? 1));
 
   if (visible.length === 0) return null;
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
   const chosen = visible[0];
-  const wrist = mapPointToBox(chosen.wrist, mediaW, mediaH, boxW, boxH, mirrored);
+  const wrist = mapPointToBox(chosen.wrist, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
   const elbow = isPoseLandmarkVisible(chosen.elbow)
-    ? mapPointToBox(chosen.elbow, mediaW, mediaH, boxW, boxH, mirrored)
-    : { x: wrist.x, y: wrist.y + 12 };
+    ? mapPointToBox(chosen.elbow, mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+    : { px: wrist.px, py: wrist.py + safeBoxH * 0.12, x: wrist.x, y: wrist.y + 12 };
 
-  const forearmLen = Math.max(6, dist(elbow, wrist));
+  const forearmLenPx = Math.max(24, Math.hypot(wrist.px - elbow.px, wrist.py - elbow.py));
+  const forearmRefUnit = (forearmLenPx / REF_STAGE_W) * 100;
   const angle =
-    (Math.atan2(wrist.y - elbow.y, wrist.x - elbow.x) * 180) / Math.PI + 90;
+    (Math.atan2(wrist.py - elbow.py, wrist.px - elbow.px) * 180) / Math.PI + 90;
 
   return {
     trackedLabel: 'Body Wrist Landmark Active',
@@ -486,7 +560,7 @@ export function computePoseWristAnchor(
         key: 'bracelet',
         x: clamp(wrist.x, 6, 94),
         y: clamp(wrist.y, 6, 94),
-        scale: clamp(forearmLen / 18, 0.45, 1.55),
+        scale: clamp(forearmRefUnit / 18, 0.28, 1.65),
         rotation: angle,
       },
     ],
@@ -507,7 +581,7 @@ export function computeFaceAnchors(
     noseSide = 'auto',
   } = {}
 ) {
-  // For necklaces, prioritize body/shoulder landmarks so head motion never moves the necklace
+  // For necklaces, prioritize body/shoulder landmarks blended cleanly with face neck midline
   if (zone === 'necklace' && poseLandmarks) {
     const bodyNecklace = computeNecklaceBodyAnchor(poseLandmarks, {
       faceLandmarks: landmarks,
@@ -523,12 +597,19 @@ export function computeFaceAnchors(
 
   if (!landmarks || landmarks.length < 455) return null;
 
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
   const toBox = (idx) =>
-    mapPointToBox(landmarks[idx], mediaW, mediaH, boxW, boxH, mirrored);
+    mapPointToBox(landmarks[idx], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const toPctX = (px) => (px / safeBoxW) * 100;
+  const toPctY = (py) => (py / safeBoxH) * 100;
+  const pxDist = (a, b) => Math.hypot(b.px - a.px, b.py - a.py);
 
   const leftEye = toBox(33);
   const rightEye = toBox(263);
   const forehead = toBox(10);
+  const midForehead = landmarks[151] ? toBox(151) : null;
+  const glabella = landmarks[9] ? toBox(9) : null;
   const noseTip = landmarks[1] ? toBox(1) : toBox(279);
   const chin = toBox(152);
   const leftCheek = toBox(234);
@@ -537,67 +618,63 @@ export function computeFaceAnchors(
   const rightJaw = toBox(401);
   const noseWing = toBox(279);
 
-  const safeBoxW = Math.max(1, boxW || 1280);
-  const safeBoxH = Math.max(1, boxH || 720);
-  const faceWidth = Math.max(8, dist(leftCheek, rightCheek));
-  const faceHeight = Math.max(10, dist(forehead, chin));
-  const faceHeightPx = Math.max(
-    20,
-    Math.hypot(
-      ((chin.x - forehead.x) / 100) * safeBoxW,
-      ((chin.y - forehead.y) / 100) * safeBoxH
-    )
-  );
-  const dx = rightEye.x - leftEye.x;
-  const dy = rightEye.y - leftEye.y;
-  let roll = (Math.atan2(dy, dx) * 180) / Math.PI;
+  // Compute all face geometry in isotropic pixel coordinates so aspect ratios & tilts never skew positions
+  const faceWidthPx = Math.max(24, pxDist(leftCheek, rightCheek));
+  const faceHeightPx = Math.max(30, pxDist(forehead, chin));
+  const dxPx = rightEye.px - leftEye.px;
+  const dyPx = rightEye.py - leftEye.py;
+  let roll = (Math.atan2(dyPx, dxPx) * 180) / Math.PI;
   if (roll > 90) roll -= 180;
   if (roll < -90) roll += 180;
 
-  const axisLen = Math.max(1, dist(forehead, chin));
-  const ux = (chin.x - forehead.x) / axisLen;
-  const uy = (chin.y - forehead.y) / axisLen;
+  const uxPx = (chin.px - forehead.px) / faceHeightPx;
+  const uyPx = (chin.py - forehead.py) / faceHeightPx;
 
   // Estimate horizontal head yaw (-0.52 turned to one side, 0 centered, +0.52 other side) & pitch
-  const faceSpanX = Math.max(4, Math.abs(rightCheek.x - leftCheek.x));
-  const faceMinX = Math.min(leftCheek.x, rightCheek.x);
-  const yawOffset = clamp((noseTip.x - faceMinX) / faceSpanX - 0.5, -0.52, 0.52);
-  const eyeMidY = (leftEye.y + rightEye.y) * 0.5;
-  const pitchOffset = clamp((noseTip.y - eyeMidY) / faceHeight - 0.32, -0.35, 0.35);
+  const faceSpanPx = Math.max(16, Math.abs(rightCheek.px - leftCheek.px));
+  const faceMinPx = Math.min(leftCheek.px, rightCheek.px);
+  const yawOffset = clamp((noseTip.px - faceMinPx) / faceSpanPx - 0.5, -0.52, 0.52);
+  const eyeMidPy = (leftEye.py + rightEye.py) * 0.5;
+  const pitchOffset = clamp((noseTip.py - eyeMidPy) / faceHeightPx - 0.32, -0.35, 0.35);
   const yawDeg = clamp(yawOffset * 52, -28, 28);
   const pitchDeg = clamp(pitchOffset * 28, -12, 12);
 
-  const neutralWidthPct = Math.max(
-    faceWidth,
-    ((faceHeightPx * 0.62) / safeBoxW) * 100
-  );
+  // Pixel-consistent face size reference normalized to REF_STAGE_W (845px) so scaling stays identical
+  // across small/large screens, responsive breakpoints, and near/far webcam distances.
+  const neutralWidthPx = Math.max(faceWidthPx, faceHeightPx * 0.62);
+  const faceScaleUnit = (neutralWidthPx / REF_STAGE_W) * 100;
 
   if (zone === 'earrings') {
-    const earScale = clamp(neutralWidthPct / 38, 0.36, 1.25);
-    const faceCenterX = (leftCheek.x + rightCheek.x) / 2;
-    const leftOutward = leftJaw.x < faceCenterX ? -1 : 1;
-    const rightOutward = rightJaw.x < faceCenterX ? -1 : 1;
+    const earScale = clamp(faceScaleUnit / 38, 0.22, 1.65);
+    const faceCenterPx = (leftCheek.px + rightCheek.px) * 0.5;
+    const leftOutward = leftJaw.px < faceCenterPx ? -1 : 1;
+    const rightOutward = rightJaw.px < faceCenterPx ? -1 : 1;
 
-    // Hide far-side ear when head turns into 3/4 or side profile in 3D
+    // Eye-to-cheek lateral margin shrinks sharply on the far side even during a mild 10deg head turn
+    const leftSideSpan = Math.max(1, Math.abs(leftEye.px - leftCheek.px));
+    const rightSideSpan = Math.max(1, Math.abs(rightEye.px - rightCheek.px));
+    const maxSideSpan = Math.max(leftSideSpan, rightSideSpan);
+
     const leftEarHidden =
-      (leftJaw.x < faceCenterX && yawOffset < -0.2) ||
-      (leftJaw.x > faceCenterX && yawOffset > 0.2);
+      (leftJaw.px < faceCenterPx && yawOffset < -0.17) ||
+      (leftJaw.px > faceCenterPx && yawOffset > 0.17) ||
+      leftSideSpan < maxSideSpan * 0.56;
     const rightEarHidden =
-      (rightJaw.x < faceCenterX && yawOffset < -0.2) ||
-      (rightJaw.x > faceCenterX && yawOffset > 0.2);
+      (rightJaw.px < faceCenterPx && yawOffset < -0.17) ||
+      (rightJaw.px > faceCenterPx && yawOffset > 0.17) ||
+      rightSideSpan < maxSideSpan * 0.56;
 
-    // Anchor horizontal X to the outer cheek/tragus edge (234/454) rather than inward jaw (177/401),
-    // applying symmetric front earlobe offset plus 3D pinna projection on the facing ear when yawed.
-    const yawEarBackPct = (outwardDir) => {
-      const basePct = neutralWidthPct * 0.034;
+    // Anchor horizontal X to the outer cheek/tragus edge (234/454) in pixels so aspect ratio never shifts ears
+    const yawEarBackPx = (outwardDir) => {
+      const basePx = neutralWidthPx * 0.034;
       const absYaw = Math.abs(yawOffset);
-      if (absYaw < 0.02) return basePct;
+      if (absYaw < 0.02) return basePx;
       const isFacingEar = outwardDir * yawOffset < 0;
       if (!isFacingEar) {
-        return basePct * clamp(1 - absYaw / 0.2, 0, 1);
+        return basePx * clamp(1 - absYaw / 0.18, 0, 1);
       }
       const pinnaProjectionPx = faceHeightPx * 0.11 * absYaw;
-      return basePct + (pinnaProjectionPx / safeBoxW) * 100;
+      return basePx + pinnaProjectionPx;
     };
 
     const leftFacing = leftOutward * yawOffset < 0;
@@ -606,13 +683,15 @@ export function computeFaceAnchors(
     const leftAnchor = {
       key: 'ear-left',
       x: clamp(
-        leftCheek.x * 0.85 +
-          leftJaw.x * 0.15 +
-          leftOutward * yawEarBackPct(leftOutward),
+        toPctX(
+          leftCheek.px * 0.85 +
+            leftJaw.px * 0.15 +
+            leftOutward * yawEarBackPx(leftOutward)
+        ),
         2,
         98
       ),
-      y: clamp(leftCheek.y * 0.50 + leftJaw.y * 0.50, 6, 94),
+      y: clamp(toPctY(leftCheek.py * 0.50 + leftJaw.py * 0.50), 6, 94),
       scale: earScale * (leftFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.14,
       rotateX: clamp(pitchDeg * 0.35, -5, 5),
@@ -622,13 +701,15 @@ export function computeFaceAnchors(
     const rightAnchor = {
       key: 'ear-right',
       x: clamp(
-        rightCheek.x * 0.85 +
-          rightJaw.x * 0.15 +
-          rightOutward * yawEarBackPct(rightOutward),
+        toPctX(
+          rightCheek.px * 0.85 +
+            rightJaw.px * 0.15 +
+            rightOutward * yawEarBackPx(rightOutward)
+        ),
         2,
         98
       ),
-      y: clamp(rightCheek.y * 0.50 + rightJaw.y * 0.50, 6, 94),
+      y: clamp(toPctY(rightCheek.py * 0.50 + rightJaw.py * 0.50), 6, 94),
       scale: earScale * (rightFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.14,
       rotateX: clamp(pitchDeg * 0.35, -5, 5),
@@ -646,8 +727,8 @@ export function computeFaceAnchors(
     const creaseA = landmarks[278] ? toBox(278) : null;
     const validCreaseA =
       creaseA &&
-      creaseA.x !== wingA.x &&
-      dist(creaseA, wingA) < faceWidth * 0.22
+      creaseA.px !== wingA.px &&
+      pxDist(creaseA, wingA) < faceWidthPx * 0.22
         ? creaseA
         : null;
 
@@ -655,32 +736,32 @@ export function computeFaceAnchors(
     const rawWingB = landmarks[49] ? toBox(49) : null;
     const hasRealWingB =
       rawWingB &&
-      Math.abs(rawWingB.x - wingA.x) > faceWidth * 0.08 &&
-      dist(rawWingB, noseTip) < faceWidth * 0.45;
+      Math.abs(rawWingB.px - wingA.px) > faceWidthPx * 0.08 &&
+      pxDist(rawWingB, noseTip) < faceWidthPx * 0.45;
     const wingB = hasRealWingB
       ? rawWingB
-      : { x: noseTip.x * 2 - wingA.x, y: wingA.y };
+      : { px: noseTip.px * 2 - wingA.px, py: wingA.py };
 
     const rawCreaseB = landmarks[48] ? toBox(48) : null;
     const validCreaseB =
       hasRealWingB &&
       rawCreaseB &&
-      rawCreaseB.x !== wingB.x &&
-      dist(rawCreaseB, wingB) < faceWidth * 0.22
+      rawCreaseB.px !== wingB.px &&
+      pxDist(rawCreaseB, wingB) < faceWidthPx * 0.22
         ? rawCreaseB
         : validCreaseA
-        ? { x: noseTip.x * 2 - validCreaseA.x, y: validCreaseA.y }
+        ? { px: noseTip.px * 2 - validCreaseA.px, py: validCreaseA.py }
         : null;
 
-    const aIsLeft = wingA.x < noseTip.x;
+    const aIsLeft = wingA.px < noseTip.px;
     const leftWing = aIsLeft ? wingA : wingB;
     const leftCrease = aIsLeft ? validCreaseA : validCreaseB;
     const rightWing = aIsLeft ? wingB : wingA;
     const rightCrease = aIsLeft ? validCreaseB : validCreaseA;
 
     const absYaw = Math.abs(yawOffset);
-    const leftSpan = Math.abs(leftWing.x - noseTip.x);
-    const rightSpan = Math.abs(rightWing.x - noseTip.x);
+    const leftSpan = Math.abs(leftWing.px - noseTip.px);
+    const rightSpan = Math.abs(rightWing.px - noseTip.px);
 
     // Measure canonical reference dome offset from the reference left-side (or larger camera-facing) wing
     const refSide =
@@ -696,28 +777,29 @@ export function computeFaceAnchors(
 
     const sideT = clamp((absYaw - 0.08) / 0.24, 0, 1);
     const sideBlend = sideT * sideT * (3 - 2 * sideT);
-    const tipPull = 0.26 * (1 - sideBlend) + 0.16 * sideBlend;
+    const tipPull = 0.24 * (1 - sideBlend) + 0.15 * sideBlend;
     const remaining = 1 - tipPull;
     const wingWeight = refCrease ? remaining * 0.64 : remaining;
     const creaseWeight = refCrease ? remaining * 0.36 : 0;
 
-    const refX = refCrease
-      ? refWing.x * wingWeight + refCrease.x * creaseWeight + noseTip.x * tipPull
-      : refWing.x * wingWeight + noseTip.x * tipPull;
-    const upLift = faceHeight * (0.02 + sideBlend * 0.006);
-    const refY =
-      (refCrease ? refWing.y * 0.34 + refCrease.y * 0.66 : refWing.y) - upLift;
+    const refPx = refCrease
+      ? refWing.px * wingWeight + refCrease.px * creaseWeight + noseTip.px * tipPull
+      : refWing.px * wingWeight + noseTip.px * tipPull;
+    const upLiftPx = faceHeightPx * (0.011 + sideBlend * 0.008);
+    const refPy =
+      (refCrease ? refWing.py * 0.44 + refCrease.py * 0.56 : refWing.py) - upLiftPx;
 
-    // Decompose reference nostril point along rolled face axes so Right is an exact mirror of Left
+    // Decompose reference nostril point along rolled face axes in isotropic pixels
     const rollRad = (roll * Math.PI) / 180;
     const ex = Math.cos(rollRad);
     const ey = Math.sin(rollRad);
     const nx = -ey;
     const ny = ex;
-    const relX = refX - noseTip.x;
-    const relY = refY - noseTip.y;
-    const refLateralMag = Math.max(2.2, Math.abs(relX * ex + relY * ey));
-    const refDownComp = relX * nx + relY * ny;
+    const relPx = refPx - noseTip.px;
+    const relPy = refPy - noseTip.py;
+    const minLateralPx = faceWidthPx * 0.045;
+    const refLateralMagPx = Math.max(minLateralPx, Math.abs(relPx * ex + relPy * ey));
+    const refDownCompPx = relPx * nx + relPy * ny;
 
     // Choose target side; in 3/4 or side profile automatically use the visible camera-facing nostril dome
     let chosenSide = noseSide;
@@ -732,9 +814,9 @@ export function computeFaceAnchors(
       }
     }
 
-    const signedLateral = chosenSide === 'left' ? -refLateralMag : refLateralMag;
-    const anchorX = noseTip.x + ex * signedLateral + nx * refDownComp;
-    const anchorY = noseTip.y + ey * signedLateral + ny * refDownComp;
+    const signedLateralPx = chosenSide === 'left' ? -refLateralMagPx : refLateralMagPx;
+    const anchorPx = noseTip.px + ex * signedLateralPx + nx * refDownCompPx;
+    const anchorPy = noseTip.py + ey * signedLateralPx + ny * refDownCompPx;
     const resolvedSide = chosenSide;
 
     return {
@@ -742,9 +824,9 @@ export function computeFaceAnchors(
       anchors: [
         {
           key: 'nosepin',
-          x: clamp(anchorX, 6, 94),
-          y: clamp(anchorY, 6, 94),
-          scale: clamp(neutralWidthPct / 50, 0.30, 0.88),
+          x: clamp(toPctX(anchorPx), 6, 94),
+          y: clamp(toPctY(anchorPy), 6, 94),
+          scale: clamp(faceScaleUnit / 50, 0.20, 1.35),
           noseSide: resolvedSide,
           rotation: roll * 0.55,
           rotateX: clamp(pitchDeg * 0.4, -8, 8),
@@ -756,14 +838,32 @@ export function computeFaceAnchors(
   }
 
   if (zone === 'maang-tikka') {
+    // Anchor top hook right at hairline / upper forehead edge using landmarks 10 -> 151/9 so the
+    // pendant sits cleanly on the center forehead across all forehead heights and head tilts
+    // while the chain drapes upward into the hair parting.
+    const hasForeheadMesh =
+      glabella &&
+      glabella.py > forehead.py + faceHeightPx * 0.08 &&
+      pxDist(forehead, glabella) < faceHeightPx * 0.55;
+    let tikkaPx = forehead.px;
+    let tikkaPy = forehead.py;
+    if (hasForeheadMesh && midForehead && midForehead.py > forehead.py) {
+      const foreheadDropPx = pxDist(forehead, midForehead);
+      tikkaPx = forehead.px + uxPx * foreheadDropPx * 0.08;
+      tikkaPy = forehead.py + uyPx * foreheadDropPx * 0.08;
+    } else {
+      tikkaPx = forehead.px - uxPx * faceHeightPx * 0.02;
+      tikkaPy = forehead.py - uyPx * faceHeightPx * 0.02;
+    }
+
     return {
       trackedLabel: 'Forehead Landmark Active',
       anchors: [
         {
           key: 'maang-tikka',
-          x: clamp(forehead.x - ux * faceHeight * 0.21, 6, 94),
-          y: clamp(forehead.y - uy * faceHeight * 0.21, 4, 92),
-          scale: clamp(neutralWidthPct / 34, 0.4, 1.25),
+          x: clamp(toPctX(tikkaPx), 6, 94),
+          y: clamp(toPctY(tikkaPy), 4, 92),
+          scale: clamp(faceScaleUnit / 34, 0.22, 1.50),
           rotation: roll,
           rotateX: clamp(pitchDeg * 0.45, -10, 10),
           rotateY: clamp(yawDeg * 0.85, -26, 26),
@@ -778,17 +878,17 @@ export function computeFaceAnchors(
   const catLower = category.toLowerCase();
   const isLong = catLower.includes('haram') || catLower.includes('dollar');
   const isChoker = catLower.includes('choker');
-  const neckDrop = isLong ? 0.48 : isChoker ? 0.28 : 0.36;
-  const neckCenterX = (leftCheek.x + rightCheek.x) * 0.5;
+  const neckDrop = isLong ? 0.56 : isChoker ? 0.34 : 0.44;
+  const neckCenterPx = (leftCheek.px + rightCheek.px) * 0.5;
   return {
     trackedLabel: 'Neckline Landmark Active',
     anchors: [
       {
         key: 'necklace',
-        x: clamp(neckCenterX, 6, 94),
-        y: clamp(chin.y + faceHeight * neckDrop, 8, 94),
-        scale: clamp(neutralWidthPct / 21.5, 0.55, 1.72),
-        neckWidthPct: clamp(neutralWidthPct * 0.78, 10, 54),
+        x: clamp(toPctX(neckCenterPx), 6, 94),
+        y: clamp(toPctY(chin.py + faceHeightPx * neckDrop), 8, 92),
+        scale: clamp(faceScaleUnit / 22.5, 0.28, 1.75),
+        neckWidthPct: clamp(toPctX(neutralWidthPx * 0.78), 8, 54),
         rotation: 0,
         rotateX: 18,
         rotateY: clamp(yawDeg * 0.55, -18, 18),
@@ -1026,8 +1126,11 @@ export function computeHandAnchors(
 ) {
   if (!landmarks || landmarks.length < 21) return null;
 
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
   const toBox = (idx) =>
-    mapPointToBox(landmarks[idx], mediaW, mediaH, boxW, boxH, mirrored);
+    mapPointToBox(landmarks[idx], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const pxDist = (a, b) => Math.hypot(b.px - a.px, b.py - a.py);
 
   const wrist = toBox(0);
   const indexMcp = toBox(5);
@@ -1037,9 +1140,10 @@ export function computeHandAnchors(
   const pinkyMcp = toBox(17);
 
   if (zone === 'ring') {
-    const knuckleSpan = Math.max(2.5, dist(middleMcp, ringMcp));
-    const fx = ringPip.x - ringMcp.x;
-    const fy = ringPip.y - ringMcp.y;
+    const knuckleSpanPx = Math.max(18, pxDist(middleMcp, ringMcp));
+    const knuckleUnit = (knuckleSpanPx / REF_STAGE_W) * 100;
+    const fx = ringPip.px - ringMcp.px;
+    const fy = ringPip.py - ringMcp.py;
     const angle = (Math.atan2(fy, fx) * 180) / Math.PI + 90;
     return {
       trackedLabel: 'Ring Finger Landmark Active',
@@ -1048,25 +1152,26 @@ export function computeHandAnchors(
           key: 'ring',
           x: clamp(ringMcp.x * 0.56 + ringPip.x * 0.44, 6, 94),
           y: clamp(ringMcp.y * 0.56 + ringPip.y * 0.44, 6, 94),
-          scale: clamp(knuckleSpan / 4.2, 0.35, 1.35),
+          scale: clamp(knuckleUnit / 4.2, 0.25, 1.35),
           rotation: angle,
         },
       ],
     };
   }
 
-  const palmSpan = Math.max(5, dist(indexMcp, pinkyMcp));
-  const wx = middleMcp.x - wrist.x;
-  const wy = middleMcp.y - wrist.y;
-  const angle = (Math.atan2(wy, wx) * 180) / Math.PI + 90;
+  const palmSpanPx = Math.max(28, pxDist(indexMcp, pinkyMcp));
+  const palmUnit = (palmSpanPx / REF_STAGE_W) * 100;
+  const wxPx = middleMcp.px - wrist.px;
+  const wyPx = middleMcp.py - wrist.py;
+  const angle = (Math.atan2(wyPx, wxPx) * 180) / Math.PI + 90;
   return {
     trackedLabel: 'Wrist Landmark Active',
     anchors: [
       {
         key: 'bracelet',
-        x: clamp(wrist.x - wx * 0.14, 6, 94),
-        y: clamp(wrist.y - wy * 0.14, 6, 94),
-        scale: clamp(palmSpan / 10, 0.45, 1.65),
+        x: clamp(((wrist.px - wxPx * 0.14) / safeBoxW) * 100, 6, 94),
+        y: clamp(((wrist.py - wyPx * 0.14) / safeBoxH) * 100, 6, 94),
+        scale: clamp(palmUnit / 10, 0.28, 1.65),
         rotation: angle,
       },
     ],
@@ -1082,8 +1187,9 @@ export function smoothAnchors(prevAnchors, nextAnchors) {
     if (!prev || prev.key !== next.key) return next;
     const dx = next.x - prev.x;
     const movePct = Math.hypot(dx, next.y - prev.y);
-    const alpha = movePct > 1.8 ? 0.88 : movePct > 0.5 ? 0.65 : 0.42;
-    const rotAlpha = Math.min(0.92, alpha + 0.1);
+    // Snap quickly when a new person enters the frame or jumps significantly
+    const alpha = movePct > 8.0 ? 1 : movePct > 1.8 ? 0.88 : movePct > 0.5 ? 0.65 : 0.42;
+    const rotAlpha = movePct > 8.0 ? 1 : Math.min(0.92, alpha + 0.1);
 
     const prevBaseRot = prev.baseRotation ?? prev.rotation ?? 0;
     const nextBaseRot = next.rotation ?? 0;
