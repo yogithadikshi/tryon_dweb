@@ -813,6 +813,8 @@ export default function TryOnStudio({
           singleEarring: zone === 'earrings',
           foldMaangTikka: zone === 'maang-tikka',
           drapeNecklace: zone === 'necklace',
+          fitNosePin: zone === 'nosepin',
+          noseSide: anchor.noseSide || 'right',
           earSide:
             anchor.key === 'ear-left'
               ? 'left'
@@ -841,6 +843,8 @@ export default function TryOnStudio({
             singleEarring: zone === 'earrings',
             foldMaangTikka: zone === 'maang-tikka',
             drapeNecklace: zone === 'necklace',
+            fitNosePin: zone === 'nosepin',
+            noseSide: 'right',
             earSide: zone === 'earrings' ? 'left' : null,
           },
         ];
@@ -864,6 +868,8 @@ export default function TryOnStudio({
         singleEarring: zone === 'earrings' && activeMode !== 'preview',
         foldMaangTikka: zone === 'maang-tikka',
         drapeNecklace: zone === 'necklace',
+        fitNosePin: zone === 'nosepin',
+        noseSide: 'right',
         earSide: zone === 'earrings' && activeMode !== 'preview' ? 'left' : null,
       },
     ];
@@ -1063,6 +1069,8 @@ export default function TryOnStudio({
                 ? ov.scale * 0.72
                 : ov.drapeNecklace
                 ? ov.scale * 0.82
+                : ov.fitNosePin
+                ? ov.scale
                 : ov.scale * 0.85;
               const rx = ov.rotateX || 0;
               const ry = ov.rotateY || 0;
@@ -1103,7 +1111,9 @@ export default function TryOnStudio({
                     } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
                   }}
                   className={`absolute cursor-grab active:cursor-grabbing ${
-                    ov.drapeNecklace ? '' : 'drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]'
+                    ov.drapeNecklace || ov.fitNosePin
+                      ? ''
+                      : 'drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]'
                   } touch-none`}
                   title={`Drag to fine-tune ${ov.piece.name}`}
                 >
@@ -1113,6 +1123,8 @@ export default function TryOnStudio({
                     earSide={ov.earSide}
                     foldMaangTikka={ov.foldMaangTikka}
                     drapeNecklace={ov.drapeNecklace}
+                    fitNosePin={ov.fitNosePin}
+                    noseSide={ov.noseSide}
                     enhanceClarity
                     className={
                       ov.singleEarring
@@ -1121,6 +1133,8 @@ export default function TryOnStudio({
                         ? 'w-16 h-20 sm:w-[74px] sm:h-[86px] pointer-events-none'
                         : ov.drapeNecklace
                         ? 'w-44 sm:w-52 pointer-events-none'
+                        : ov.fitNosePin
+                        ? 'w-6 h-7 sm:w-7 sm:h-8 pointer-events-none'
                         : 'w-44 h-44 sm:w-52 sm:h-52 pointer-events-none'
                     }
                   />

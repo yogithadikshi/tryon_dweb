@@ -641,17 +641,37 @@ export function computeFaceAnchors(
   }
 
   if (zone === 'nosepin') {
+    const rawCrease = landmarks[278] ? toBox(278) : null;
+    const rawOuterAla = landmarks[294] ? toBox(294) : null;
+    const hasCrease =
+      rawCrease &&
+      rawCrease.x !== noseWing.x &&
+      dist(rawCrease, noseWing) < faceWidth * 0.22;
+    const hasOuter =
+      rawOuterAla &&
+      rawOuterAla.x !== noseWing.x &&
+      dist(rawOuterAla, noseWing) < faceWidth * 0.22;
+
+    const anchorX = hasCrease
+      ? noseWing.x * 0.44 + rawCrease.x * 0.22 + noseTip.x * 0.34
+      : noseWing.x * 0.66 + noseTip.x * 0.34;
+    const anchorY = hasCrease
+      ? noseWing.y * 0.56 + rawCrease.y * 0.26 + noseTip.y * 0.18
+      : noseWing.y * 0.82 + noseTip.y * 0.18;
+    const noseSide = noseWing.x >= noseTip.x ? 'right' : 'left';
+
     return {
       trackedLabel: 'Nose Landmark Active',
       anchors: [
         {
           key: 'nosepin',
-          x: clamp(noseWing.x, 6, 94),
-          y: clamp(noseWing.y, 6, 94),
-          scale: clamp(neutralWidthPct / 50, 0.32, 1.0),
-          rotation: roll * 0.6,
+          x: clamp(anchorX, 6, 94),
+          y: clamp(anchorY, 6, 94),
+          scale: clamp(neutralWidthPct / 42, 0.34, 1.05),
+          noseSide,
+          rotation: roll * 0.55,
           rotateX: clamp(pitchDeg * 0.4, -8, 8),
-          rotateY: clamp(yawDeg * 0.8, -24, 24),
+          rotateY: clamp(yawDeg * 0.85, -24, 24),
           opacity: 1,
         },
       ],

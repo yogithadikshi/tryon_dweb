@@ -1,3 +1,5 @@
+import { loadCorsImage } from './corsImageLoader';
+
 const drapeCache = new Map();
 
 function clamp(v, min, max) {
@@ -210,13 +212,7 @@ export function drapeNecklaceImage(imageUrl) {
     return drapeCache.get(imageUrl);
   }
 
-  const promise = new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = imageUrl;
-  })
+  const promise = loadCorsImage(imageUrl)
     .then((img) => {
       if (!img) {
         drapeCache.delete(imageUrl);
@@ -333,9 +329,9 @@ export function drapeNecklaceImage(imageUrl) {
           const v = (dy - padY) / Math.max(1, trimH - 1);
           if (v < -0.04 || v > 1.04) continue;
 
-          // Subtle outward spread on upper pinched arms so tips hug side of neck cleanly
-          const upperBlend = Math.pow(clamp(1 - v / 0.56, 0, 1), 1.35);
-          const sideSpread = 1 + upperBlend * 0.13;
+          // Outward spread on upper pinched arms so flat-lay inward tips open around the left/right edges of the neck
+          const upperBlend = Math.pow(clamp(1 - v / 0.58, 0, 1), 1.25);
+          const sideSpread = 1 + upperBlend * (hasTopCenterClasp ? 0.28 : 0.24);
 
           for (let dx = 0; dx < outW; dx++) {
             const uOut = (dx - (padX + halfTrimW)) / Math.max(1, halfTrimW);
@@ -357,16 +353,17 @@ export function drapeNecklaceImage(imageUrl) {
             if (a < 2) continue;
 
             // Soften & darken top clasp tips along outer sides so they disappear behind the neck;
-            // for closed-loop chains, hide the back-of-the-neck clasp (top-center arch) cleanly.
-            const topZone = 1 - smoothstep(0.0, 0.23, v);
-            const outerArms = smoothstep(0.28, 0.62, absU);
+            // for closed-loop chains, hide the back-of-the-neck upper loop above the side-neck tangent.
+            const topZone = 1 - smoothstep(0.0, 0.24, v);
+            const outerArms = smoothstep(0.26, 0.62, absU);
             let rearNeckWeight = topZone * outerArms;
             if (hasTopCenterClasp) {
-              const claspTopMask = (1 - smoothstep(0.08, 0.22, v)) * (1 - smoothstep(0.32, 0.56, absU));
-              rearNeckWeight = Math.max(rearNeckWeight, claspTopMask * 1.15);
+              const backLoopMask = 1 - smoothstep(0.18, 0.34, v);
+              const innerArchMask = 1 - smoothstep(0.45, 0.78, absU);
+              rearNeckWeight = Math.max(rearNeckWeight, backLoopMask * Math.max(0.75, innerArchMask) * 1.25);
             }
-            const alphaMult = clamp(1 - rearNeckWeight * 0.88, 0, 1);
-            const shadeMult = clamp(1 - rearNeckWeight * 0.24, 0.72, 1);
+            const alphaMult = clamp(1 - rearNeckWeight * 0.9, 0, 1);
+            const shadeMult = clamp(1 - rearNeckWeight * 0.26, 0.7, 1);
 
             const oOff = (dy * outW + dx) * 4;
             oData[oOff] = Math.round(clamp(r * shadeMult, 0, 255));

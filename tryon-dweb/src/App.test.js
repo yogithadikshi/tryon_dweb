@@ -13,6 +13,7 @@ import * as earringImageService from './services/earringImageService';
 import * as maangTikkaService from './services/maangTikkaService';
 import * as mediapipeTryOn from './services/mediapipeTryOn';
 import { analyzeNecklaceGeometry } from './services/necklaceDrapeService';
+import { classifyNosePinShape, detectNoseStudFrontBounds } from './services/nosePinService';
 import { analyzeRingProductAsset } from './services/ringAssetAnalyzer';
 
 const {
@@ -1306,4 +1307,48 @@ test('analyzeNecklaceGeometry measures inner collar U-opening and collar level a
   }));
   const solidGeo = analyzeNecklaceGeometry(solidRows, width, height);
   expect(solidGeo.innerOpeningRatio).toBeCloseTo(0.56, 2);
+});
+
+test('classifyNosePinShape separates horizontal nose hoops from solid studs', () => {
+  const hoop = classifyNosePinShape(180, 95, 0.08);
+  expect(hoop.isHoop).toBe(true);
+  expect(hoop.needsVerticalRotate).toBe(true);
+
+  const stud = classifyNosePinShape(110, 130, 0.72);
+  expect(stud.isHoop).toBe(false);
+  expect(stud.needsVerticalRotate).toBe(false);
+});
+
+test('detectNoseStudFrontBounds keeps only the front jewel portion when stem and back screw exist', () => {
+  // Left front jewel (cols 0..49, tall) + middle pin stem (cols 50..69, thin) + right screw back (cols 70..99)
+  const leftFrontCols = Array.from({ length: 100 }, (_, x) => {
+    if (x < 50) return 80;
+    if (x < 70) return 18;
+    return 56;
+  });
+  const leftResult = detectNoseStudFrontBounds(leftFrontCols, 100, 80, {
+    leftDetailScore: 0.35,
+    rightDetailScore: 0.04,
+  });
+  expect(leftResult.hasBackPiece).toBe(true);
+  expect(leftResult.frontSide).toBe('left');
+  expect(leftResult.cutEndX).toBeLessThanOrEqual(52);
+
+  // Opposite orientation: left screw back (cols 0..29) + stem (cols 30..45) + right floral front (cols 46..99)
+  const rightFrontCols = Array.from({ length: 100 }, (_, x) => {
+    if (x < 30) return 52;
+    if (x < 46) return 18;
+    return 82;
+  });
+  const rightResult = detectNoseStudFrontBounds(rightFrontCols, 100, 82, {
+    leftDetailScore: 0.03,
+    rightDetailScore: 0.4,
+  });
+  expect(rightResult.hasBackPiece).toBe(true);
+  expect(rightResult.frontSide).toBe('right');
+  expect(rightResult.cutStartX).toBeGreaterThanOrEqual(44);
+
+  // Symmetric front-only stud remains intact
+  const symCols = Array.from({ length: 80 }, () => 78);
+  expect(detectNoseStudFrontBounds(symCols, 80, 78).hasBackPiece).toBe(false);
 });
