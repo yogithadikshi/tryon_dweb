@@ -26,6 +26,7 @@ let currentHandMode = null;
 let currentPoseMode = null;
 let sampleCanvas = null;
 let sampleCtx = null;
+const hairlineSampleCache = new WeakMap();
 
 async function getVisionModule() {
   if (!visionModulePromise) {
@@ -362,6 +363,166 @@ export function sampleFingerWidthAndLight(
 const REF_STAGE_W = 845;
 
 /**
+ * Samples pixel brightness/color upward along the forehead midline from glabella (9)
+ * past canonical landmark 10 to detect the customer's actual hairline and hair/crown reach
+ * so Maang Tikka pendants stay off the eyebrows and chains flex onto the head for any face shape.
+ */
+export function sampleForeheadHairline(
+  mediaEl,
+  glabellaPt,
+  foreheadPt,
+  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+) {
+  if (!mediaEl || !glabellaPt || !foreheadPt || typeof document === 'undefined') {
+    return null;
+  }
+  const srcW = mediaW || mediaEl.videoWidth || mediaEl.naturalWidth || 0;
+  const srcH = mediaH || mediaEl.videoHeight || mediaEl.naturalHeight || 0;
+  if (!srcW || !srcH || !boxW || !boxH) return null;
+
+  const isVideo = typeof mediaEl.videoWidth === 'number' && mediaEl.videoWidth > 0;
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const cached = hairlineSampleCache.get(mediaEl);
+  if (
+    cached &&
+    cached.boxW === boxW &&
+    cached.boxH === boxH &&
+    (!isVideo || now - cached.ts < 140)
+  ) {
+    return cached.result;
+  }
+
+  try {
+    if (!sampleCanvas) {
+      sampleCanvas = document.createElement('canvas');
+      sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!sampleCtx) return null;
+
+    const targetW = Math.min(280, srcW);
+    const targetH = Math.max(1, Math.round((srcH * targetW) / srcW));
+    if (sampleCanvas.width !== targetW || sampleCanvas.height !== targetH) {
+      sampleCanvas.width = targetW;
+      sampleCanvas.height = targetH;
+    }
+
+    sampleCtx.drawImage(mediaEl, 0, 0, targetW, targetH);
+    const imgData = sampleCtx.getImageData(0, 0, targetW, targetH).data;
+
+    const coverScale = Math.max(boxW / srcW, boxH / srcH);
+    const renderedW = srcW * coverScale;
+    const renderedH = srcH * coverScale;
+    const offsetX = (boxW - renderedW) / 2;
+    const offsetY = (boxH - renderedH) / 2;
+
+    const readAtBoxPx = (bx, by) => {
+      const normX = (bx - offsetX) / renderedW;
+      const normY = (by - offsetY) / renderedH;
+      const rawNormX = mirrored ? 1 - normX : normX;
+      if (rawNormX < 0 || rawNormX > 1 || normY < 0 || normY > 1) return null;
+      const sx = clamp(Math.round(rawNormX * (targetW - 1)), 0, targetW - 1);
+      const sy = clamp(Math.round(normY * (targetH - 1)), 0, targetH - 1);
+      const idx = (sy * targetW + sx) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      return { r, g, b, luma: 0.299 * r + 0.587 * g + 0.114 * b };
+    };
+
+    const upDx = foreheadPt.px - glabellaPt.px;
+    const upDy = foreheadPt.py - glabellaPt.py;
+    const browTo10Px = Math.hypot(upDx, upDy);
+    if (browTo10Px < 8) return null;
+    const ux = upDx / browTo10Px;
+    const uy = upDy / browTo10Px;
+    const pxPerpX = -uy;
+    const pxPerpY = ux;
+
+    // Sample clean skin color around upper-mid forehead (between glabella and landmark 10)
+    const sampleStripRgb = (t) => {
+      const cx = glabellaPt.px + upDx * t;
+      const cy = glabellaPt.py + upDy * t;
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+      let lSum = 0;
+      let n = 0;
+      for (let off = -2; off <= 2; off += 2) {
+        const s = readAtBoxPx(cx + pxPerpX * off, cy + pxPerpY * off);
+        if (s) {
+          rSum += s.r;
+          gSum += s.g;
+          bSum += s.b;
+          lSum += s.luma;
+          n++;
+        }
+      }
+      if (!n) return null;
+      return { r: rSum / n, g: gSum / n, b: bSum / n, luma: lSum / n };
+    };
+
+    const skinA = sampleStripRgb(0.35);
+    const skinB = sampleStripRgb(0.50);
+    const skin = skinB || skinA;
+    if (!skin) return null;
+
+    let hairlineMult = 1.04;
+    let streak = 0;
+    let hairRgb = null;
+    const step = 0.06;
+    for (let t = 0.62; t <= 1.62; t += step) {
+      const s = sampleStripRgb(t);
+      if (!s) break;
+      const lumaDrop = skin.luma - s.luma;
+      const cDiff = Math.hypot(s.r - skin.r, s.g - skin.g, s.b - skin.b);
+      if (lumaDrop > Math.max(20, skin.luma * 0.24) || cDiff > 44) {
+        streak++;
+        if (streak === 2) {
+          hairlineMult = clamp(t - step, 0.82, 1.54);
+          hairRgb = s;
+          break;
+        }
+      } else {
+        streak = 0;
+      }
+    }
+
+    // Measure crown/hair height above the detected hairline before hitting wall/background
+    let crownMult = hairlineMult + 0.72;
+    if (hairRgb) {
+      let bgStreak = 0;
+      for (let t = hairlineMult + 0.14; t <= hairlineMult + 1.35; t += 0.08) {
+        const s = sampleStripRgb(t);
+        if (!s) {
+          crownMult = Math.max(hairlineMult + 0.35, t - 0.08);
+          break;
+        }
+        const hairDiff = Math.hypot(s.r - hairRgb.r, s.g - hairRgb.g, s.b - hairRgb.b);
+        const lumaJump = s.luma - hairRgb.luma;
+        if (lumaJump > 28 && hairDiff > 45) {
+          bgStreak++;
+          if (bgStreak === 2) {
+            crownMult = Math.max(hairlineMult + 0.32, t - 0.16);
+            break;
+          }
+        } else {
+          bgStreak = 0;
+        }
+      }
+    }
+
+    const result = {
+      hairlineMult,
+      crownSpanMult: clamp(crownMult - hairlineMult, 0.38, 1.15),
+    };
+    hairlineSampleCache.set(mediaEl, { boxW, boxH, ts: now, result });
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Picks the pose matching the primary foreground face (or largest foreground torso
  * when no face landmarks are present) so background people cannot steal necklaces/wrists.
  */
@@ -571,6 +732,7 @@ export function computeFaceAnchors(
   landmarks,
   zone,
   {
+    mediaEl = null,
     mediaW,
     mediaH,
     boxW,
@@ -608,7 +770,6 @@ export function computeFaceAnchors(
   const leftEye = toBox(33);
   const rightEye = toBox(263);
   const forehead = toBox(10);
-  const midForehead = landmarks[151] ? toBox(151) : null;
   const glabella = landmarks[9] ? toBox(9) : null;
   const noseTip = landmarks[1] ? toBox(1) : toBox(279);
   const chin = toBox(152);
@@ -838,18 +999,53 @@ export function computeFaceAnchors(
   }
 
   if (zone === 'maang-tikka') {
-    // Anchor top bail of pendant cleanly at the upper forehead just below the hairline (10 -> 151/9)
-    // so the pendant sits on the center forehead while the full chain and loop fix clearly onto the head.
+    // Fit both the forehead pendant (strictly above eyebrows) AND the flexible head chain
+    // (reaching cleanly across the customer's real hairline onto the hair parting/crown)
+    // based on their individual forehead height, face shape, and head pitch.
     const hasForeheadMesh =
       glabella &&
       glabella.py > forehead.py + faceHeightPx * 0.08 &&
       pxDist(forehead, glabella) < faceHeightPx * 0.55;
+
     let tikkaPx = forehead.px;
     let tikkaPy = forehead.py;
-    if (hasForeheadMesh && midForehead && midForehead.py > forehead.py) {
-      const foreheadDropPx = pxDist(forehead, midForehead);
-      tikkaPx = forehead.px + uxPx * foreheadDropPx * 0.22;
-      tikkaPy = forehead.py + uyPx * foreheadDropPx * 0.22;
+    let tikkaScale = clamp(faceScaleUnit / 34, 0.22, 1.50);
+    let chainFlexPct = 104;
+
+    if (hasForeheadMesh) {
+      const browTo10Px = Math.max(14, pxDist(glabella, forehead));
+      const upFromBrowX = (forehead.px - glabella.px) / browTo10Px;
+      const upFromBrowY = (forehead.py - glabella.py) / browTo10Px;
+
+      const sampled = sampleForeheadHairline(mediaEl, glabella, forehead, {
+        mediaW,
+        mediaH,
+        boxW: safeBoxW,
+        boxH: safeBoxH,
+        mirrored,
+      });
+
+      const hairlineMult = sampled?.hairlineMult ?? 1.04;
+      const crownSpanMult = sampled?.crownSpanMult ?? 0.72;
+      const foreheadSpanPx = browTo10Px * hairlineMult;
+      const hairlinePx = glabella.px + upFromBrowX * foreheadSpanPx;
+      const hairlinePy = glabella.py + upFromBrowY * foreheadSpanPx;
+
+      // Keep top bail of pendant just below customer's real hairline (~15% into forehead),
+      // leaving ~20% clear margin above eyebrows (glabella 9) regardless of tall/short forehead shape.
+      const bailDropPx = foreheadSpanPx * 0.15;
+      tikkaPx = hairlinePx - upFromBrowX * bailDropPx;
+      tikkaPy = hairlinePy - upFromBrowY * bailDropPx;
+
+      const widthBasedScale = faceScaleUnit / 35;
+      const foreheadFitScale = foreheadSpanPx / 78;
+      tikkaScale = clamp(widthBasedScale * 0.44 + foreheadFitScale * 0.56, 0.22, 1.50);
+
+      // Compute flexible head chain height so the loop/hook reaches over the hairline onto the crown
+      const pendantH = Math.max(14, 52 * tikkaScale);
+      const crownReachPx = browTo10Px * crownSpanMult * (1 - clamp(pitchOffset * 0.85, -0.32, 0.32));
+      const targetChainPx = bailDropPx + crownReachPx * 0.82;
+      chainFlexPct = Math.round(clamp((targetChainPx / pendantH) * 100, 88, 170));
     } else {
       tikkaPx = forehead.px + uxPx * faceHeightPx * 0.03;
       tikkaPy = forehead.py + uyPx * faceHeightPx * 0.03;
@@ -862,7 +1058,8 @@ export function computeFaceAnchors(
           key: 'maang-tikka',
           x: clamp(toPctX(tikkaPx), 6, 94),
           y: clamp(toPctY(tikkaPy), 4, 92),
-          scale: clamp(faceScaleUnit / 34, 0.22, 1.50),
+          scale: tikkaScale,
+          chainFlexPct,
           rotation: roll,
           rotateX: clamp(pitchDeg * 0.45, -10, 10),
           rotateY: clamp(yawDeg * 0.85, -26, 26),

@@ -21,6 +21,8 @@ export default function JewelleryVisual({
   singleEarring = false,
   earSide = null,
   foldMaangTikka = false,
+  chainFlexPct = null,
+  tikkaPitch = 0,
   drapeNecklace = false,
   fitNosePin = false,
   noseSide = 'right',
@@ -196,10 +198,15 @@ export default function JewelleryVisual({
   }, [enhanceClarity, singleEarring, activeEarringMeta]);
 
   if (foldMaangTikka && resolvedImgUrl) {
+    const flexTilt = Math.round(Math.min(36, Math.max(10, 18 + (tikkaPitch || 0) * 1.1)));
+    const flexScaleY = (0.92 - Math.min(0.12, Math.max(-0.06, (tikkaPitch || 0) * 0.008))).toFixed(2);
     if (tikkaParts) {
-      const chainPct = Math.round(
+      const naturalChainPct = Math.round(
         Math.min(145, Math.max(72, (tikkaParts.chainHeightRatio / tikkaParts.pendantHeightRatio) * 100))
       );
+      const chainPct = chainFlexPct
+        ? Math.round(Math.min(175, Math.max(naturalChainPct, chainFlexPct)))
+        : naturalChainPct;
       return (
         <div className={`${className} relative select-none overflow-visible`}>
           <img
@@ -214,7 +221,7 @@ export default function JewelleryVisual({
               bottom: '86%',
               left: '50%',
               transformOrigin: 'bottom center',
-              transform: 'translateX(-50%) perspective(240px) rotateX(18deg) scaleY(0.92)',
+              transform: `translateX(-50%) perspective(240px) rotateX(${flexTilt}deg) scaleY(${flexScaleY})`,
             }}
             className="absolute object-contain object-bottom pointer-events-none select-none"
           />
@@ -250,7 +257,7 @@ export default function JewelleryVisual({
             left: '50%',
             clipPath: 'inset(0 0 46% 0)',
             transformOrigin: '50% 54%',
-            transform: 'translate(-50%, 46%) perspective(240px) rotateX(18deg) scaleY(0.92)',
+            transform: `translate(-50%, 46%) perspective(240px) rotateX(${flexTilt}deg) scaleY(${flexScaleY})`,
           }}
           className="absolute w-full h-full object-contain pointer-events-none select-none"
         />

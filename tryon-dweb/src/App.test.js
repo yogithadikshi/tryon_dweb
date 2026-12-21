@@ -1528,4 +1528,17 @@ test('multi-person try-on adapts cleanly across faces, distances, head turns, an
   });
   expect(turnedEars.anchors[0].opacity).toBe(0);
   expect(turnedEars.anchors[1].opacity).toBe(1);
+
+  // Shorter forehead shrinks Maang Tikka scale cleanly while preserving flexible head-chain reach
+  const shortForehead = makePerson({ cx: 0.5, spanX: 0.24, spanY: 0.34 });
+  shortForehead[10] = { x: 0.5, y: 0.285, z: 0 };
+  const tikkaShort = computeFaceAnchors(shortForehead, 'maang-tikka', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  expect(tikkaShort.anchors[0].scale).toBeLessThan(tikka.anchors[0].scale);
+  expect(tikkaShort.anchors[0].chainFlexPct).toBeGreaterThanOrEqual(88);
 });

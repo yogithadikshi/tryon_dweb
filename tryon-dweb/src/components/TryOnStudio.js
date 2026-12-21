@@ -463,6 +463,7 @@ export default function TryOnStudio({
                 } else if (faceLm || (zone === 'necklace' && poseLm)) {
                   const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
                   computed = computeFaceAnchors(faceLm, zone, {
+                    mediaEl: video,
                     mediaW: video.videoWidth,
                     mediaH: video.videoHeight,
                     boxW: box.width,
@@ -626,6 +627,7 @@ export default function TryOnStudio({
             } else if (faceLm || (zone === 'necklace' && poseLm)) {
               const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
               computed = computeFaceAnchors(faceLm, zone, {
+                mediaEl: imgEl,
                 mediaW: imgEl.naturalWidth,
                 mediaH: imgEl.naturalHeight,
                 boxW: box.width,
@@ -835,6 +837,7 @@ export default function TryOnStudio({
           opacity: anchor.opacity ?? 1,
           singleEarring: zone === 'earrings',
           foldMaangTikka: zone === 'maang-tikka',
+          chainFlexPct: anchor.chainFlexPct ?? null,
           drapeNecklace: zone === 'necklace',
           fitNosePin: zone === 'nosepin',
           noseSide:
@@ -1147,6 +1150,8 @@ export default function TryOnStudio({
                     singleEarring={ov.singleEarring}
                     earSide={ov.earSide}
                     foldMaangTikka={ov.foldMaangTikka}
+                    chainFlexPct={ov.chainFlexPct}
+                    tikkaPitch={ov.rotateX}
                     drapeNecklace={ov.drapeNecklace}
                     fitNosePin={ov.fitNosePin}
                     noseSide={ov.noseSide}
