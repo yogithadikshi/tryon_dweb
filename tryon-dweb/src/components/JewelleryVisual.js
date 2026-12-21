@@ -5,6 +5,7 @@ import {
   trimTransparentMarginUrl,
 } from '../services/earringImageService';
 import { splitMaangTikkaImage } from '../services/maangTikkaService';
+import { drapeNecklaceImage } from '../services/necklaceDrapeService';
 
 /**
  * Displays a product's SQL Server image (primaryImageUrl first, then any
@@ -19,6 +20,7 @@ export default function JewelleryVisual({
   singleEarring = false,
   earSide = null,
   foldMaangTikka = false,
+  drapeNecklace = false,
   enhanceClarity = false,
   tightCrop = false,
 }) {
@@ -34,6 +36,7 @@ export default function JewelleryVisual({
   const [splitResult, setSplitResult] = useState(null);
   const [isSplitting, setIsSplitting] = useState(false);
   const [tikkaParts, setTikkaParts] = useState(null);
+  const [drapeParts, setDrapeParts] = useState(null);
   const [trimmedUrl, setTrimmedUrl] = useState(null);
   const candidateKey = `${piece?.id ?? ''}|${candidateUrls.join('|')}`;
 
@@ -86,9 +89,28 @@ export default function JewelleryVisual({
 
   useEffect(() => {
     let cancelled = false;
+    setDrapeParts(null);
+
+    if (!drapeNecklace || !activeUrl) {
+      return undefined;
+    }
+
+    drapeNecklaceImage(activeUrl).then((parts) => {
+      if (!cancelled && parts) {
+        setDrapeParts(parts);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUrl, drapeNecklace]);
+
+  useEffect(() => {
+    let cancelled = false;
     setTrimmedUrl(null);
 
-    if (!tightCrop || singleEarring || foldMaangTikka || !activeUrl) {
+    if (!tightCrop || singleEarring || foldMaangTikka || drapeNecklace || !activeUrl) {
       return undefined;
     }
 
@@ -101,7 +123,7 @@ export default function JewelleryVisual({
     return () => {
       cancelled = true;
     };
-  }, [activeUrl, tightCrop, singleEarring, foldMaangTikka]);
+  }, [activeUrl, tightCrop, singleEarring, foldMaangTikka, drapeNecklace]);
 
   const resolvedImgUrl = useMemo(() => {
     if (!activeUrl) return null;
@@ -235,6 +257,36 @@ export default function JewelleryVisual({
 
   if (singleEarring && isSplitting) {
     return <span className={`${className} inline-block pointer-events-none select-none`} aria-hidden="true" />;
+  }
+
+  if (drapeNecklace && drapeParts?.url) {
+    const openingFitScale = Math.min(
+      1.18,
+      Math.max(0.84, 0.6 / Math.max(0.42, drapeParts.innerOpeningRatio || 0.62))
+    );
+    const widthPct = Math.round(openingFitScale * 100);
+    const collarShiftPct = -(drapeParts.collarYRatio - 0.3) * 45;
+    return (
+      <div className={`${className} flex items-start justify-center overflow-visible select-none`}>
+        <img
+          src={drapeParts.url}
+          alt={piece?.name || 'Necklace'}
+          onError={() => {
+            setDrapeParts(null);
+            setFailedCount((prev) => prev + 1);
+          }}
+          draggable={false}
+          style={{
+            ...clarityStyle,
+            width: `${widthPct}%`,
+            height: 'auto',
+            maxWidth: 'none',
+            transform: `translateY(${collarShiftPct.toFixed(1)}%)`,
+          }}
+          className="shrink-0 object-contain select-none pointer-events-none"
+        />
+      </div>
+    );
   }
 
   if (resolvedImgUrl) {

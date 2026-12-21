@@ -428,7 +428,7 @@ export function computeNecklaceBodyAnchor(
   const isChoker = catLower.includes('choker');
   // Focus strictly on the neck/collarbone line between shoulders (11/12);
   // never couple anchorY/rotation to head or chin landmarks so head motion does not shift the necklace.
-  const chestDropRatio = isLong ? 0.16 : isChoker ? -0.02 : 0.05;
+  const chestDropRatio = isLong ? 0.13 : isChoker ? -0.05 : 0.01;
 
   const anchorX = shoulderMidX + chestDownX * shoulderWidth * chestDropRatio;
   const anchorY = shoulderMidY + chestDownY * shoulderWidth * chestDropRatio;
@@ -440,9 +440,10 @@ export function computeNecklaceBodyAnchor(
         key: 'necklace',
         x: clamp(anchorX, 6, 94),
         y: clamp(anchorY, 10, 94),
-        scale: clamp(shoulderWidth / 40, 0.52, 1.85),
+        scale: clamp(shoulderWidth / 46, 0.52, 1.72),
+        neckWidthPct: clamp(shoulderWidth * 0.36, 10, 54),
         rotation: bodyRoll,
-        rotateX: 10,
+        rotateX: 18,
         rotateY: bodyYaw,
       },
     ],
@@ -677,10 +678,10 @@ export function computeFaceAnchors(
 
   // Face-only fallback for necklace when shoulders are outside camera frame:
   // Anchor horizontally to neck-axis midpoint (cheek center) rather than swinging chin tip.
-  const isLong =
-    category.toLowerCase().includes('haram') ||
-    category.toLowerCase().includes('dollar');
-  const neckDrop = isLong ? 0.52 : 0.42;
+  const catLower = category.toLowerCase();
+  const isLong = catLower.includes('haram') || catLower.includes('dollar');
+  const isChoker = catLower.includes('choker');
+  const neckDrop = isLong ? 0.48 : isChoker ? 0.28 : 0.36;
   const neckCenterX = (leftCheek.x + rightCheek.x) * 0.5;
   return {
     trackedLabel: 'Neckline Landmark Active',
@@ -689,9 +690,10 @@ export function computeFaceAnchors(
         key: 'necklace',
         x: clamp(neckCenterX, 6, 94),
         y: clamp(chin.y + faceHeight * neckDrop, 8, 94),
-        scale: clamp(neutralWidthPct / 20, 0.55, 1.85),
+        scale: clamp(neutralWidthPct / 21.5, 0.55, 1.72),
+        neckWidthPct: clamp(neutralWidthPct * 0.78, 10, 54),
         rotation: 0,
-        rotateX: 10,
+        rotateX: 18,
         rotateY: clamp(yawDeg * 0.55, -18, 18),
       },
     ],

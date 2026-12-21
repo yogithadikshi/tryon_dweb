@@ -12,6 +12,7 @@ import TryOnStudio from './components/TryOnStudio';
 import * as earringImageService from './services/earringImageService';
 import * as maangTikkaService from './services/maangTikkaService';
 import * as mediapipeTryOn from './services/mediapipeTryOn';
+import { analyzeNecklaceGeometry } from './services/necklaceDrapeService';
 import { analyzeRingProductAsset } from './services/ringAssetAnalyzer';
 
 const {
@@ -1279,4 +1280,30 @@ test('selectPrimaryFaceLandmarks picks largest foreground face and per-ear dragg
 
   expect(parseFloat(firstEar.style.left)).toBeCloseTo(initialFirstLeft, 2);
   expect(parseFloat(secondEar.style.left)).toBeCloseTo(93, 1);
+});
+
+test('analyzeNecklaceGeometry measures inner collar U-opening and collar level accurately', () => {
+  const height = 100;
+  const width = 100;
+  const rows = Array.from({ length: height }, (_, y) => {
+    if (y < 40) {
+      // Two collar arms separated by a 60px inner neck opening
+      return { minX: 12, maxX: 88, gapWidth: 60 };
+    }
+    return { minX: 18, maxX: 82, gapWidth: 0 };
+  });
+
+  const openGeo = analyzeNecklaceGeometry(rows, width, height);
+  expect(openGeo.innerOpeningRatio).toBeCloseTo(0.6, 2);
+  expect(openGeo.collarYRatio).toBeGreaterThanOrEqual(0.18);
+  expect(openGeo.collarYRatio).toBeLessThanOrEqual(0.26);
+
+  // Dense choker fallback stays bounded when no center gap exists
+  const solidRows = Array.from({ length: height }, () => ({
+    minX: 10,
+    maxX: 90,
+    gapWidth: 0,
+  }));
+  const solidGeo = analyzeNecklaceGeometry(solidRows, width, height);
+  expect(solidGeo.innerOpeningRatio).toBeCloseTo(0.56, 2);
 });

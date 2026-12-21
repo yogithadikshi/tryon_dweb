@@ -812,6 +812,7 @@ export default function TryOnStudio({
           opacity: anchor.opacity ?? 1,
           singleEarring: zone === 'earrings',
           foldMaangTikka: zone === 'maang-tikka',
+          drapeNecklace: zone === 'necklace',
           earSide:
             anchor.key === 'ear-left'
               ? 'left'
@@ -839,6 +840,7 @@ export default function TryOnStudio({
             opacity: 1,
             singleEarring: zone === 'earrings',
             foldMaangTikka: zone === 'maang-tikka',
+            drapeNecklace: zone === 'necklace',
             earSide: zone === 'earrings' ? 'left' : null,
           },
         ];
@@ -861,6 +863,7 @@ export default function TryOnStudio({
         opacity: 1,
         singleEarring: zone === 'earrings' && activeMode !== 'preview',
         foldMaangTikka: zone === 'maang-tikka',
+        drapeNecklace: zone === 'necklace',
         earSide: zone === 'earrings' && activeMode !== 'preview' ? 'left' : null,
       },
     ];
@@ -1058,6 +1061,8 @@ export default function TryOnStudio({
                 ? ov.scale * 0.64
                 : ov.foldMaangTikka
                 ? ov.scale * 0.72
+                : ov.drapeNecklace
+                ? ov.scale * 0.82
                 : ov.scale * 0.85;
               const rx = ov.rotateX || 0;
               const ry = ov.rotateY || 0;
@@ -1084,16 +1089,22 @@ export default function TryOnStudio({
                       ? '50% 9%'
                       : ov.foldMaangTikka
                       ? '50% 0%'
+                      : ov.drapeNecklace
+                      ? '50% 34%'
                       : 'center center',
                     transform: `perspective(560px) ${
                       ov.singleEarring
                         ? 'translate(-50%, -9%)'
                         : ov.foldMaangTikka
                         ? 'translate(-50%, 0%)'
+                        : ov.drapeNecklace
+                        ? 'translate(-50%, -34%)'
                         : 'translate(-50%, -50%)'
                     } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
                   }}
-                  className="absolute cursor-grab active:cursor-grabbing drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)] touch-none"
+                  className={`absolute cursor-grab active:cursor-grabbing ${
+                    ov.drapeNecklace ? '' : 'drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]'
+                  } touch-none`}
                   title={`Drag to fine-tune ${ov.piece.name}`}
                 >
                   <JewelleryVisual
@@ -1101,12 +1112,15 @@ export default function TryOnStudio({
                     singleEarring={ov.singleEarring}
                     earSide={ov.earSide}
                     foldMaangTikka={ov.foldMaangTikka}
+                    drapeNecklace={ov.drapeNecklace}
                     enhanceClarity
                     className={
                       ov.singleEarring
                         ? 'w-20 h-32 sm:w-24 sm:h-36 pointer-events-none'
                         : ov.foldMaangTikka
                         ? 'w-16 h-20 sm:w-[74px] sm:h-[86px] pointer-events-none'
+                        : ov.drapeNecklace
+                        ? 'w-44 sm:w-52 pointer-events-none'
                         : 'w-44 h-44 sm:w-52 sm:h-52 pointer-events-none'
                     }
                   />
