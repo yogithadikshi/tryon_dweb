@@ -1352,3 +1352,70 @@ test('detectNoseStudFrontBounds keeps only the front jewel portion when stem and
   const symCols = Array.from({ length: 80 }, () => 78);
   expect(detectNoseStudFrontBounds(symCols, 80, 78).hasBackPiece).toBe(false);
 });
+
+test('supports switching nose pin manually between Left and Right nostrils', () => {
+  const faceLandmarks = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.5 }));
+  faceLandmarks[10] = { x: 0.5, y: 0.2 };
+  faceLandmarks[152] = { x: 0.5, y: 0.72 };
+  faceLandmarks[33] = { x: 0.4, y: 0.36 };
+  faceLandmarks[263] = { x: 0.6, y: 0.36 };
+  faceLandmarks[234] = { x: 0.32, y: 0.44 };
+  faceLandmarks[454] = { x: 0.68, y: 0.44 };
+  faceLandmarks[1] = { x: 0.5, y: 0.48 };
+  faceLandmarks[279] = { x: 0.55, y: 0.49 };
+  faceLandmarks[278] = { x: 0.54, y: 0.47 };
+  faceLandmarks[49] = { x: 0.45, y: 0.49 };
+  faceLandmarks[48] = { x: 0.46, y: 0.47 };
+
+  const leftNose = computeFaceAnchors(faceLandmarks, 'nosepin', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    noseSide: 'left',
+  });
+  const rightNose = computeFaceAnchors(faceLandmarks, 'nosepin', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    noseSide: 'right',
+  });
+
+  expect(leftNose.anchors[0].noseSide).toBe('left');
+  expect(leftNose.anchors[0].x).toBeLessThan(50);
+  expect(rightNose.anchors[0].noseSide).toBe('right');
+  expect(rightNose.anchors[0].x).toBeGreaterThan(50);
+
+  const nosePin = {
+    id: 5,
+    name: 'Gold Nose Pin',
+    category: 'Nose Pin',
+    itemCode: 'WNP001',
+    tryOnZone: 'nosepin',
+    defaultPos: { x: 52, y: 40, scale: 1 },
+    renderSvg: (c) => <svg data-testid="svg-nosepin" className={c} />,
+  };
+
+  render(
+    <TryOnStudio
+      pieces={[nosePin]}
+      selectedPiece={nosePin}
+      mode="preview"
+      onSelectPiece={jest.fn()}
+    />
+  );
+
+  const leftBtn = screen.getByRole('button', { name: 'Left' });
+  const rightBtn = screen.getByRole('button', { name: 'Right' });
+  expect(leftBtn).toBeInTheDocument();
+  expect(rightBtn).toBeInTheDocument();
+
+  fireEvent.click(leftBtn);
+  expect(leftBtn.className).toContain('gold-shimmer-btn');
+
+  fireEvent.click(rightBtn);
+  expect(rightBtn.className).toContain('gold-shimmer-btn');
+});

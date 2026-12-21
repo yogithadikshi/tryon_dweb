@@ -504,6 +504,7 @@ export function computeFaceAnchors(
     mirrored = false,
     category = '',
     poseLandmarks = null,
+    noseSide = 'auto',
   } = {}
 ) {
   // For necklaces, prioritize body/shoulder landmarks so head motion never moves the necklace
@@ -641,19 +642,81 @@ export function computeFaceAnchors(
   }
 
   if (zone === 'nosepin') {
-    const rawCrease = landmarks[278] ? toBox(278) : null;
-    const hasCrease =
-      rawCrease &&
-      rawCrease.x !== noseWing.x &&
-      dist(rawCrease, noseWing) < faceWidth * 0.22;
+    const wingA = noseWing;
+    const creaseA = landmarks[278] ? toBox(278) : null;
+    const validCreaseA =
+      creaseA &&
+      creaseA.x !== wingA.x &&
+      dist(creaseA, wingA) < faceWidth * 0.22
+        ? creaseA
+        : null;
 
-    const anchorX = hasCrease
-      ? noseWing.x * 0.44 + rawCrease.x * 0.22 + noseTip.x * 0.34
-      : noseWing.x * 0.66 + noseTip.x * 0.34;
-    const anchorY = hasCrease
-      ? noseWing.y * 0.44 + rawCrease.y * 0.56 - faceHeight * 0.018
-      : noseWing.y - faceHeight * 0.018;
-    const noseSide = noseWing.x >= noseTip.x ? 'right' : 'left';
+    // Opposite nostril landmarks (49 = alar wing, 48 = alar crease), falling back to mirrored across noseTip
+    const rawWingB = landmarks[49] ? toBox(49) : null;
+    const hasRealWingB =
+      rawWingB &&
+      Math.abs(rawWingB.x - wingA.x) > faceWidth * 0.08 &&
+      dist(rawWingB, noseTip) < faceWidth * 0.45;
+    const wingB = hasRealWingB
+      ? rawWingB
+      : { x: noseTip.x * 2 - wingA.x, y: wingA.y };
+
+    const rawCreaseB = landmarks[48] ? toBox(48) : null;
+    const validCreaseB =
+      hasRealWingB &&
+      rawCreaseB &&
+      rawCreaseB.x !== wingB.x &&
+      dist(rawCreaseB, wingB) < faceWidth * 0.22
+        ? rawCreaseB
+        : validCreaseA
+        ? { x: noseTip.x * 2 - validCreaseA.x, y: validCreaseA.y }
+        : null;
+
+    const aIsLeft = wingA.x < noseTip.x;
+    const leftWing = aIsLeft ? wingA : wingB;
+    const leftCrease = aIsLeft ? validCreaseA : validCreaseB;
+    const rightWing = aIsLeft ? wingB : wingA;
+    const rightCrease = aIsLeft ? validCreaseB : validCreaseA;
+
+    const absYaw = Math.abs(yawOffset);
+    // In 3/4 or side profile view, auto-select the camera-facing nostril wing (right wing when looking left, left wing when looking right)
+    let chosenSide = noseSide;
+    if (chosenSide === 'auto') {
+      if (yawOffset < -0.14) chosenSide = 'right';
+      else if (yawOffset > 0.14) chosenSide = 'left';
+      else chosenSide = aIsLeft ? 'left' : 'right';
+    } else if (absYaw > 0.24) {
+      // Prevent pin from floating on the protruding nose tip if user turns extreme profile away from chosen manual side
+      const chosenWingSpan =
+        chosenSide === 'left'
+          ? Math.abs(leftWing.x - noseTip.x)
+          : Math.abs(rightWing.x - noseTip.x);
+      const oppWingSpan =
+        chosenSide === 'left'
+          ? Math.abs(rightWing.x - noseTip.x)
+          : Math.abs(leftWing.x - noseTip.x);
+      if (chosenWingSpan < oppWingSpan * 0.45) {
+        chosenSide = yawOffset < 0 ? 'right' : 'left';
+      }
+    }
+
+    const chosenWing = chosenSide === 'left' ? leftWing : rightWing;
+    const chosenCrease = chosenSide === 'left' ? leftCrease : rightCrease;
+
+    // Reduce inward pull toward noseTip in side-view so pin stays centered on the visible side nostril wing
+    const sideBlend = smoothstepZero(0.1, 0.34, absYaw);
+    const tipPull = 0.26 * (1 - sideBlend) + 0.05 * sideBlend;
+    const wingWeight = 0.50 + 0.20 * sideBlend;
+    const creaseWeight = Math.max(0.16, 1 - wingWeight - tipPull);
+
+    const anchorX = chosenCrease
+      ? chosenWing.x * wingWeight + chosenCrease.x * creaseWeight + noseTip.x * tipPull
+      : chosenWing.x * (1 - tipPull) + noseTip.x * tipPull;
+    // Lift cleanly onto the upper-mid nostril dome (mela)
+    const anchorY = chosenCrease
+      ? chosenWing.y * 0.36 + chosenCrease.y * 0.64 - faceHeight * 0.028
+      : chosenWing.y - faceHeight * 0.028;
+    const resolvedSide = chosenWing.x >= noseTip.x ? 'right' : 'left';
 
     return {
       trackedLabel: 'Nose Landmark Active',
@@ -663,7 +726,7 @@ export function computeFaceAnchors(
           x: clamp(anchorX, 6, 94),
           y: clamp(anchorY, 6, 94),
           scale: clamp(neutralWidthPct / 42, 0.34, 1.05),
-          noseSide,
+          noseSide: resolvedSide,
           rotation: roll * 0.55,
           rotateX: clamp(pitchDeg * 0.4, -8, 8),
           rotateY: clamp(yawDeg * 0.85, -24, 24),

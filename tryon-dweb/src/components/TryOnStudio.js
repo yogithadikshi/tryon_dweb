@@ -68,6 +68,7 @@ export default function TryOnStudio({
   const [pieceAdjustments, setPieceAdjustments] = useState({});
   const [selectedFinger, setSelectedFinger] = useState('ring');
   const [ringView, setRingView] = useState('front');
+  const [selectedNoseSide, setSelectedNoseSide] = useState('auto'); // 'auto' | 'left' | 'right'
   const [trackingStatus, setTrackingStatus] = useState('Standby');
   const [trackedAnchorsByZone, setTrackedAnchorsByZone] = useState({});
   const [ringPose, setRingPose] = useState(null);
@@ -129,6 +130,11 @@ export default function TryOnStudio({
 
   const wornRingPiece = useMemo(
     () => wornPieces.find((p) => getPieceZone(p) === 'ring') || null,
+    [wornPieces]
+  );
+
+  const wornNosePiece = useMemo(
+    () => wornPieces.find((p) => getPieceZone(p) === 'nosepin') || null,
     [wornPieces]
   );
 
@@ -461,6 +467,7 @@ export default function TryOnStudio({
                     mirrored: true,
                     category: zonePiece?.category || '',
                     poseLandmarks: poseLm,
+                    noseSide: selectedNoseSide,
                   });
                 }
 
@@ -526,7 +533,7 @@ export default function TryOnStudio({
       if (rafId) cancelAnimationFrame(rafId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeMode, cameraReady, cameraError, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger]);
+  }, [activeMode, cameraReady, cameraError, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger, selectedNoseSide]);
 
   // MediaPipe static image detection for uploaded portrait or captured snapshot
   useEffect(() => {
@@ -623,6 +630,7 @@ export default function TryOnStudio({
                 mirrored: false,
                 category: zonePiece?.category || '',
                 poseLandmarks: poseLm,
+                noseSide: selectedNoseSide,
               });
             }
             if (computed && computed.anchors?.length) {
@@ -659,7 +667,7 @@ export default function TryOnStudio({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uploadedImage, snapshotUrl, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger]);
+  }, [uploadedImage, snapshotUrl, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger, selectedNoseSide]);
 
   const handleCaptureFrame = () => {
     const video = videoRef.current;
@@ -814,7 +822,9 @@ export default function TryOnStudio({
           foldMaangTikka: zone === 'maang-tikka',
           drapeNecklace: zone === 'necklace',
           fitNosePin: zone === 'nosepin',
-          noseSide: anchor.noseSide || 'right',
+          noseSide:
+            anchor.noseSide ||
+            (selectedNoseSide === 'left' ? 'left' : 'right'),
           earSide:
             anchor.key === 'ear-left'
               ? 'left'
@@ -844,7 +854,7 @@ export default function TryOnStudio({
             foldMaangTikka: zone === 'maang-tikka',
             drapeNecklace: zone === 'necklace',
             fitNosePin: zone === 'nosepin',
-            noseSide: 'right',
+            noseSide: selectedNoseSide === 'left' ? 'left' : 'right',
             earSide: zone === 'earrings' ? 'left' : null,
           },
         ];
@@ -869,7 +879,7 @@ export default function TryOnStudio({
         foldMaangTikka: zone === 'maang-tikka',
         drapeNecklace: zone === 'necklace',
         fitNosePin: zone === 'nosepin',
-        noseSide: 'right',
+        noseSide: selectedNoseSide === 'left' ? 'left' : 'right',
         earSide: zone === 'earrings' && activeMode !== 'preview' ? 'left' : null,
       },
     ];
@@ -1278,6 +1288,47 @@ export default function TryOnStudio({
 
           {/* Fit Controls */}
           <div className="mt-3 rounded-2xl bg-[#091933] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-4 border border-white/10">
+            {wornNosePiece && (
+              <div className="flex flex-wrap items-center justify-between gap-2 w-full pb-3 border-b border-white/10">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 mr-1.5 font-semibold">
+                    Nose Side:
+                  </span>
+                  {[
+                    { id: 'left', label: 'Left' },
+                    { id: 'right', label: 'Right' },
+                  ].map((sideOpt) => {
+                    const activeSide =
+                      selectedNoseSide !== 'auto'
+                        ? selectedNoseSide
+                        : trackedAnchorsByZone.nosepin?.[0]?.noseSide || 'right';
+                    const isActive = activeSide === sideOpt.id;
+                    return (
+                      <button
+                        key={sideOpt.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedNoseSide(sideOpt.id);
+                          smoothedAnchorsByZoneRef.current.nosepin = null;
+                          updatePieceAdj(wornNosePiece.id, {
+                            manualOffset: { x: 0, y: 0 },
+                          });
+                          onSelectPiece?.(wornNosePiece);
+                        }}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
+                          isActive
+                            ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                            : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                        }`}
+                      >
+                        <span className="relative z-10">{sideOpt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {wornRingPiece && (
               <div className="flex flex-wrap items-center justify-between gap-2 w-full pb-3 border-b border-white/10">
                 <div className="flex flex-wrap items-center gap-1.5">
