@@ -438,82 +438,98 @@ export function sampleForeheadHairline(
     const pxPerpX = -uy;
     const pxPerpY = ux;
 
-    // Sample clean skin color around upper-mid forehead (between glabella and landmark 10)
-    const sampleStripRgb = (t) => {
+    // Sample skin & hair luminance across a 3-point forehead strip (-0.14..+0.14 width) so a
+    // center hair parting gap or forehead highlight never causes a false hairline trigger.
+    const halfLateral = clamp(browTo10Px * 0.14, 3, 14);
+    const sampleBand = (t) => {
       const cx = glabellaPt.px + upDx * t;
       const cy = glabellaPt.py + upDy * t;
-      let rSum = 0;
-      let gSum = 0;
-      let bSum = 0;
-      let lSum = 0;
-      let n = 0;
-      for (let off = -2; off <= 2; off += 2) {
+      const pts = [];
+      for (const off of [-halfLateral, 0, halfLateral]) {
         const s = readAtBoxPx(cx + pxPerpX * off, cy + pxPerpY * off);
-        if (s) {
-          rSum += s.r;
-          gSum += s.g;
-          bSum += s.b;
-          lSum += s.luma;
-          n++;
-        }
+        if (s) pts.push(s);
       }
-      if (!n) return null;
-      return { r: rSum / n, g: gSum / n, b: bSum / n, luma: lSum / n };
+      if (!pts.length) return null;
+      pts.sort((a, b) => a.luma - b.luma);
+      const mid = pts[Math.floor(pts.length / 2)];
+      return mid;
     };
 
-    const skinA = sampleStripRgb(0.35);
-    const skinB = sampleStripRgb(0.50);
-    const skin = skinB || skinA;
-    if (!skin) return null;
+    const skinSamples = [0.35, 0.5, 0.65].map(sampleBand).filter(Boolean);
+    if (!skinSamples.length) return null;
+    // Use median-low skin luma on upper forehead so specular forehead glare does not inflate contrast
+    const sortedSkin = [...skinSamples].sort((a, b) => a.luma - b.luma);
+    const skinRef = sortedSkin[Math.floor(sortedSkin.length * 0.4)];
 
-    let hairlineMult = 1.04;
-    let streak = 0;
-    let hairRgb = null;
-    const step = 0.06;
-    for (let t = 0.62; t <= 1.62; t += step) {
-      const s = sampleStripRgb(t);
+    const profile = [];
+    let brightWallStreak = 0;
+    for (let t = 0.62; t <= 2.08; t += 0.05) {
+      const s = sampleBand(t);
       if (!s) break;
-      const lumaDrop = skin.luma - s.luma;
-      const cDiff = Math.hypot(s.r - skin.r, s.g - skin.g, s.b - skin.b);
-      if (lumaDrop > Math.max(20, skin.luma * 0.24) || cDiff > 44) {
-        streak++;
-        if (streak === 2) {
-          hairlineMult = clamp(t - step, 0.82, 1.54);
-          hairRgb = s;
-          break;
-        }
+      // Stop scanning if we hit a bright wall/ceiling above the crown
+      if (t >= 0.95 && s.luma > skinRef.luma + 38) {
+        brightWallStreak++;
+        if (brightWallStreak >= 2) break;
       } else {
-        streak = 0;
+        brightWallStreak = 0;
+      }
+      const skinWarmth = skinRef.r - skinRef.b;
+      const sampleWarmth = s.r - s.b;
+      const lumaDrop = skinRef.luma - s.luma;
+      const warmthDrop = Math.max(0, skinWarmth - sampleWarmth);
+      // Combined score catches dark hair cleanly even when strong window backlighting lifts hair luminance
+      const hairScore = lumaDrop + warmthDrop * 0.75;
+      profile.push({ t, hairScore, ...s });
+    }
+    if (profile.length < 6) return null;
+
+    // Locate the strongest sustained hair band above t >= 0.78
+    let hairPeakIdx = -1;
+    let bestHairScore = -Infinity;
+    for (let i = 1; i < profile.length - 1; i++) {
+      if (profile[i].t < 0.78) continue;
+      const avg3 =
+        (profile[i - 1].hairScore +
+          profile[i].hairScore +
+          profile[i + 1].hairScore) /
+        3;
+      if (avg3 > bestHairScore) {
+        bestHairScore = avg3;
+        hairPeakIdx = i;
       }
     }
 
-    // Measure crown/hair height above the detected hairline before hitting wall/background
-    let crownMult = hairlineMult + 0.72;
-    if (hairRgb) {
-      let bgStreak = 0;
-      for (let t = hairlineMult + 0.14; t <= hairlineMult + 1.35; t += 0.08) {
-        const s = sampleStripRgb(t);
-        if (!s) {
-          crownMult = Math.max(hairlineMult + 0.35, t - 0.08);
-          break;
-        }
-        const hairDiff = Math.hypot(s.r - hairRgb.r, s.g - hairRgb.g, s.b - hairRgb.b);
-        const lumaJump = s.luma - hairRgb.luma;
-        if (lumaJump > 28 && hairDiff > 45) {
-          bgStreak++;
-          if (bgStreak === 2) {
-            crownMult = Math.max(hairlineMult + 0.32, t - 0.16);
+    let hairlineMult = 1.02;
+    if (hairPeakIdx >= 1) {
+      const hairBand = profile[hairPeakIdx];
+      const contrast = skinRef.luma - hairBand.luma;
+      const cDiff = Math.hypot(
+        hairBand.r - skinRef.r,
+        hairBand.g - skinRef.g,
+        hairBand.b - skinRef.b
+      );
+      if (
+        bestHairScore >= 22 ||
+        contrast >= Math.max(18, skinRef.luma * 0.20) ||
+        cDiff >= 38
+      ) {
+        // Walk back down from the hair band to the exact skin-to-hair growth edge (~45% transition)
+        const edgeThresh = Math.max(12, bestHairScore * 0.45);
+        let edgeT = profile[hairPeakIdx].t;
+        for (let i = hairPeakIdx; i >= 0; i--) {
+          if (profile[i].hairScore >= edgeThresh) {
+            edgeT = profile[i].t;
+          } else {
             break;
           }
-        } else {
-          bgStreak = 0;
         }
+        hairlineMult = clamp(edgeT, 0.84, 1.88);
       }
     }
 
     const result = {
       hairlineMult,
-      crownSpanMult: clamp(crownMult - hairlineMult, 0.38, 1.15),
+      crownSpanMult: 0.72,
     };
     hairlineSampleCache.set(mediaEl, { boxW, boxH, ts: now, result });
     return result;
@@ -1025,21 +1041,21 @@ export function computeFaceAnchors(
         mirrored,
       });
 
-      const hairlineMult = sampled?.hairlineMult ?? 1.04;
+      const hairlineMult = sampled?.hairlineMult ?? 1.02;
       const crownSpanMult = sampled?.crownSpanMult ?? 0.72;
       const foreheadSpanPx = browTo10Px * hairlineMult;
       const hairlinePx = glabella.px + upFromBrowX * foreheadSpanPx;
       const hairlinePy = glabella.py + upFromBrowY * foreheadSpanPx;
 
-      // Keep top bail of pendant just below customer's real hairline (~15% into forehead),
-      // leaving ~20% clear margin above eyebrows (glabella 9) regardless of tall/short forehead shape.
-      const bailDropPx = foreheadSpanPx * 0.15;
+      // Seat the pendant's top edge right where the hair starts growing on the forehead (hairline),
+      // and fit pendant height inside ~70% of foreheadSpanPx so it never overlaps eyebrows.
+      const bailDropPx = foreheadSpanPx * 0.03;
       tikkaPx = hairlinePx - upFromBrowX * bailDropPx;
       tikkaPy = hairlinePy - upFromBrowY * bailDropPx;
 
       const widthBasedScale = faceScaleUnit / 35;
-      const foreheadFitScale = foreheadSpanPx / 78;
-      tikkaScale = clamp(widthBasedScale * 0.44 + foreheadFitScale * 0.56, 0.22, 1.50);
+      const foreheadFitScale = foreheadSpanPx / 88;
+      tikkaScale = clamp(widthBasedScale * 0.40 + foreheadFitScale * 0.60, 0.22, 1.45);
 
       // Compute flexible head chain height so the loop/hook reaches over the hairline onto the crown
       const pendantH = Math.max(14, 52 * tikkaScale);

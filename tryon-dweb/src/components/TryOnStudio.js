@@ -837,7 +837,6 @@ export default function TryOnStudio({
           opacity: anchor.opacity ?? 1,
           singleEarring: zone === 'earrings',
           foldMaangTikka: zone === 'maang-tikka',
-          chainFlexPct: anchor.chainFlexPct ?? null,
           drapeNecklace: zone === 'necklace',
           fitNosePin: zone === 'nosepin',
           noseSide:
@@ -1150,8 +1149,6 @@ export default function TryOnStudio({
                     singleEarring={ov.singleEarring}
                     earSide={ov.earSide}
                     foldMaangTikka={ov.foldMaangTikka}
-                    chainFlexPct={ov.chainFlexPct}
-                    tikkaPitch={ov.rotateX}
                     drapeNecklace={ov.drapeNecklace}
                     fitNosePin={ov.fitNosePin}
                     noseSide={ov.noseSide}

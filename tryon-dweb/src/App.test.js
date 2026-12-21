@@ -23,6 +23,7 @@ const {
   computeNecklaceBodyAnchor,
   computePoseWristAnchor,
   computeRing3DPose,
+  sampleForeheadHairline,
   selectPrimaryFaceLandmarks,
   selectPrimaryPoseLandmarks,
   smoothRingPose,
@@ -1020,10 +1021,8 @@ test('detectMaangTikkaSplit finds chain-to-pendant seam and JewelleryVisual fold
   await waitFor(() => {
     const pendantImg = screen.getByAltText('Bridal Maang Tikka');
     expect(pendantImg).toHaveAttribute('src', 'data:image/png;base64,PENDANT');
-    const chainImg = pendantImg.previousSibling;
-    expect(chainImg).toHaveAttribute('src', 'data:image/png;base64,CHAIN');
-    expect(chainImg.style.transform).toContain('rotateX(18deg)');
-    expect(chainImg.style.maskImage || '').toBe('');
+    expect(pendantImg.previousSibling).toBeNull();
+    expect(screen.queryByRole('img', { hidden: true })).toBe(pendantImg);
   });
 });
 
@@ -1541,4 +1540,33 @@ test('multi-person try-on adapts cleanly across faces, distances, head turns, an
   });
   expect(tikkaShort.anchors[0].scale).toBeLessThan(tikka.anchors[0].scale);
   expect(tikkaShort.anchors[0].chainFlexPct).toBeGreaterThanOrEqual(88);
+
+  // Backlit tall forehead (skin RGB 127,111,98 vs backlit hair RGB 89,106,116 below bright wall) detects high hairline (~1.44x)
+  const mockCanvas = document.createElement('canvas');
+  mockCanvas.width = 100;
+  mockCanvas.height = 100;
+  jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+    drawImage: jest.fn(),
+    getImageData: (_x, _y, w, h) => {
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (let py = 0; py < h; py++) {
+        let r = 127; let g = 111; let b = 98; // skin from y=44..99
+        if (py < 24) { r = 247; g = 255; b = 255; } // bright wall at top
+        else if (py < 44) { r = 89; g = 106; b = 116; } // backlit dark hair y=24..43
+        for (let px = 0; px < w; px++) {
+          const idx = (py * w + px) * 4;
+          data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = 255;
+        }
+      }
+      return { data };
+    },
+  }));
+  const backlit = sampleForeheadHairline(
+    mockCanvas,
+    { px: 50, py: 80 }, // glabella
+    { px: 50, py: 55 }, // landmark 10 (browTo10 = 25px, actual hairline at y=44 -> 36px = 1.44x)
+    { mediaW: 100, mediaH: 100, boxW: 100, boxH: 100, mirrored: false }
+  );
+  expect(backlit.hairlineMult).toBeGreaterThan(1.32);
+  expect(backlit.hairlineMult).toBeLessThan(1.60);
 });

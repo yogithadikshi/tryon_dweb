@@ -21,8 +21,6 @@ export default function JewelleryVisual({
   singleEarring = false,
   earSide = null,
   foldMaangTikka = false,
-  chainFlexPct = null,
-  tikkaPitch = 0,
   drapeNecklace = false,
   fitNosePin = false,
   noseSide = 'right',
@@ -41,6 +39,7 @@ export default function JewelleryVisual({
   const [splitResult, setSplitResult] = useState(null);
   const [isSplitting, setIsSplitting] = useState(false);
   const [tikkaParts, setTikkaParts] = useState(null);
+  const [isSplittingTikka, setIsSplittingTikka] = useState(false);
   const [drapeParts, setDrapeParts] = useState(null);
   const [nosePinParts, setNosePinParts] = useState(null);
   const [isPreparingNosePin, setIsPreparingNosePin] = useState(false);
@@ -80,12 +79,17 @@ export default function JewelleryVisual({
     setTikkaParts(null);
 
     if (!foldMaangTikka || !activeUrl) {
+      setIsSplittingTikka(false);
       return undefined;
     }
 
+    setIsSplittingTikka(true);
     splitMaangTikkaImage(activeUrl).then((parts) => {
-      if (!cancelled && parts) {
-        setTikkaParts(parts);
+      if (!cancelled) {
+        if (parts) {
+          setTikkaParts(parts);
+        }
+        setIsSplittingTikka(false);
       }
     });
 
@@ -197,34 +201,14 @@ export default function JewelleryVisual({
     };
   }, [enhanceClarity, singleEarring, activeEarringMeta]);
 
+  if ((singleEarring && isSplitting) || (foldMaangTikka && isSplittingTikka) || (fitNosePin && isPreparingNosePin)) {
+    return <span className={`${className} inline-block pointer-events-none select-none`} aria-hidden="true" />;
+  }
+
   if (foldMaangTikka && resolvedImgUrl) {
-    const flexTilt = Math.round(Math.min(36, Math.max(10, 18 + (tikkaPitch || 0) * 1.1)));
-    const flexScaleY = (0.92 - Math.min(0.12, Math.max(-0.06, (tikkaPitch || 0) * 0.008))).toFixed(2);
     if (tikkaParts) {
-      const naturalChainPct = Math.round(
-        Math.min(145, Math.max(72, (tikkaParts.chainHeightRatio / tikkaParts.pendantHeightRatio) * 100))
-      );
-      const chainPct = chainFlexPct
-        ? Math.round(Math.min(175, Math.max(naturalChainPct, chainFlexPct)))
-        : naturalChainPct;
       return (
-        <div className={`${className} relative select-none overflow-visible`}>
-          <img
-            src={tikkaParts.chainUrl}
-            alt=""
-            aria-hidden="true"
-            draggable={false}
-            style={{
-              ...clarityStyle,
-              height: `${chainPct}%`,
-              width: '100%',
-              bottom: '86%',
-              left: '50%',
-              transformOrigin: 'bottom center',
-              transform: `translateX(-50%) perspective(240px) rotateX(${flexTilt}deg) scaleY(${flexScaleY})`,
-            }}
-            className="absolute object-contain object-bottom pointer-events-none select-none"
-          />
+        <div className={`${className} relative select-none`}>
           <img
             src={tikkaParts.pendantUrl}
             alt={piece?.name || 'Maang Tikka'}
@@ -233,34 +217,16 @@ export default function JewelleryVisual({
               setFailedCount((prev) => prev + 1);
             }}
             draggable={false}
-            style={{
-              ...clarityStyle,
-              transform: 'translateY(6%)',
-            }}
-            className="w-full h-[84%] object-contain object-top select-none"
+            style={clarityStyle}
+            className="w-full h-full object-contain object-top select-none"
           />
         </div>
       );
     }
 
-    // Fallback fold when canvas split is unavailable: show full chain & head loop cleanly
+    // Fallback when canvas split is unavailable: show only lower forehead pendant and hide upper chain
     return (
-      <div className={`${className} relative select-none overflow-visible`}>
-        <img
-          src={resolvedImgUrl}
-          alt=""
-          aria-hidden="true"
-          draggable={false}
-          style={{
-            ...clarityStyle,
-            bottom: '90%',
-            left: '50%',
-            clipPath: 'inset(0 0 46% 0)',
-            transformOrigin: '50% 54%',
-            transform: `translate(-50%, 46%) perspective(240px) rotateX(${flexTilt}deg) scaleY(${flexScaleY})`,
-          }}
-          className="absolute w-full h-full object-contain pointer-events-none select-none"
-        />
+      <div className={`${className} relative select-none`}>
         <img
           src={resolvedImgUrl}
           alt={piece?.name || 'Maang Tikka'}
@@ -277,10 +243,6 @@ export default function JewelleryVisual({
         />
       </div>
     );
-  }
-
-  if ((singleEarring && isSplitting) || (fitNosePin && isPreparingNosePin)) {
-    return <span className={`${className} inline-block pointer-events-none select-none`} aria-hidden="true" />;
   }
 
   if (drapeNecklace && drapeParts?.url) {
@@ -362,6 +324,17 @@ export default function JewelleryVisual({
 
   if (singleEarring && piece?.renderSingleEarringSvg) {
     return piece.renderSingleEarringSvg(className);
+  }
+
+  if (foldMaangTikka && piece?.renderSvg) {
+    return (
+      <span
+        className="inline-block pointer-events-none select-none"
+        style={{ clipPath: 'inset(48% 0 0 0)' }}
+      >
+        {piece.renderSvg(className)}
+      </span>
+    );
   }
 
   return piece?.renderSvg ? piece.renderSvg(className) : null;
