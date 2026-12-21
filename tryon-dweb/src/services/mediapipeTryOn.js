@@ -679,48 +679,63 @@ export function computeFaceAnchors(
     const rightCrease = aIsLeft ? validCreaseB : validCreaseA;
 
     const absYaw = Math.abs(yawOffset);
-    // In 3/4 or side profile view, auto-select the camera-facing nostril wing (right wing when looking left, left wing when looking right)
+    const leftSpan = Math.abs(leftWing.x - noseTip.x);
+    const rightSpan = Math.abs(rightWing.x - noseTip.x);
+
+    // Measure canonical reference dome offset from the reference left-side (or larger camera-facing) wing
+    const refSide =
+      absYaw >= 0.14
+        ? yawOffset < 0
+          ? 'right'
+          : 'left'
+        : leftSpan >= rightSpan * 0.85
+        ? 'left'
+        : 'right';
+    const refWing = refSide === 'left' ? leftWing : rightWing;
+    const refCrease = refSide === 'left' ? leftCrease : rightCrease;
+
+    const sideT = clamp((absYaw - 0.08) / 0.24, 0, 1);
+    const sideBlend = sideT * sideT * (3 - 2 * sideT);
+    const tipPull = 0.26 * (1 - sideBlend) + 0.16 * sideBlend;
+    const remaining = 1 - tipPull;
+    const wingWeight = refCrease ? remaining * 0.64 : remaining;
+    const creaseWeight = refCrease ? remaining * 0.36 : 0;
+
+    const refX = refCrease
+      ? refWing.x * wingWeight + refCrease.x * creaseWeight + noseTip.x * tipPull
+      : refWing.x * wingWeight + noseTip.x * tipPull;
+    const upLift = faceHeight * (0.02 + sideBlend * 0.006);
+    const refY =
+      (refCrease ? refWing.y * 0.34 + refCrease.y * 0.66 : refWing.y) - upLift;
+
+    // Decompose reference nostril point along rolled face axes so Right is an exact mirror of Left
+    const rollRad = (roll * Math.PI) / 180;
+    const ex = Math.cos(rollRad);
+    const ey = Math.sin(rollRad);
+    const nx = -ey;
+    const ny = ex;
+    const relX = refX - noseTip.x;
+    const relY = refY - noseTip.y;
+    const refLateralMag = Math.max(2.2, Math.abs(relX * ex + relY * ey));
+    const refDownComp = relX * nx + relY * ny;
+
+    // Choose target side; in 3/4 or side profile automatically use the visible camera-facing nostril dome
     let chosenSide = noseSide;
     if (chosenSide === 'auto') {
-      if (yawOffset < -0.14) chosenSide = 'right';
-      else if (yawOffset > 0.14) chosenSide = 'left';
+      if (absYaw >= 0.14) chosenSide = yawOffset < 0 ? 'right' : 'left';
       else chosenSide = aIsLeft ? 'left' : 'right';
-    } else if (absYaw > 0.16) {
-      // Prevent pin from sitting on the protruding nose tip when head turns into a 3/4 or side profile
-      const chosenWingSpan =
-        chosenSide === 'left'
-          ? Math.abs(leftWing.x - noseTip.x)
-          : Math.abs(rightWing.x - noseTip.x);
-      const oppWingSpan =
-        chosenSide === 'left'
-          ? Math.abs(rightWing.x - noseTip.x)
-          : Math.abs(leftWing.x - noseTip.x);
-      if (chosenWingSpan < oppWingSpan * 0.55) {
+    } else if (absYaw >= 0.14) {
+      const chosenSpan = chosenSide === 'left' ? leftSpan : rightSpan;
+      const oppSpan = chosenSide === 'left' ? rightSpan : leftSpan;
+      if (chosenSpan < oppSpan * 0.65) {
         chosenSide = yawOffset < 0 ? 'right' : 'left';
       }
     }
 
-    const chosenWing = chosenSide === 'left' ? leftWing : rightWing;
-    const chosenCrease = chosenSide === 'left' ? leftCrease : rightCrease;
-
-    // Reduce inward pull toward noseTip in side view and shift back onto the visible nostril dome (away from nose tip)
-    const sideT = clamp((absYaw - 0.08) / 0.24, 0, 1);
-    const sideBlend = sideT * sideT * (3 - 2 * sideT);
-    const tipPull = 0.25 * (1 - sideBlend);
-    const wingWeight = 0.50 + 0.22 * sideBlend;
-    const creaseWeight = Math.max(0.18, 1 - wingWeight - tipPull);
-    const sideBackShift = -yawOffset * faceWidth * 0.14;
-
-    const anchorX =
-      (chosenCrease
-        ? chosenWing.x * wingWeight + chosenCrease.x * creaseWeight + noseTip.x * tipPull
-        : chosenWing.x * (1 - tipPull) + noseTip.x * tipPull) + sideBackShift;
-    // Lift cleanly onto the upper-mid nostril dome (mela), slightly higher in side profile
-    const upLift = faceHeight * (0.036 + sideBlend * 0.016);
-    const anchorY =
-      (chosenCrease ? chosenWing.y * 0.34 + chosenCrease.y * 0.66 : chosenWing.y) -
-      upLift;
-    const resolvedSide = chosenWing.x >= noseTip.x ? 'right' : 'left';
+    const signedLateral = chosenSide === 'left' ? -refLateralMag : refLateralMag;
+    const anchorX = noseTip.x + ex * signedLateral + nx * refDownComp;
+    const anchorY = noseTip.y + ey * signedLateral + ny * refDownComp;
+    const resolvedSide = chosenSide;
 
     return {
       trackedLabel: 'Nose Landmark Active',

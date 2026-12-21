@@ -318,12 +318,12 @@ export default function JewelleryVisual({
 
   if (fitNosePin && nosePinParts?.url) {
     const isHoop = Boolean(nosePinParts.isHoop);
-    const hoopShiftX = noseSide === 'left' ? '-8%' : '8%';
+    const hoopShiftX = noseSide === 'left' ? '6%' : '-6%';
     const noseClarityStyle = {
       ...clarityStyle,
       filter: 'brightness(1.06) contrast(1.16) saturate(1.15)',
       transform: isHoop
-        ? `translate(${hoopShiftX}, 28%) scale(1.18)`
+        ? `translate(${hoopShiftX}, 16%) scale(1.08)`
         : 'scale(0.84)',
     };
     return (
