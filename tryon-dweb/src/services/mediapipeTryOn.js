@@ -744,7 +744,7 @@ export function computeFaceAnchors(
           key: 'nosepin',
           x: clamp(anchorX, 6, 94),
           y: clamp(anchorY, 6, 94),
-          scale: clamp(neutralWidthPct / 38, 0.38, 1.12),
+          scale: clamp(neutralWidthPct / 50, 0.30, 0.88),
           noseSide: resolvedSide,
           rotation: roll * 0.55,
           rotateX: clamp(pitchDeg * 0.4, -8, 8),

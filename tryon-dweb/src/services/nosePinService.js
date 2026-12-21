@@ -459,8 +459,8 @@ export function prepareNosePinImage(imageUrl, noseSide = 'right') {
           const rad = (rotDeg * Math.PI) / 180;
           const cos = Math.abs(Math.cos(rad));
           const sin = Math.abs(Math.sin(rad));
-          // Gently un-compress perspective-flat ring photos so the vertical C-arc keeps natural hoop depth
-          const depthSpread = shape.aspect > 1.45 ? Math.min(1.28, 0.92 + (shape.aspect - 1.4) * 0.42) : 1;
+          // Gently un-compress perspective-flat ring photos so the vertical C-arc & diamond row show clearly
+          const depthSpread = shape.aspect > 1.35 ? Math.min(1.36, 1.0 + (shape.aspect - 1.35) * 0.48) : 1;
           const rawRw = Math.ceil(trimW * cos + trimH * sin);
           const rw = Math.ceil(rawRw * depthSpread) + 12;
           const rh = Math.ceil(trimW * sin + trimH * cos) + 12;
