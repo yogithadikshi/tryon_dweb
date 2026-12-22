@@ -42,7 +42,6 @@ export default function App() {
   const [subcategoriesByAudience, setSubcategoriesByAudience] = useState(null);
   const [metalOptions, setMetalOptions] = useState([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
-  const [apiConnected, setApiConnected] = useState(false);
   const [apiError, setApiError] = useState('');
 
   const [selectedPiece, setSelectedPiece] = useState(null);
@@ -129,9 +128,7 @@ export default function App() {
         .filter((m) => m.isActive)
         .map((m) => m.metalName);
       setMetalOptions(activeMetals);
-      setApiConnected(true);
     } catch (err) {
-      setApiConnected(false);
       setApiError(
         err?.message ||
           `Unable to reach TryonBackend API at ${API_BASE_URL}.`
@@ -358,20 +355,6 @@ export default function App() {
           />
         )}
       </main>
-
-      <footer className="max-w-[1360px] mx-auto px-5 sm:px-10 py-4 text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
-        <span>DIKSHI Virtual Try-On Studio · MediaPipe Vision</span>
-        <span>
-          Backend API ({API_BASE_URL}):{' '}
-          <strong className={apiConnected ? 'text-emerald-700' : 'text-amber-700'}>
-            {catalogLoading
-              ? 'Loading SQL Catalog...'
-              : apiConnected
-              ? 'Connected (Live SQL Catalog)'
-              : 'Disconnected'}
-          </strong>
-        </span>
-      </footer>
 
       <input
         ref={fileInputRef}

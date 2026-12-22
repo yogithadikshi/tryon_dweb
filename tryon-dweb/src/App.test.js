@@ -191,8 +191,10 @@ test('renders DIKSHI header, shows jewellery collection catalogue on homepage, a
   expect(screen.queryByText(/Step Into the Full-Screen Mirror/i)).not.toBeInTheDocument();
 
   await waitFor(() => {
-    expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
   });
+  expect(screen.queryByText(/Backend API \(http:\/\/localhost:5143\)/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Connected \(Live SQL Catalog\)/i)).not.toBeInTheDocument();
 
   expect(fetchSpy).toHaveBeenCalledWith(
     'http://localhost:5143/api/products?pageNumber=1&pageSize=100',
@@ -230,7 +232,7 @@ test('switches between Women\'s and Men\'s collections and renders database prod
   render(<App />);
 
   await waitFor(() => {
-    expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
   });
 
   const headerNav = screen.getByRole('navigation', { name: 'Primary' });
@@ -265,7 +267,7 @@ test('filters database jewellery live from header search bar and opens Catalog A
   render(<App />);
 
   await waitFor(() => {
-    expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
   });
 
   const searchButton = screen.getByRole('button', { name: 'Search' });
@@ -373,7 +375,7 @@ test('excludes Waist Chains and Anklet even if returned as inactive or stale map
 
   render(<App />);
   await waitFor(() => {
-    expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
   });
 
   const headerNav = screen.getByRole('navigation', { name: 'Primary' });
@@ -415,7 +417,7 @@ test('shows disconnected state when backend API fails without injecting hardcode
   render(<App />);
 
   await waitFor(() => {
-    expect(screen.getByText('Disconnected')).toBeInTheDocument();
+    expect(screen.getByText(/Backend API Unavailable/i)).toBeInTheDocument();
   });
 
   const headerNav = screen.getByRole('navigation', { name: 'Primary' });
@@ -570,7 +572,7 @@ test('clicking Try On on a homepage product card opens Live Studio with selected
   render(<App />);
 
   await waitFor(() => {
-    expect(screen.getByText(/Connected \(Live SQL Catalog\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Silver Ring')).toBeInTheDocument();
   });
 
   // Find Silver Ring product card on homepage and click its Try On button
