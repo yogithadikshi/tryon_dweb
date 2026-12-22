@@ -1018,3 +1018,530 @@ export async function prepareRingProductTexture(
   const set = await prepareRingTextureSet(piece, { ringView, rawImage });
   return set?.front || null;
 }
+
+/**
+ * Pure pixel analyzer that detects top-down circular/open-circle bracelets (tennis,
+ * Cuban link, bangles) and polarly unwraps them into a flat 360° wrap-around strip.
+ * Returns null for 3/4 perspective oval cuffs so callers can fall back to curved wrap mode.
+ */
+export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
+  if (!srcData || w < 24 || h < 24) return null;
+
+  let minX = w;
+  let maxX = -1;
+  let minY = h;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (srcData[row + x * 4 + 3] > 32) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX <= minX + 16 || maxY <= minY + 16) return null;
+
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+  const aspect = bw / Math.max(1, bh);
+  if (aspect < 0.68 || aspect > 1.45) return null;
+
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  const halfMin = Math.min(bw, bh) * 0.5;
+  const halfMax = Math.max(bw, bh) * 0.5;
+
+  // Verify the middle is actually hollow (distinguishes flat circular bracelets from 3/4 oval cuffs/discs)
+  const innerCheckR = halfMin * 0.42;
+  let checked = 0;
+  let empty = 0;
+  for (let y = Math.floor(cy - innerCheckR); y <= Math.ceil(cy + innerCheckR); y += 2) {
+    if (y < 0 || y >= h) continue;
+    for (let x = Math.floor(cx - innerCheckR); x <= Math.ceil(cx + innerCheckR); x += 2) {
+      if (x < 0 || x >= w) continue;
+      if (Math.hypot(x - cx, y - cy) <= innerCheckR) {
+        checked++;
+        if (srcData[(y * w + x) * 4 + 3] <= 32) empty++;
+      }
+    }
+  }
+  if (checked === 0 || empty / checked < 0.55) return null;
+
+  // Estimate per-angle radial ring bounds around the centroid
+  const angleBins = 120;
+  const rInList = [];
+  const rOutList = [];
+  let maxGapBin = -1;
+  let maxGapRun = 0;
+  let curRun = 0;
+  let curStart = 0;
+
+  const spansByBin = new Array(angleBins).fill(0);
+  const radiiByBin = new Array(angleBins).fill(null);
+
+  for (let b = 0; b < angleBins; b++) {
+    const theta = (b / angleBins) * Math.PI * 2;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    let rIn = -1;
+    let rOut = -1;
+    const rStart = Math.max(4, Math.floor(halfMin * 0.35));
+    const rEnd = Math.ceil(halfMax * 1.15);
+    for (let r = rStart; r <= rEnd; r++) {
+      const sx = Math.round(cx + cosT * r);
+      const sy = Math.round(cy + sinT * r);
+      if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
+      if (srcData[(sy * w + sx) * 4 + 3] > 32) {
+        if (rIn === -1) rIn = r;
+        rOut = r;
+      }
+    }
+    if (rIn !== -1 && rOut >= rIn) {
+      rInList.push(rIn);
+      rOutList.push(rOut);
+      spansByBin[b] = rOut - rIn + 1;
+      radiiByBin[b] = [rIn, rOut];
+      curRun = 0;
+    } else {
+      if (curRun === 0) curStart = b;
+      curRun++;
+      if (curRun > maxGapRun) {
+        maxGapRun = curRun;
+        maxGapBin = (curStart + Math.floor(curRun * 0.5)) % angleBins;
+      }
+    }
+  }
+
+  if (rInList.length < angleBins * 0.35) return null;
+
+  // Locate seam angle (open gap center if open bracelet, otherwise thickest clasp angle)
+  let seamAngleRad = -Math.PI / 2;
+  if (maxGapRun >= 3 && maxGapBin >= 0) {
+    seamAngleRad = (maxGapBin / angleBins) * Math.PI * 2;
+  } else {
+    let bestBin = 0;
+    let bestSpan = -1;
+    for (let b = 0; b < angleBins; b++) {
+      if (spansByBin[b] > bestSpan) {
+        bestSpan = spansByBin[b];
+        bestBin = b;
+      }
+    }
+    seamAngleRad = (bestBin / angleBins) * Math.PI * 2;
+  }
+
+  rInList.sort((a, b) => a - b);
+  rOutList.sort((a, b) => a - b);
+  const p10In = rInList[Math.floor(rInList.length * 0.1)];
+  const p90Out = rOutList[Math.floor(rOutList.length * 0.9)];
+  const padR = Math.max(2, (p90Out - p10In) * 0.18);
+  const minR = Math.max(2, p10In - padR);
+  const maxR = Math.max(minR + 6, p90Out + padR);
+  const bandThick = maxR - minR;
+  const meanR = (minR + maxR) * 0.5;
+  const circumference = 2 * Math.PI * meanR;
+  const stripAspect = Math.max(2.6, Math.min(18, circumference / Math.max(1, bandThick)));
+
+  // Unwrap radially onto outW x outH; seam (clasp/gap) sits at u=0/1 (palm/inner wrist)
+  // so main links/diamonds sit cleanly at u=0.5 (outer dorsal wrist).
+  const out = new Uint8ClampedArray(outW * outH * 4);
+  for (let ox = 0; ox < outW; ox++) {
+    const u = ox / outW;
+    const theta = seamAngleRad + u * Math.PI * 2;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+
+    // Subtle radial recentering along each ray keeps slightly oval bracelets perfectly straight
+    const binIdx = Math.floor(((theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * angleBins) % angleBins;
+    const localBounds = radiiByBin[binIdx];
+    const localMid = localBounds ? (localBounds[0] + localBounds[1]) * 0.5 : meanR;
+    const rayMin = localMid - bandThick * 0.5;
+
+    for (let oy = 0; oy < outH; oy++) {
+      const v = oy / Math.max(1, outH - 1);
+      const r = rayMin + v * bandThick;
+      const sx = cx + cosT * r;
+      const sy = cy + sinT * r;
+      const ix = Math.round(sx);
+      const iy = Math.round(sy);
+      const dIdx = (oy * outW + ox) * 4;
+      if (ix >= 0 && ix < w && iy >= 0 && iy < h) {
+        const sIdx = (iy * w + ix) * 4;
+        out[dIdx] = srcData[sIdx];
+        out[dIdx + 1] = srcData[sIdx + 1];
+        out[dIdx + 2] = srcData[sIdx + 2];
+        out[dIdx + 3] = srcData[sIdx + 3];
+      }
+    }
+  }
+
+  return {
+    data: out,
+    width: outW,
+    height: outH,
+    stripAspect,
+    isOpen: maxGapRun >= 3,
+  };
+}
+
+/**
+ * Detects the horizontal Y row that separates a far upper arch (behind) from the
+ * near-camera bottom band / open-cuff end-caps (front) in a 3/4 bracelet back photo.
+ * Returns null when no far upper arch is present.
+ */
+export function detectBackArcCutY(data, w, h) {
+  if (!data || w < 24 || h < 24) return null;
+  const isFg = (x, y) => data[(y * w + x) * 4 + 3] > 64;
+
+  const x0 = Math.floor(w * 0.32);
+  const x1 = Math.ceil(w * 0.68);
+  const span = Math.max(1, x1 - x0 + 1);
+  let gapCols = 0;
+  let openBottomCols = 0;
+  const gapBottomYs = [];
+
+  for (let x = x0; x <= x1; x++) {
+    let firstFg = -1;
+    let lastFg = -1;
+    for (let y = 0; y < h; y++) {
+      if (isFg(x, y)) {
+        if (firstFg === -1) firstFg = y;
+        lastFg = y;
+      }
+    }
+    if (firstFg === -1) continue;
+
+    let bestGapLen = 0;
+    let bestGapEnd = -1;
+    let gapStart = -1;
+    for (let y = firstFg; y <= lastFg; y++) {
+      if (!isFg(x, y)) {
+        if (gapStart === -1) gapStart = y;
+      } else if (gapStart !== -1) {
+        const len = y - gapStart;
+        if (len > bestGapLen) {
+          bestGapLen = len;
+          bestGapEnd = y - 1;
+        }
+        gapStart = -1;
+      }
+    }
+
+    if (bestGapLen >= Math.max(4, Math.floor(h * 0.10))) {
+      gapCols++;
+      gapBottomYs.push(bestGapEnd);
+    } else if (lastFg < h * 0.56) {
+      openBottomCols++;
+    }
+  }
+
+  if (openBottomCols >= span * 0.22) {
+    let archMaxY = -1;
+    for (let x = x0; x <= x1; x++) {
+      let lastFg = -1;
+      for (let y = 0; y < h; y++) {
+        if (isFg(x, y)) lastFg = y;
+      }
+      if (lastFg !== -1 && lastFg < h * 0.60 && lastFg > archMaxY) {
+        archMaxY = lastFg;
+      }
+    }
+    if (archMaxY > 0 && archMaxY < h * 0.60) {
+      return Math.min(h - 4, archMaxY + 2);
+    }
+  }
+
+  if (gapCols >= span * 0.22) {
+    gapBottomYs.sort((a, b) => a - b);
+    return Math.max(1, Math.min(h - 4, gapBottomYs[Math.floor(gapBottomYs.length * 0.72)]));
+  }
+
+  return null;
+}
+
+/**
+ * Extracts the near-camera bottom band / end-caps from a 3/4 cuff back-side image,
+ * removing the far upper arch while preserving the real open wrist gap and end-caps.
+ */
+function extractBackArcFromCanvas(srcCanvas) {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  const ctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || w < 24 || h < 24) return srcCanvas;
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const cutY = detectBackArcCutY(imgData.data, w, h);
+  if (cutY === null) return srcCanvas;
+
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const octx = out.getContext('2d', { willReadFrequently: true });
+  const copy = new ImageData(new Uint8ClampedArray(imgData.data), w, h);
+
+  // Follow the inner oval top contour downward on the sides so side arms aren't left hanging high
+  const isFg = (x, y) => imgData.data[(y * w + x) * 4 + 3] > 64;
+  for (let x = 0; x < w; x++) {
+    let colCut = cutY;
+    // Find lowest vertical gap ending near or below the arch; strip everything above that gap
+    let firstFg = -1;
+    let lastFg = -1;
+    for (let y = 0; y < h; y++) {
+      if (isFg(x, y)) {
+        if (firstFg === -1) firstFg = y;
+        lastFg = y;
+      }
+    }
+    if (firstFg !== -1) {
+      let gapStart = -1;
+      let localCut = -1;
+      for (let y = firstFg; y <= lastFg; y++) {
+        if (!isFg(x, y)) {
+          if (gapStart === -1) gapStart = y;
+        } else if (gapStart !== -1) {
+          if (y - gapStart >= Math.max(3, Math.floor(h * 0.06))) {
+            localCut = y - 1;
+          }
+          gapStart = -1;
+        }
+      }
+      if (localCut !== -1) {
+        colCut = localCut;
+      } else if (lastFg <= cutY + Math.floor(h * 0.08)) {
+        colCut = lastFg;
+      }
+    }
+    for (let y = 0; y <= colCut && y < h; y++) {
+      copy.data[(y * w + x) * 4 + 3] = 0;
+    }
+  }
+  octx.putImageData(copy, 0, 0);
+
+  // Trim tight alpha margin (keep empty inner gap inside the horizontal span!)
+  let minX = w;
+  let maxX = -1;
+  let minY = h;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (copy.data[(y * w + x) * 4 + 3] > 20) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX <= minX || maxY <= minY) return srcCanvas;
+  const tw = maxX - minX + 1;
+  const th = maxY - minY + 1;
+  const trimmed = document.createElement('canvas');
+  trimmed.width = tw + 4;
+  trimmed.height = th + 4;
+  trimmed.getContext('2d').drawImage(out, minX, minY, tw, th, 2, 2, tw, th);
+  return trimmed;
+}
+
+/**
+ * Levels a curved 3/4 oval bracelet arc (front OR open-cuff back with gap) onto a
+ * flat straight horizontal strip so side edges wrap flush around the wrist with zero
+ * upturned horns, while preserving any real transparent open gap in the middle.
+ */
+function levelBraceletArcStrip(srcCanvas, { isOpenBack = false } = {}) {
+  if (!srcCanvas || typeof document === 'undefined') return null;
+  const w = srcCanvas.width || 0;
+  const h = srcCanvas.height || 0;
+  if (w < 16 || h < 16) return null;
+
+  const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!sctx) return null;
+  const { data } = sctx.getImageData(0, 0, w, h);
+
+  const bounds = new Array(w).fill(null);
+  const allSpans = [];
+  for (let x = 0; x < w; x++) {
+    let topY = h;
+    let botY = -1;
+    for (let y = 0; y < h; y++) {
+      if (data[(y * w + x) * 4 + 3] > 56) {
+        if (y < topY) topY = y;
+        if (y > botY) botY = y;
+      }
+    }
+    if (botY >= topY) {
+      const span = botY - topY + 1;
+      bounds[x] = [topY, botY, span];
+      allSpans.push(span);
+    }
+  }
+  if (allSpans.length === 0) return null;
+  allSpans.sort((a, b) => a - b);
+
+  // Keep outer 14% edges strictly clamped to band height, while preserving exact pixel aspect of
+  // the real woven gold mesh / end-caps without blurring or stretching vertically.
+  const refSpan = allSpans[Math.floor(allSpans.length * (isOpenBack ? 0.52 : 0.45))];
+  const maxColH = Math.max(16, Math.round(refSpan * (isOpenBack ? 1.32 : 1.04)));
+  const edgeMaxColH = Math.max(14, Math.round(refSpan * 0.98));
+
+  const trimX0 = Math.floor(w * (isOpenBack ? 0.08 : 0.10));
+  const trimX1 = Math.ceil(w * (isOpenBack ? 0.92 : 0.90));
+  const outW = Math.max(16, trimX1 - trimX0);
+  const outH = maxColH + 4;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const octx = outCanvas.getContext('2d');
+  if (!octx) return null;
+  octx.imageSmoothingEnabled = true;
+  octx.imageSmoothingQuality = 'high';
+
+  for (let ox = 0; ox < outW; ox++) {
+    const sx = trimX0 + ox;
+    const b = bounds[sx];
+    if (!b) continue; // Keep real open cuff gap 100% transparent!
+    const [topY, botY, span] = b;
+    const u = ox / Math.max(1, outW - 1);
+    const isOuterEdge = u < 0.14 || u > 0.86;
+    const allowedH = isOuterEdge ? edgeMaxColH : maxColH;
+    const copyH = Math.min(span, allowedH);
+    const srcStartY = Math.max(topY, botY - copyH + 1);
+    const dstY = Math.round((outH - copyH) * 0.5);
+    octx.drawImage(srcCanvas, sx, srcStartY, 1, copyH, ox, dstY, 1, copyH);
+  }
+
+  return {
+    canvas: outCanvas,
+    width: outW,
+    height: outH,
+    aspect: outW / Math.max(1, outH),
+  };
+}
+
+/**
+ * Prepares a 3D wrist-wrap texture descriptor for any bracelet product photo:
+ * - Top-down circular/link bracelets (e.g. tennis, Cuban link) are polarly unwrapped into a
+ *   true 360° strip (`mode: 'polar360'`).
+ * - 3/4 oval cuffs/bangles use leveled front + dedicated back-side arc (`mode: 'wrap3d'`)
+ *   so palm side shows the real uploaded back view (e.g. open cuff end-caps & gap).
+ */
+export async function prepareBraceletTextureStrip(
+  piece,
+  { ringView = 'front', rawImage = false } = {}
+) {
+  const imageUrl = piece?.primaryImageUrl || piece?.images?.[0]?.url || null;
+  if (!imageUrl || typeof document === 'undefined') {
+    return null;
+  }
+
+  const backAngleUrl =
+    piece?.images?.length > 1
+      ? piece.images[piece.images.length - 1]?.url || null
+      : null;
+
+  const cacheKey = `bracelet-v4|${imageUrl}|${backAngleUrl || ''}|${rawImage ? 'raw' : ringView}`;
+  if (textureCache.has(cacheKey)) {
+    return textureCache.get(cacheKey);
+  }
+
+  const loadKeyedCanvas = async (url) => {
+    const img = await loadCorsImage(url);
+    if (!img) return null;
+    const natW = img.naturalWidth || img.width;
+    const natH = img.naturalHeight || img.height;
+    if (!natW || !natH) return null;
+
+    // Keep high resolution (up to 1024px) so fine woven gold mesh & link details stay razor-sharp
+    const maxDim = 1024;
+    const ratio = Math.min(1, maxDim / Math.max(natW, natH));
+    const w = Math.max(32, Math.round(natW * ratio));
+    const h = Math.max(32, Math.round(natH * ratio));
+
+    const work = document.createElement('canvas');
+    work.width = w;
+    work.height = h;
+    const wctx = work.getContext('2d', { willReadFrequently: true });
+    if (!wctx) return null;
+
+    wctx.drawImage(img, 0, 0, w, h);
+    const { data } = wctx.getImageData(0, 0, w, h);
+    const bgInfo = getRingForegroundMaskAndBg(data, w, h);
+    if (!bgInfo.hasAlphaBg && bgInfo.bg) {
+      keyOpaqueStudioBackground(work, bgInfo.bg);
+    }
+    return work;
+  };
+
+  const promise = (async () => {
+    try {
+      const work = await loadKeyedCanvas(imageUrl);
+      if (!work) {
+        textureCache.delete(cacheKey);
+        return null;
+      }
+
+      const wctx = work.getContext('2d', { willReadFrequently: true });
+      const keyed = wctx.getImageData(0, 0, work.width, work.height).data;
+      const unwrapped = polarUnwrapBraceletData(keyed, work.width, work.height, 1024, 192);
+      if (unwrapped) {
+        const stripCanvas = document.createElement('canvas');
+        stripCanvas.width = unwrapped.width;
+        stripCanvas.height = unwrapped.height;
+        const sctx = stripCanvas.getContext('2d');
+        sctx.putImageData(
+          new ImageData(unwrapped.data, unwrapped.width, unwrapped.height),
+          0,
+          0
+        );
+        return {
+          mode: 'polar360',
+          strip: {
+            canvas: stripCanvas,
+            width: unwrapped.width,
+            height: unwrapped.height,
+            aspect: unwrapped.stripAspect,
+            isOpen: unwrapped.isOpen,
+          },
+        };
+      }
+
+      const set = await prepareRingTextureSet(piece, { ringView: 'front', rawImage });
+      if (!set?.front?.canvas) return null;
+
+      const leveledFront =
+        levelBraceletArcStrip(set.front.canvas, { isOpenBack: false }) || set.front;
+
+      // Load dedicated back-side photo (e.g. open cuff end-caps + gap) and level cleanly;
+      // if only a single image was uploaded, reuse the same front asset on the rear so we
+      // never generate a different bracelet design.
+      let leveledBack = null;
+      if (backAngleUrl && backAngleUrl !== imageUrl) {
+        const backWork = await loadKeyedCanvas(backAngleUrl).catch(() => null);
+        if (backWork) {
+          const backTrimmed = trimAndLevelRingCanvas(backWork);
+          const backArc = extractBackArcFromCanvas(backTrimmed);
+          leveledBack = levelBraceletArcStrip(backArc, { isOpenBack: true });
+        }
+      }
+      if (!leveledBack) {
+        leveledBack = leveledFront;
+      }
+
+      return {
+        mode: 'wrap3d',
+        front: leveledFront,
+        back: leveledBack,
+        hasDedicatedBack: Boolean(backAngleUrl && backAngleUrl !== imageUrl),
+      };
+    } catch {
+      textureCache.delete(cacheKey);
+      return null;
+    }
+  })();
+
+  textureCache.set(cacheKey, promise);
+  return promise;
+}

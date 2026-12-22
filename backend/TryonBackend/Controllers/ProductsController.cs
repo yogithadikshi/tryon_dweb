@@ -11,14 +11,6 @@ namespace TryonBackend.Controllers;
 [Route("api/products")]
 public class ProductsController(ApplicationDbContext db) : ControllerBase
 {
-    private IQueryable<Product> Query() =>
-        db.Products
-            .Include(x => x.Images)
-            .Include(x => x.GenderCategory)
-                .ThenInclude(x => x!.Gender)
-            .Include(x => x.GenderCategory)
-                .ThenInclude(x => x!.Category);
-
     // GET: api/products
     [HttpGet]
     public async Task<IActionResult> All(  
@@ -38,11 +30,13 @@ public class ProductsController(ApplicationDbContext db) : ControllerBase
             });
         }
 
-        var q = Query().Where(x =>
-            x.IsActive &&
-            x.GenderCategory!.IsActive &&
-            x.GenderCategory.Gender!.IsActive &&
-            x.GenderCategory.Category!.IsActive);
+        var q = db.Products
+            .AsNoTracking()
+            .Where(x =>
+                x.IsActive &&
+                x.GenderCategory!.IsActive &&
+                x.GenderCategory.Gender!.IsActive &&
+                x.GenderCategory.Category!.IsActive);
 
         // Search by product name or item code
         if (!string.IsNullOrWhiteSpace(search))
@@ -71,8 +65,8 @@ public class ProductsController(ApplicationDbContext db) : ControllerBase
         // Total count before pagination
         var totalRecords = await q.CountAsync();
 
-        // Pagination
-        var data = await q
+        // Pagination (derive PrimaryImage from Images in memory to avoid an extra correlated SQL subquery per row)
+        var rows = await q
             .OrderBy(x => x.ProductId)
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
@@ -88,11 +82,6 @@ public class ProductsController(ApplicationDbContext db) : ControllerBase
                 Gender = x.GenderCategory!.Gender!.GenderName,
                 Category = x.GenderCategory!.Category!.CategoryName,
 
-                PrimaryImage = x.Images
-                    .Where(i => i.IsPrimary)
-                    .Select(i => i.ImagePath)
-                    .FirstOrDefault(),
-
                 Images = x.Images
                     .OrderBy(i => i.DisplayOrder)
                     .Select(i => new
@@ -104,8 +93,21 @@ public class ProductsController(ApplicationDbContext db) : ControllerBase
                     })
                     .ToList()
             })
-            .AsNoTracking()
             .ToListAsync();
+
+        var data = rows.Select(x => new
+        {
+            x.ProductId,
+            x.ProductName,
+            x.ItemCode,
+            x.MetalType,
+            x.Description,
+            x.GenderCategoryId,
+            x.Gender,
+            x.Category,
+            PrimaryImage = x.Images.FirstOrDefault(i => i.IsPrimary)?.ImagePath,
+            x.Images
+        }).ToList();
 
         return Ok(new
         {

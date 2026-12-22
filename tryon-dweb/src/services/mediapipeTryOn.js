@@ -349,8 +349,13 @@ export function sampleFingerWidthAndLight(
         : leftHalf + rightHalf;
 
     const lumaNorm = centerPxRgb.luma / 255;
+    // Clamp lateral boundary shift so asymmetric backgrounds never yank center off the wrist/finger
+    const rawShift = (rightHalf - leftHalf) * 0.5;
     return {
       widthPx: clamp(measuredWidthPx, estWidthPx * 0.90, estWidthPx * 1.24),
+      leftHalf,
+      rightHalf,
+      centerShiftPx: clamp(rawShift, -estWidthPx * 0.14, estWidthPx * 0.14),
       ambient: {
         r: centerPxRgb.r / 255,
         g: centerPxRgb.g / 255,
@@ -1010,6 +1015,374 @@ export function smoothRingPose(prev, next) {
       y: lerp(prev.dorsalNormal.y, next.dorsalNormal.y, rotAlpha),
       z: lerp(prev.dorsalNormal.z, next.dorsalNormal.z, rotAlpha),
     }),
+    ambient: {
+      r: lerp(prev.ambient.r, next.ambient.r, 0.35),
+      g: lerp(prev.ambient.g, next.ambient.g, 0.35),
+      b: lerp(prev.ambient.b, next.ambient.b, 0.35),
+      luminance: lerp(prev.ambient.luminance, next.ambient.luminance, 0.35),
+    },
+  };
+}
+
+/**
+ * Computes full 3D wrist pose, width (palm-span estimate refined with perpendicular
+ * skin-edge detection), wrist axis, and dorsal normal so bracelets wrap around the
+ * wrist in 3D and react identically to rings when turning the hand/wrist.
+ */
+export function computeBracelet3DPose(
+  landmarks,
+  {
+    handedness = null,
+    mediaEl = null,
+    mediaW = 1280,
+    mediaH = 720,
+    boxW = 1280,
+    boxH = 720,
+    mirrored = false,
+  } = {}
+) {
+  if (!landmarks || landmarks.length < 21) return null;
+
+  const to3D = (idx) => {
+    const pt = landmarks[idx];
+    const mapped = mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored);
+    return {
+      px: mapped.px,
+      py: mapped.py,
+      xPct: mapped.x,
+      yPct: mapped.y,
+      tx: mapped.px - boxW / 2,
+      ty: -(mapped.py - boxH / 2),
+      tz: -(pt.z || 0) * mapped.scaleFactor,
+      scaleFactor: mapped.scaleFactor,
+    };
+  };
+
+  const wrist = to3D(0);
+  const indexMcp = to3D(5);
+  const middleMcp = to3D(9);
+  const pinkyMcp = to3D(17);
+
+  const axisVec = {
+    x: middleMcp.tx - wrist.tx,
+    y: middleMcp.ty - wrist.ty,
+    z: middleMcp.tz - wrist.tz,
+  };
+  const axis3D = normalize3(axisVec);
+
+  const palmLen2D = Math.max(
+    18,
+    Math.hypot(middleMcp.px - wrist.px, middleMcp.py - wrist.py)
+  );
+  const dir2DX = (middleMcp.px - wrist.px) / palmLen2D;
+  const dir2DY = (middleMcp.py - wrist.py) / palmLen2D;
+
+  // Seat bracelet snugly on the wrist bone (just proximal to the wrist crease)
+  const wristOffsetPx = palmLen2D * 0.22;
+  let centerPx = wrist.px - dir2DX * wristOffsetPx;
+  let centerPy = wrist.py - dir2DY * wristOffsetPx;
+
+  // Use 3D palm span + rotation-invariant palm length so turning the wrist sideways
+  // (90° side profile) never collapses wristWidthPx — the 3D oval narrows naturally in perspective.
+  const palmSpan3D = Math.hypot(
+    indexMcp.tx - pinkyMcp.tx,
+    indexMcp.ty - pinkyMcp.ty,
+    indexMcp.tz - pinkyMcp.tz
+  );
+  const palmLen3D = Math.max(
+    18,
+    Math.hypot(
+      middleMcp.tx - wrist.tx,
+      middleMcp.ty - wrist.ty,
+      middleMcp.tz - wrist.tz
+    )
+  );
+  const estFromSpan = palmSpan3D * 0.88;
+  const estFromLen = palmLen3D * 0.62;
+  let wristWidthPx = clamp(
+    Math.max(estFromLen * 0.86, estFromSpan * 0.55 + estFromLen * 0.45),
+    24,
+    boxW * 0.34
+  );
+
+  // Check how front-facing vs side-facing the palm is so side-profile skin sampling
+  // doesn't shrink the 3D bracelet's physical circumference.
+  const palmSpan2D = Math.hypot(indexMcp.px - pinkyMcp.px, indexMcp.py - pinkyMcp.py);
+  const facingFactor = clamp(palmSpan2D / Math.max(1, palmSpan3D), 0, 1);
+
+  let ambient = { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+  if (mediaEl) {
+    const perpPxX = -dir2DY;
+    const perpPxY = dir2DX;
+    const sampled = sampleFingerWidthAndLight(
+      mediaEl,
+      centerPx,
+      centerPy,
+      perpPxX,
+      perpPxY,
+      wristWidthPx * (0.68 + 0.32 * facingFactor),
+      { mediaW, mediaH, boxW, boxH, mirrored }
+    );
+    if (sampled) {
+      // Only blend sampled width strongly when hand faces front/back; trust 3D anatomy at side profile
+      const sampleWeight = 0.25 + 0.45 * facingFactor;
+      const adjustedSample =
+        facingFactor > 0.45 ? sampled.widthPx : wristWidthPx;
+      wristWidthPx = clamp(
+        wristWidthPx * (1 - sampleWeight) + adjustedSample * sampleWeight,
+        22,
+        Math.min(boxW * 0.34, palmLen3D * 0.86)
+      );
+      // Recenter directly between detected left & right wrist skin boundaries
+      if (sampled.centerShiftPx) {
+        centerPx += perpPxX * sampled.centerShiftPx * 0.60;
+        centerPy += perpPxY * sampled.centerShiftPx * 0.60;
+      }
+      ambient = sampled.ambient;
+    }
+  }
+  const centerTx = centerPx - boxW / 2;
+  const centerTy = -(centerPy - boxH / 2);
+
+  // Same dorsal/palm normal sign convention as computeRing3DPose (verified live on Chrome)
+  const vIndex = {
+    x: indexMcp.tx - wrist.tx,
+    y: indexMcp.ty - wrist.ty,
+    z: indexMcp.tz - wrist.tz,
+  };
+  const vPinky = {
+    x: pinkyMcp.tx - wrist.tx,
+    y: pinkyMcp.ty - wrist.ty,
+    z: pinkyMcp.tz - wrist.tz,
+  };
+  let dorsalNormal = normalize3(cross3(vIndex, vPinky));
+
+  if (handedness) {
+    const baseSign = handedness === 'Right' ? -1 : 1;
+    const mirrorSign = mirrored ? -1 : 1;
+    const sign = baseSign * mirrorSign;
+    dorsalNormal = {
+      x: dorsalNormal.x * sign,
+      y: dorsalNormal.y * sign,
+      z: dorsalNormal.z * sign,
+    };
+  } else if (dorsalNormal.z < 0) {
+    dorsalNormal = {
+      x: -dorsalNormal.x,
+      y: -dorsalNormal.y,
+      z: -dorsalNormal.z,
+    };
+  }
+
+  const dot =
+    dorsalNormal.x * axis3D.x +
+    dorsalNormal.y * axis3D.y +
+    dorsalNormal.z * axis3D.z;
+  const orthoDorsal = normalize3({
+    x: dorsalNormal.x - dot * axis3D.x,
+    y: dorsalNormal.y - dot * axis3D.y,
+    z: dorsalNormal.z - dot * axis3D.z,
+  });
+
+  const angleDeg =
+    (Math.atan2(middleMcp.py - wrist.py, middleMcp.px - wrist.px) * 180) /
+      Math.PI +
+    90;
+  const yawDeg = (Math.atan2(orthoDorsal.x, orthoDorsal.z) * 180) / Math.PI;
+  const absYaw = Math.abs(yawDeg);
+  const sideLabel =
+    absYaw < 38
+      ? 'Front'
+      : absYaw > 142
+      ? 'Back'
+      : yawDeg > 0
+      ? 'Right Side'
+      : 'Left Side';
+
+  return {
+    zone: 'bracelet',
+    trackedLabel: `Wrist 3D · ${sideLabel} (${Math.round(wristWidthPx)}px)`,
+    xPct: clamp((centerPx / Math.max(1, boxW)) * 100, 4, 96),
+    yPct: clamp((centerPy / Math.max(1, boxH)) * 100, 4, 96),
+    centerTx,
+    centerTy,
+    centerTz: 0,
+    wristWidthPx: Math.round(wristWidthPx),
+    wristYawDeg: yawDeg,
+    fingerRadiusPx: wristWidthPx * 0.5,
+    fingerLengthPx: palmLen2D * 1.4,
+    axis3D,
+    nextAxis3D: null,
+    dorsalNormal: orthoDorsal,
+    angleDeg,
+    handedness: handedness || 'Auto',
+    ambient,
+  };
+}
+
+/**
+ * Fallback 3D wrist pose from PoseLandmarker (elbow -> wrist) when HandLandmarker
+ * cannot see open fingers (e.g. side arm or closed fist).
+ */
+export function computePoseBracelet3DPose(
+  poseLandmarks,
+  { mediaEl = null, mediaW = 1280, mediaH = 720, boxW = 1280, boxH = 720, mirrored = false } = {}
+) {
+  if (!poseLandmarks || poseLandmarks.length < 17) return null;
+  const pairs = [
+    { elbow: poseLandmarks[13], wrist: poseLandmarks[15] },
+    { elbow: poseLandmarks[14], wrist: poseLandmarks[16] },
+  ];
+  const visible = pairs
+    .filter((p) => isPoseLandmarkVisible(p.wrist))
+    .sort((a, b) => (b.wrist.visibility ?? 1) - (a.wrist.visibility ?? 1));
+  if (visible.length === 0) return null;
+
+  const chosen = visible[0];
+  const wPt = mapPointToBox(chosen.wrist, mediaW, mediaH, boxW, boxH, mirrored);
+  const ePt = isPoseLandmarkVisible(chosen.elbow)
+    ? mapPointToBox(chosen.elbow, mediaW, mediaH, boxW, boxH, mirrored)
+    : { px: wPt.px, py: wPt.py + 80, scaleFactor: wPt.scaleFactor };
+
+  const forearmPx = Math.max(40, Math.hypot(wPt.px - ePt.px, wPt.py - ePt.py));
+  const dir2DX = (wPt.px - ePt.px) / forearmPx;
+  const dir2DY = (wPt.py - ePt.py) / forearmPx;
+  const centerPx = wPt.px - dir2DX * forearmPx * 0.06;
+  const centerPy = wPt.py - dir2DY * forearmPx * 0.06;
+
+  const axis3D = normalize3({
+    x: wPt.px - ePt.px,
+    y: -(wPt.py - ePt.py),
+    z: -((chosen.wrist.z || 0) - (chosen.elbow?.z || 0)) * (wPt.scaleFactor || 1),
+  });
+
+  // Construct dorsal normal facing camera orthogonal to forearm axis
+  const camFwd = { x: 0, y: 0, z: 1 };
+  const dot = camFwd.x * axis3D.x + camFwd.y * axis3D.y + camFwd.z * axis3D.z;
+  const dorsalNormal = normalize3({
+    x: camFwd.x - dot * axis3D.x,
+    y: camFwd.y - dot * axis3D.y,
+    z: camFwd.z - dot * axis3D.z,
+  });
+
+  let wristWidthPx = clamp(forearmPx * 0.28, 24, boxW * 0.30);
+  let ambient = { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+  if (mediaEl) {
+    const sampled = sampleFingerWidthAndLight(
+      mediaEl,
+      centerPx,
+      centerPy,
+      -dir2DY,
+      dir2DX,
+      wristWidthPx,
+      { mediaW, mediaH, boxW, boxH, mirrored }
+    );
+    if (sampled) {
+      wristWidthPx = clamp(wristWidthPx * 0.45 + sampled.widthPx * 0.55, 22, boxW * 0.32);
+      ambient = sampled.ambient;
+    }
+  }
+
+  return {
+    zone: 'bracelet',
+    trackedLabel: `Body Wrist 3D (${Math.round(wristWidthPx)}px)`,
+    xPct: clamp((centerPx / Math.max(1, boxW)) * 100, 4, 96),
+    yPct: clamp((centerPy / Math.max(1, boxH)) * 100, 4, 96),
+    centerTx: centerPx - boxW / 2,
+    centerTy: -(centerPy - boxH / 2),
+    centerTz: 0,
+    wristWidthPx: Math.round(wristWidthPx),
+    fingerRadiusPx: wristWidthPx * 0.5,
+    fingerLengthPx: forearmPx * 0.6,
+    axis3D,
+    nextAxis3D: null,
+    dorsalNormal,
+    angleDeg: (Math.atan2(dir2DY, dir2DX) * 180) / Math.PI + 90,
+    handedness: 'Body',
+    ambient,
+  };
+}
+
+function slerp3(a, b, t) {
+  const na = normalize3(a);
+  const nb = normalize3(b);
+  const dot = clamp(na.x * nb.x + na.y * nb.y + na.z * nb.z, -1, 1);
+  // Great-circle spherical interpolation avoids collapsing through (0,0,0) on 180° wrist flips
+  if (dot > 0.9995) {
+    return normalize3({
+      x: na.x + (nb.x - na.x) * t,
+      y: na.y + (nb.y - na.y) * t,
+      z: na.z + (nb.z - na.z) * t,
+    });
+  }
+  if (dot < -0.995) {
+    // Pick an orthogonal tangent axis so 180° flips rotate smoothly around the wrist
+    const ortho = Math.abs(na.x) < 0.8 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+    const perp = normalize3(cross3(na, ortho));
+    const angle = Math.PI * t;
+    return normalize3({
+      x: na.x * Math.cos(angle) + perp.x * Math.sin(angle),
+      y: na.y * Math.cos(angle) + perp.y * Math.sin(angle),
+      z: na.z * Math.cos(angle) + perp.z * Math.sin(angle),
+    });
+  }
+  const theta = Math.acos(dot);
+  const sinTheta = Math.sin(theta);
+  const wA = Math.sin((1 - t) * theta) / sinTheta;
+  const wB = Math.sin(t * theta) / sinTheta;
+  return normalize3({
+    x: na.x * wA + nb.x * wB,
+    y: na.y * wA + nb.y * wB,
+    z: na.z * wA + nb.z * wB,
+  });
+}
+
+export function smoothBraceletPose(prev, next) {
+  if (!prev) return next;
+  const movePx = Math.hypot(
+    next.centerTx - prev.centerTx,
+    next.centerTy - prev.centerTy
+  );
+  const alpha = movePx > 12 ? 0.88 : movePx > 3 ? 0.64 : 0.36;
+  const normalDot = clamp(
+    prev.dorsalNormal.x * next.dorsalNormal.x +
+      prev.dorsalNormal.y * next.dorsalNormal.y +
+      prev.dorsalNormal.z * next.dorsalNormal.z,
+    -1,
+    1
+  );
+  // Respond faster during active wrist twists so side profiles & palm flips feel instantaneous
+  const rotDelta = Math.acos(normalDot);
+  const rotAlpha = rotDelta > 0.35 ? 0.78 : Math.min(0.90, alpha + 0.14);
+  const lerp = (a, b, t = alpha) => a + (b - a) * t;
+  const smoothedDorsal = slerp3(prev.dorsalNormal, next.dorsalNormal, rotAlpha);
+  const yawDeg = (Math.atan2(smoothedDorsal.x, smoothedDorsal.z) * 180) / Math.PI;
+  const absYaw = Math.abs(yawDeg);
+  const sideLabel =
+    absYaw < 38
+      ? 'Front'
+      : absYaw > 142
+      ? 'Back'
+      : yawDeg > 0
+      ? 'Right Side'
+      : 'Left Side';
+  const wristWidthPx = Math.round(lerp(prev.fingerRadiusPx, next.fingerRadiusPx, 0.32) * 2);
+
+  return {
+    ...next,
+    trackedLabel: `Wrist 3D · ${sideLabel} (${wristWidthPx}px)`,
+    xPct: lerp(prev.xPct, next.xPct),
+    yPct: lerp(prev.yPct, next.yPct),
+    centerTx: lerp(prev.centerTx, next.centerTx),
+    centerTy: lerp(prev.centerTy, next.centerTy),
+    centerTz: 0,
+    wristWidthPx,
+    wristYawDeg: yawDeg,
+    fingerRadiusPx: lerp(prev.fingerRadiusPx, next.fingerRadiusPx, 0.32),
+    fingerLengthPx: lerp(prev.fingerLengthPx, next.fingerLengthPx, 0.40),
+    axis3D: slerp3(prev.axis3D, next.axis3D, rotAlpha),
+    nextAxis3D: null,
+    dorsalNormal: smoothedDorsal,
     ambient: {
       r: lerp(prev.ambient.r, next.ambient.r, 0.35),
       g: lerp(prev.ambient.g, next.ambient.g, 0.35),

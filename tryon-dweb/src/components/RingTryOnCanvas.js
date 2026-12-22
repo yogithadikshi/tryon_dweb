@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import {
   analyzeRingProductAsset,
+  prepareBraceletTextureStrip,
   prepareRingTextureSet,
 } from '../services/ringAssetAnalyzer';
 
@@ -103,6 +104,127 @@ function createBandShadowTexture() {
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
   return tex;
+}
+
+function createBraceletShadowTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 0, 160);
+  grad.addColorStop(0.0, 'rgba(20, 10, 4, 0)');
+  grad.addColorStop(0.16, 'rgba(22, 10, 4, 0.20)');
+  grad.addColorStop(0.28, 'rgba(18, 8, 2, 0.50)');
+  grad.addColorStop(0.5, 'rgba(16, 7, 2, 0.58)');
+  grad.addColorStop(0.72, 'rgba(18, 8, 2, 0.50)');
+  grad.addColorStop(0.84, 'rgba(22, 10, 4, 0.20)');
+  grad.addColorStop(1.0, 'rgba(20, 10, 4, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 160);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Computes vertices, UVs, indices, and cylindrical wrap-around vertex colors for a
+ * domed comfort-fit 3D bracelet arc so the metal tucks naturally into the skin at
+ * top/bottom rims and darkens subtly around left/right wrist curvature.
+ */
+export function computeDomedBraceletArcVertices(
+  rx,
+  rz,
+  height,
+  startAngle,
+  endAngle,
+  isFront = true,
+  segsX = 48,
+  segsY = 6,
+  domeDepth = 0.032
+) {
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const indices = [];
+  const halfH = height * 0.5;
+  const strideY = segsY + 1;
+  const maxCos = Math.max(
+    0.25,
+    Math.abs(Math.cos(startAngle)),
+    Math.abs(Math.cos(endAngle))
+  );
+
+  for (let i = 0; i <= segsX; i++) {
+    const t = i / segsX;
+    const a = startAngle + (endAngle - startAngle) * t;
+    const cosA = Math.cos(a);
+    const sinA = Math.sin(a);
+    const normX = cosA / maxCos;
+    const u = Math.min(1, Math.max(0, isFront ? 0.5 + 0.5 * normX : 0.5 - 0.5 * normX));
+
+    // Cylindrical horizontal falloff: bright across forward face, warm shadow curving around sides
+    const facing = Math.abs(sinA);
+    const horizShade = 0.68 + 0.34 * Math.pow(facing, 0.72);
+
+    for (let j = 0; j <= segsY; j++) {
+      const v = j / segsY; // 0 = bottom rim, 1 = top rim
+      const y = -halfH + v * height;
+      // Comfort-fit vertical dome: center bows softly outward, rims tuck tightly into wrist skin
+      const dome = Math.sin(v * Math.PI);
+      const localRx = rx + (dome - 0.55) * domeDepth;
+      const localRz = rz + (dome - 0.55) * domeDepth;
+      const rimShade = 0.86 + 0.16 * dome;
+      const shade = Math.min(1.06, horizShade * rimShade);
+
+      positions.push(localRx * cosA, y, localRz * sinA);
+      uvs.push(u, v);
+      colors.push(shade, shade * 0.99, shade * 0.96);
+    }
+  }
+
+  for (let i = 0; i < segsX; i++) {
+    for (let j = 0; j < segsY; j++) {
+      const a0 = i * strideY + j;
+      const a1 = (i + 1) * strideY + j;
+      const b0 = i * strideY + j + 1;
+      const b1 = (i + 1) * strideY + j + 1;
+      indices.push(a0, a1, b0, b0, a1, b1);
+    }
+  }
+
+  return { positions, uvs, colors, indices };
+}
+
+function createDomedBraceletArcGeometry(
+  rx,
+  rz,
+  height,
+  startAngle,
+  endAngle,
+  isFront = true,
+  segsX = 48,
+  segsY = 6,
+  domeDepth = 0.032
+) {
+  const { positions, uvs, colors, indices } = computeDomedBraceletArcVertices(
+    rx,
+    rz,
+    height,
+    startAngle,
+    endAngle,
+    isFront,
+    segsX,
+    segsY,
+    domeDepth
+  );
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function createGemShadowTexture() {
@@ -468,6 +590,14 @@ export const RING_WRAP_ARC = {
   rz: 0.82,
 };
 
+export const BRACELET_OCCLUDER_SCALE = { x: 0.98, y: 1.0, z: 0.65 };
+export const BRACELET_WRAP_ARC = {
+  startA: Math.PI * 0.94,
+  endA: Math.PI * 0.06,
+  visibleHalfW: 1.055,
+  rz: 0.72,
+};
+
 /**
  * Samples the ring photo's outer shoulder columns to generate a level, seamless
  * side/back band texture and matching metal hex color in the exact same metal finish.
@@ -731,7 +861,8 @@ function createContouredShankBandGeometry(
       const a1 = (i + 1) * ringCount + j;
       const b0 = i * ringCount + j + 1;
       const b1 = (i + 1) * ringCount + j + 1;
-      indices.push(a0, a1, b0, b0, a1, b1);
+      // Outward-facing CCW winding so outer palm/inner-wrist shank renders cleanly
+      indices.push(a0, b0, a1, b0, b1, a1);
     }
   }
 
@@ -743,17 +874,267 @@ function createContouredShankBandGeometry(
   return geo;
 }
 
+/**
+ * Computes closed 360° oval wrist-wrap geometry vertices for polarly unwrapped bracelets.
+ * Seam (u=0/1, clasp or cuff gap) sits at -Z (inner palm wrist); main links sit at +Z (dorsal wrist).
+ */
+export function computeFullWrapStripVertices(rx, rz, height, segsX = 72) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const halfH = height * 0.5;
+
+  for (let i = 0; i <= segsX; i++) {
+    const u = i / segsX;
+    const a = -Math.PI * 0.5 + u * Math.PI * 2;
+    const x = rx * Math.cos(a);
+    const z = rz * Math.sin(a);
+    positions.push(x, -halfH, z, x, halfH, z);
+    uvs.push(u, 0, u, 1);
+  }
+
+  for (let i = 0; i < segsX; i++) {
+    const b0 = i * 2;
+    const t0 = i * 2 + 1;
+    const b1 = (i + 1) * 2;
+    const t1 = (i + 1) * 2 + 1;
+    // Outward-facing winding around the wrist cylinder
+    indices.push(b0, t0, b1, t0, t1, b1);
+  }
+
+  return { positions, uvs, indices };
+}
+
+function buildPolarBraceletMeshes(targetGroup, strip, metalMat, disposables) {
+  targetGroup.clear();
+
+  const stripTex = new THREE.CanvasTexture(strip.canvas);
+  stripTex.colorSpace = THREE.SRGBColorSpace;
+  stripTex.wrapS = THREE.RepeatWrapping;
+  stripTex.wrapT = THREE.ClampToEdgeWrapping;
+  stripTex.anisotropy = 8;
+  stripTex.needsUpdate = true;
+  disposables.push(stripTex);
+
+  // Height adapts naturally from bracelet aspect: slim tennis links stay dainty, Cuban links stay bold
+  const meanCirc = Math.PI * (0.98 + 0.70);
+  const bandH = Math.min(1.05, Math.max(0.26, meanCirc / Math.max(2.6, strip.aspect)));
+  const layers = 5;
+  const baseMetalColor = metalMat.color.clone();
+  let outerMat = null;
+
+  for (let l = 0; l < layers; l++) {
+    const depthFrac = l / (layers - 1);
+    // Natural oval wrist ratio (1.055 : 0.72) narrows visibly when rotated sideways
+    const rx = 0.980 + depthFrac * 0.075;
+    const rz = 0.650 + depthFrac * 0.070;
+    const { positions, uvs, indices } = computeFullWrapStripVertices(rx, rz, bandH, 72);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const isOuter = l === layers - 1;
+    // Preserve exact original photo texture/links without blurry bumpMap or plastic clearcoat glare
+    const mat = isOuter
+      ? new THREE.MeshStandardMaterial({
+          map: stripTex,
+          emissive: new THREE.Color('#ffffff'),
+          emissiveMap: stripTex,
+          emissiveIntensity: 0.60,
+          metalness: 0.14,
+          roughness: 0.44,
+          envMapIntensity: 0.45,
+          transparent: true,
+          alphaTest: 0.06,
+          side: THREE.DoubleSide,
+          depthTest: true,
+          depthWrite: true,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
+          map: stripTex,
+          metalness: 0.30,
+          roughness: 0.46,
+          envMapIntensity: 0.55,
+          transparent: true,
+          alphaTest: 0.22,
+          side: THREE.DoubleSide,
+          depthTest: true,
+          depthWrite: true,
+        });
+
+    if (isOuter) outerMat = mat;
+    disposables.push(geo, mat);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = isOuter ? 4 : 3;
+    targetGroup.add(mesh);
+  }
+
+  return { frontMat: outerMat, backMat: null, bandH };
+}
+
+/**
+ * Builds a crisp, true-to-design 3D oval cuff bracelet wrap from two real product images:
+ * - Preserves 100% of the exact original woven gold mesh, colour, and end-cap design
+ *   (no synthetic bump blur, no plastic white clearcoat glare blobs)
+ * - Hugs the wrist tightly (innerRx=0.935, outerRx=0.985) with subtle domed 3D depth
+ *   and natural cylindrical edge shading.
+ */
+function buildTwoSidedBraceletMeshes(
+  targetGroup,
+  frontEntry,
+  backEntry,
+  metalMat,
+  disposables
+) {
+  targetGroup.clear();
+
+  const innerRx = 0.980;
+  const innerRz = 0.650;
+  const outerRx = 1.055;
+  const outerRz = 0.720;
+  const halfCirc = Math.PI * (outerRx + outerRz) * 0.5;
+  // Sleek realistic cuff proportion matching wrist width and original mesh aspect
+  const frontBandH = Math.min(0.56, Math.max(0.24, halfCirc / Math.max(2.6, frontEntry.aspect)));
+  const layers = 5;
+  const baseMetalColor = metalMat.color.clone();
+
+  const buildArcVolume = (entry, startA, endA, isFront, bandH) => {
+    const tex = new THREE.CanvasTexture(entry.canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    tex.needsUpdate = true;
+    disposables.push(tex);
+
+    let outerMat = null;
+    for (let l = 0; l < layers; l++) {
+      const depthFrac = l / (layers - 1);
+      const rx = innerRx + (outerRx - innerRx) * depthFrac;
+      const rz = innerRz + (outerRz - innerRz) * depthFrac;
+      const domeDepth = 0.010 + depthFrac * 0.016;
+      const geo = createDomedBraceletArcGeometry(
+        rx,
+        rz,
+        bandH,
+        startA,
+        endA,
+        isFront,
+        48,
+        6,
+        domeDepth
+      );
+      const isOuter = l === layers - 1;
+      const mat = isOuter
+        ? new THREE.MeshStandardMaterial({
+            map: tex,
+            emissive: new THREE.Color('#ffffff'),
+            emissiveMap: tex,
+            emissiveIntensity: 0.62,
+            metalness: 0.14,
+            roughness: 0.44,
+            envMapIntensity: 0.42,
+            vertexColors: true,
+            transparent: true,
+            alphaTest: 0.04,
+            side: THREE.DoubleSide,
+            depthTest: true,
+            depthWrite: true,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
+            map: tex,
+            metalness: 0.28,
+            roughness: 0.46,
+            envMapIntensity: 0.50,
+            vertexColors: true,
+            transparent: true,
+            alphaTest: 0.18,
+            side: THREE.DoubleSide,
+            depthTest: true,
+            depthWrite: true,
+          });
+
+      if (isOuter) outerMat = mat;
+      disposables.push(geo, mat);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = isOuter ? 4 : 3;
+      targetGroup.add(mesh);
+    }
+    return outerMat;
+  };
+
+  // Front 180° sweep (PI -> 0) facing +Z
+  const frontMat = buildArcVolume(frontEntry, Math.PI, 0, true, frontBandH);
+
+  // Back 180° sweep (2*PI -> PI) facing -Z locked to exact same height so edges join seamlessly
+  let backMat = null;
+  if (backEntry?.canvas) {
+    backMat = buildArcVolume(backEntry, Math.PI * 2, Math.PI, false, frontBandH);
+  }
+
+  // Solid 3D top & bottom metallic edge rims connecting inner to outer walls around the
+  // entire front & side profile so 3/4 and 90° side views show real gold cuff thickness & depth.
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: baseMetalColor.clone().multiplyScalar(0.92),
+    metalness: 0.72,
+    roughness: 0.28,
+    envMapIntensity: 0.95,
+    side: THREE.DoubleSide,
+  });
+  disposables.push(rimMat);
+
+  const buildRimCap = (yPos, startA, endA, segs = 48) => {
+    const positions = [];
+    const indices = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = startA + (endA - startA) * (i / segs);
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      positions.push(
+        innerRx * cosA,
+        yPos,
+        innerRz * sinA,
+        outerRx * cosA,
+        yPos,
+        outerRz * sinA
+      );
+    }
+    for (let i = 0; i < segs; i++) {
+      const b0 = i * 2;
+      const t0 = i * 2 + 1;
+      const b1 = (i + 1) * 2;
+      const t1 = (i + 1) * 2 + 1;
+      indices.push(b0, t0, b1, t0, t1, b1);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    disposables.push(geo);
+    const mesh = new THREE.Mesh(geo, rimMat);
+    mesh.renderOrder = 3;
+    targetGroup.add(mesh);
+  };
+
+  buildRimCap(frontBandH * 0.5, Math.PI, 0, 48);
+  buildRimCap(-frontBandH * 0.5, Math.PI, 0, 48);
+
+  return { frontMat, backMat, bandH: frontBandH };
+}
+
 function buildTexturedRingMeshes(
   targetGroup,
   textureSet,
   metalMat,
   disposables,
-  { ringView = 'front', showBackTex = false } = {}
+  { ringView = 'front', showBackTex = false, wrapArc = RING_WRAP_ARC } = {}
 ) {
   targetGroup.clear();
 
-  // Front crown hugging the finger contour (visibleHalfW=1.03) with zero side air gap
-  const { startA, endA, visibleHalfW, rz } = RING_WRAP_ARC;
+  // Front crown hugging the finger/wrist contour with zero side air gap
+  const { startA, endA, visibleHalfW, rz } = wrapArc;
   const rx = visibleHalfW / Math.cos(endA);
   const usePlainBackLoop = ringView === 'back' && !showBackTex;
 
@@ -906,9 +1287,12 @@ export default function RingTryOnCanvas({
   rotationOffset = 0,
   fallbackPos = { x: 50, y: 66, scale: 1 },
   rendererVersion = 'natural-3d-v2',
+  variant = 'ring',
+  interactive = true,
   onPointerDown,
   canvasRefExternal,
 }) {
+  const isBracelet = variant === 'bracelet';
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const threeStateRef = useRef(null);
@@ -921,6 +1305,7 @@ export default function RingTryOnCanvas({
     scaleMultiplier,
     rotationOffset,
     fallbackPos,
+    isBracelet,
   });
 
   latestPropsRef.current = {
@@ -931,6 +1316,7 @@ export default function RingTryOnCanvas({
     scaleMultiplier,
     rotationOffset,
     fallbackPos,
+    isBracelet,
   };
 
   // Expose canvas ref to parent for snapshot capture compositing
@@ -998,10 +1384,24 @@ export default function RingTryOnCanvas({
       depthTest: true,
     });
 
-    const proximalGeo = new THREE.CylinderGeometry(0.87, 0.91, 2.8, 44, 1, false);
+    const activeOccluderScale = isBracelet
+      ? BRACELET_OCCLUDER_SCALE
+      : RING_OCCLUDER_SCALE;
+    const proximalGeo = new THREE.CylinderGeometry(
+      isBracelet ? 0.91 : 0.87,
+      isBracelet ? 0.95 : 0.91,
+      isBracelet ? 4.4 : 2.8,
+      48,
+      1,
+      false
+    );
     const fingerOccluder = new THREE.Mesh(proximalGeo, occluderMat);
     fingerOccluder.renderOrder = 0;
-    fingerOccluder.scale.set(RING_OCCLUDER_SCALE.x, RING_OCCLUDER_SCALE.y, RING_OCCLUDER_SCALE.z);
+    fingerOccluder.scale.set(
+      activeOccluderScale.x,
+      activeOccluderScale.y,
+      activeOccluderScale.z
+    );
     fingerAnchor.add(fingerOccluder);
 
     // Distal phalanx occluder pivoted around PIP joint so bent fingers still occlude naturally
@@ -1013,22 +1413,40 @@ export default function RingTryOnCanvas({
     const distalOccluder = new THREE.Mesh(distalGeo, occluderMat);
     distalOccluder.renderOrder = 0;
     distalOccluder.position.set(0, 1.0, 0);
-    distalOccluder.scale.set(RING_OCCLUDER_SCALE.x, RING_OCCLUDER_SCALE.y, RING_OCCLUDER_SCALE.z);
+    distalOccluder.scale.set(
+      activeOccluderScale.x,
+      activeOccluderScale.y,
+      activeOccluderScale.z
+    );
+    distalOccluder.visible = !isBracelet;
     distalPivot.add(distalOccluder);
 
     // 2. Soft Skin Contact Shadow Band & Compact Gemstone Cast Shadow
-    const bandShadowTex = createBandShadowTexture();
+    const bandShadowTex = isBracelet
+      ? createBraceletShadowTexture()
+      : createBandShadowTexture();
     const bandShadowMat = new THREE.MeshBasicMaterial({
       map: bandShadowTex,
       transparent: true,
-      opacity: 0.22,
+      opacity: isBracelet ? 0.44 : 0.22,
       depthWrite: false,
       depthTest: true,
     });
-    const bandShadowGeo = new THREE.CylinderGeometry(0.945, 0.945, 0.24, 44, 1, true);
+    const bandShadowGeo = new THREE.CylinderGeometry(
+      isBracelet ? 0.95 : 0.945,
+      isBracelet ? 0.95 : 0.945,
+      isBracelet ? 0.64 : 0.24,
+      48,
+      1,
+      true
+    );
     const bandShadowMesh = new THREE.Mesh(bandShadowGeo, bandShadowMat);
     bandShadowMesh.renderOrder = 1;
-    bandShadowMesh.scale.set(0.86, 1.0, 0.62);
+    bandShadowMesh.scale.set(
+      isBracelet ? activeOccluderScale.x : 0.86,
+      1.0,
+      isBracelet ? activeOccluderScale.z : 0.62
+    );
     fingerAnchor.add(bandShadowMesh);
 
     const gemShadowTex = createGemShadowTexture();
@@ -1125,6 +1543,9 @@ export default function RingTryOnCanvas({
       coreMat,
       gemGeo,
       productRingMat: null,
+      productBackMat: null,
+      currentViewRotY: 0,
+      braceletShadowScaleY: 1.0,
     };
 
     let rafId = null;
@@ -1198,24 +1619,59 @@ export default function RingTryOnCanvas({
           st.distalOccluder.visible = false;
         }
 
-        // Apply user's fine size & rotation adjustments; keep occluder inside ring when scaled down
+        // Apply user's fine size & rotation adjustments; keep occluder inside ring/bracelet when scaled down
         const clampedScale = Math.max(0.65, Math.min(1.6, sMult));
         const occFactor = Math.min(1, clampedScale);
-        st.fingerOccluder.scale.set(RING_OCCLUDER_SCALE.x * occFactor, 1.0, RING_OCCLUDER_SCALE.z * occFactor);
-        st.distalOccluder.scale.set(RING_OCCLUDER_SCALE.x * occFactor, 1.0, RING_OCCLUDER_SCALE.z * occFactor);
-        st.ringGroup.scale.setScalar(clampedScale);
-        const rotFlipDeg = !st.productRingMat && viewMode === 'back' ? 180 : 0;
-        st.ringGroup.rotation.y = THREE.MathUtils.degToRad(rotFlipDeg + rotDeg);
-
-        // Match scene lighting & tone exposure cleanly so metal & gems remain bright and crisp
-        const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
-        if (st.productRingMat) {
-          const lumGain = Math.min(1.10, Math.max(0.86, 0.84 + amb.luminance * 0.28));
-          st.productRingMat.color.setRGB(
-            lumGain * (0.94 + amb.r * 0.06),
-            lumGain * (0.94 + amb.g * 0.06),
-            lumGain * (0.94 + amb.b * 0.06)
+        st.fingerOccluder.scale.set(
+          activeOccluderScale.x * occFactor,
+          1.0,
+          activeOccluderScale.z * occFactor
+        );
+        st.distalOccluder.scale.set(
+          activeOccluderScale.x * occFactor,
+          1.0,
+          activeOccluderScale.z * occFactor
+        );
+        if (isBracelet) {
+          st.bandShadowMesh.scale.set(
+            activeOccluderScale.x * occFactor,
+            st.braceletShadowScaleY || 1.0,
+            activeOccluderScale.z * occFactor
           );
+        }
+        st.ringGroup.scale.setScalar(clampedScale);
+        const targetFlipRad = THREE.MathUtils.degToRad(
+          ((isBracelet || !st.productRingMat) && viewMode === 'back' ? 180 : 0) + rotDeg
+        );
+        // Smoothly spin between Front View and Back View on bracelets
+        st.currentViewRotY = isBracelet
+          ? st.currentViewRotY + (targetFlipRad - st.currentViewRotY) * 0.22
+          : targetFlipRad;
+        st.ringGroup.rotation.y = st.currentViewRotY;
+
+        // Match scene brightness gently while keeping the exact original gold texture crisp
+        const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+        const lumGain = isBracelet
+          ? Math.min(1.06, Math.max(0.78, 0.74 + amb.luminance * 0.34))
+          : Math.min(1.12, Math.max(0.76, 0.72 + amb.luminance * 0.42));
+        const lr = lumGain * (0.94 + amb.r * 0.06);
+        const lg = lumGain * (0.94 + amb.g * 0.06);
+        const lb = lumGain * (0.94 + amb.b * 0.06);
+        if (st.productRingMat) {
+          st.productRingMat.color.setRGB(lr, lg, lb);
+          if (st.productRingMat.emissive) {
+            st.productRingMat.emissive.setRGB(lr, lg, lb);
+            if (isBracelet) {
+              st.productRingMat.emissiveIntensity = 0.56 + amb.luminance * 0.14;
+            }
+          }
+        }
+        if (st.productBackMat) {
+          st.productBackMat.color.setRGB(lr, lg, lb);
+          if (st.productBackMat.emissive) {
+            st.productBackMat.emissive.setRGB(lr, lg, lb);
+            st.productBackMat.emissiveIntensity = 0.56 + amb.luminance * 0.14;
+          }
         }
         st.hemiLight.color.setRGB(
           0.72 + amb.r * 0.28,
@@ -1234,7 +1690,7 @@ export default function RingTryOnCanvas({
         const px = ((fbPos.x - 50) / 100) * boxW;
         const py = -((fbPos.y - 50) / 100) * boxH;
         st.fingerAnchor.position.set(px, py, 0);
-        const r = 24 * (fbPos.scale || 1) * sMult;
+        const r = (isBracelet ? 52 : 24) * (fbPos.scale || 1) * sMult;
         st.fingerAnchor.scale.set(r, r, r);
         st.fingerAnchor.rotation.set(
           0.32,
@@ -1242,9 +1698,15 @@ export default function RingTryOnCanvas({
           THREE.MathUtils.degToRad(-14 + rotDeg)
         );
         st.distalPivot.quaternion.set(0, 0, 0, 1);
-        st.distalOccluder.visible = true;
+        st.distalOccluder.visible = !isBracelet;
         st.ringGroup.scale.setScalar(1);
-        st.ringGroup.rotation.set(0, 0, 0);
+        const previewTargetRad = THREE.MathUtils.degToRad(
+          isBracelet && viewMode === 'back' ? 180 : 0
+        );
+        st.currentViewRotY = isBracelet
+          ? st.currentViewRotY + (previewTargetRad - st.currentViewRotY) * 0.22
+          : previewTargetRad;
+        st.ringGroup.rotation.set(0, st.currentViewRotY, 0);
       }
 
       renderer.render(scene, camera);
@@ -1275,7 +1737,7 @@ export default function RingTryOnCanvas({
       renderer.dispose();
       threeStateRef.current = null;
     };
-  }, []);
+  }, [isBracelet]);
 
   // Rebuild 3D ring appearance from the selected SQL Server ProductImages piece
   const activePieceImage =
@@ -1292,6 +1754,67 @@ export default function RingTryOnCanvas({
 
       st.metalMat.color.set(appearance.metalHex);
       st.gemMat.color.set(appearance.gemHex);
+
+      if (isBracelet) {
+        const braceletAsset = await prepareBraceletTextureStrip(piece, {
+          ringView,
+          rawImage: rawRingImage,
+        });
+        if (cancelled || !threeStateRef.current) return;
+
+        ringDisposablesRef.current.forEach((d) => d?.dispose?.());
+        ringDisposablesRef.current = [];
+        st.productRingMat = null;
+        st.productBackMat = null;
+        st.gemShadowMesh.visible = false;
+
+        if (braceletAsset?.mode === 'polar360' && braceletAsset.strip?.canvas) {
+          const polarRes = buildPolarBraceletMeshes(
+            st.ringGroup,
+            braceletAsset.strip,
+            st.metalMat,
+            ringDisposablesRef.current
+          );
+          st.productRingMat = polarRes?.frontMat || null;
+          if (st.bandShadowMesh && polarRes?.bandH) {
+            st.braceletShadowScaleY = Math.max(
+              0.7,
+              Math.min(1.9, (polarRes.bandH + 0.22) / 0.72)
+            );
+            st.bandShadowMesh.scale.y = st.braceletShadowScaleY;
+          }
+        } else if (braceletAsset?.front?.canvas) {
+          const mats = buildTwoSidedBraceletMeshes(
+            st.ringGroup,
+            braceletAsset.front,
+            braceletAsset.back || null,
+            st.metalMat,
+            ringDisposablesRef.current
+          );
+          st.productRingMat = mats?.frontMat || null;
+          st.productBackMat = mats?.backMat || null;
+          if (st.bandShadowMesh && mats?.bandH) {
+            st.braceletShadowScaleY = Math.max(
+              0.7,
+              Math.min(1.9, (mats.bandH + 0.22) / 0.72)
+            );
+            st.bandShadowMesh.scale.y = st.braceletShadowScaleY;
+          }
+        } else {
+          buildRingStyleMeshes(
+            st.ringGroup,
+            { style: 'band', crownAspect: 1.0 },
+            {
+              metalMat: st.metalMat,
+              gemMat: st.gemMat,
+              coreMat: st.coreMat,
+              gemGeo: st.gemGeo,
+            },
+            ringDisposablesRef.current
+          );
+        }
+        return;
+      }
 
       const textureSet = await prepareRingTextureSet(piece, {
         ringView,
@@ -1350,14 +1873,23 @@ export default function RingTryOnCanvas({
     ringView,
     rawRingImage,
     rendererVersion,
+    isBracelet,
   ]);
 
   return (
     <div
       ref={containerRef}
-      onPointerDown={onPointerDown}
-      className="absolute inset-0 pointer-events-auto cursor-grab active:cursor-grabbing touch-none"
-      title="3D Ring Try-On · Drag to fine-tune position"
+      onPointerDown={interactive ? onPointerDown : undefined}
+      className={`absolute inset-0 ${
+        interactive
+          ? 'pointer-events-auto cursor-grab active:cursor-grabbing touch-none'
+          : 'pointer-events-none'
+      }`}
+      title={
+        isBracelet
+          ? '3D Bracelet Try-On · Drag to fine-tune position'
+          : '3D Ring Try-On · Drag to fine-tune position'
+      }
     >
       <canvas ref={canvasRef} className="w-full h-full block" />
     </div>
