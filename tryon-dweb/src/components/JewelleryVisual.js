@@ -21,6 +21,7 @@ export default function JewelleryVisual({
   singleEarring = false,
   earSide = null,
   foldMaangTikka = false,
+  ambientLight = null,
   drapeNecklace = false,
   fitNosePin = false,
   noseSide = 'right',
@@ -39,6 +40,7 @@ export default function JewelleryVisual({
   const [splitResult, setSplitResult] = useState(null);
   const [isSplitting, setIsSplitting] = useState(false);
   const [tikkaParts, setTikkaParts] = useState(null);
+  const [isSplittingTikka, setIsSplittingTikka] = useState(false);
   const [drapeParts, setDrapeParts] = useState(null);
   const [nosePinParts, setNosePinParts] = useState(null);
   const [isPreparingNosePin, setIsPreparingNosePin] = useState(false);
@@ -78,12 +80,17 @@ export default function JewelleryVisual({
     setTikkaParts(null);
 
     if (!foldMaangTikka || !activeUrl) {
+      setIsSplittingTikka(false);
       return undefined;
     }
 
+    setIsSplittingTikka(true);
     splitMaangTikkaImage(activeUrl).then((parts) => {
-      if (!cancelled && parts) {
-        setTikkaParts(parts);
+      if (!cancelled) {
+        if (parts) {
+          setTikkaParts(parts);
+        }
+        setIsSplittingTikka(false);
       }
     });
 
@@ -172,6 +179,20 @@ export default function JewelleryVisual({
   }, [singleEarring, splitResult, earSide]);
 
   const clarityStyle = useMemo(() => {
+    if (foldMaangTikka) {
+      const b = ambientLight?.brightness ?? 0.94;
+      const c = ambientLight?.contrast ?? 1.05;
+      const s = ambientLight?.saturate ?? 0.98;
+      const sx = ambientLight?.shadowOffsetX ?? 0.35;
+      return {
+        filter: `brightness(${b.toFixed(2)}) contrast(${c.toFixed(2)}) saturate(${s.toFixed(
+          2
+        )}) drop-shadow(0px 0.8px 1.1px rgba(24,14,7,0.58)) drop-shadow(${sx.toFixed(
+          1
+        )}px 1.6px 2.6px rgba(28,16,8,0.28))`,
+      };
+    }
+
     const base = enhanceClarity
       ? {
           filter: 'brightness(1.16) contrast(1.13) saturate(1.15)',
@@ -193,38 +214,16 @@ export default function JewelleryVisual({
       transformOrigin: '50% 9%',
       transform: `${studScale}translateY(${shiftPct.toFixed(1)}%)`,
     };
-  }, [enhanceClarity, singleEarring, activeEarringMeta]);
+  }, [enhanceClarity, foldMaangTikka, ambientLight, singleEarring, activeEarringMeta]);
+
+  if ((singleEarring && isSplitting) || (foldMaangTikka && isSplittingTikka) || (fitNosePin && isPreparingNosePin)) {
+    return <span className={`${className} inline-block pointer-events-none select-none`} aria-hidden="true" />;
+  }
 
   if (foldMaangTikka && resolvedImgUrl) {
     if (tikkaParts) {
-      const chainPct = Math.round(
-        Math.min(115, Math.max(55, (tikkaParts.chainHeightRatio / tikkaParts.pendantHeightRatio) * 100))
-      );
-      const chainWidthPct = Math.round(
-        Math.min(100, Math.max(18, tikkaParts.chainWidthRatio * 100))
-      );
       return (
         <div className={`${className} relative select-none`}>
-          <img
-            src={tikkaParts.chainUrl}
-            alt=""
-            aria-hidden="true"
-            draggable={false}
-            style={{
-              ...clarityStyle,
-              height: `${chainPct}%`,
-              width: `${chainWidthPct}%`,
-              bottom: '88%',
-              left: '50%',
-              transformOrigin: 'bottom center',
-              transform: 'translateX(-50%) perspective(140px) rotateX(64deg) scaleY(0.46)',
-              WebkitMaskImage:
-                'linear-gradient(to top, rgba(0,0,0,0.94) 16%, rgba(0,0,0,0.52) 50%, rgba(0,0,0,0) 100%)',
-              maskImage:
-                'linear-gradient(to top, rgba(0,0,0,0.94) 16%, rgba(0,0,0,0.52) 50%, rgba(0,0,0,0) 100%)',
-            }}
-            className="absolute object-contain object-bottom pointer-events-none select-none"
-          />
           <img
             src={tikkaParts.pendantUrl}
             alt={piece?.name || 'Maang Tikka'}
@@ -233,37 +232,16 @@ export default function JewelleryVisual({
               setFailedCount((prev) => prev + 1);
             }}
             draggable={false}
-            style={{
-              ...clarityStyle,
-              transform: 'translateY(10%)',
-            }}
-            className="w-full h-[82%] object-contain object-top select-none"
+            style={clarityStyle}
+            className="w-full h-full object-contain object-top select-none"
           />
         </div>
       );
     }
 
-    // Fallback fold when canvas split is unavailable: pin lower pendant flat & compress top chain
+    // Fallback when canvas split is unavailable: show only lower forehead pendant and hide upper chain
     return (
       <div className={`${className} relative select-none`}>
-        <img
-          src={resolvedImgUrl}
-          alt=""
-          aria-hidden="true"
-          draggable={false}
-          style={{
-            bottom: '94%',
-            left: '50%',
-            clipPath: 'inset(0 0 46% 0)',
-            transformOrigin: '50% 54%',
-            transform: 'translate(-50%, 46%) perspective(140px) rotateX(64deg) scaleY(0.52)',
-            WebkitMaskImage:
-              'linear-gradient(to top, rgba(0,0,0,1) 45%, rgba(0,0,0,0) 98%)',
-            maskImage:
-              'linear-gradient(to top, rgba(0,0,0,1) 45%, rgba(0,0,0,0) 98%)',
-          }}
-          className="absolute w-full h-full object-contain pointer-events-none select-none"
-        />
         <img
           src={resolvedImgUrl}
           alt={piece?.name || 'Maang Tikka'}
@@ -280,10 +258,6 @@ export default function JewelleryVisual({
         />
       </div>
     );
-  }
-
-  if ((singleEarring && isSplitting) || (fitNosePin && isPreparingNosePin)) {
-    return <span className={`${className} inline-block pointer-events-none select-none`} aria-hidden="true" />;
   }
 
   if (drapeNecklace && drapeParts?.url) {
@@ -365,6 +339,17 @@ export default function JewelleryVisual({
 
   if (singleEarring && piece?.renderSingleEarringSvg) {
     return piece.renderSingleEarringSvg(className);
+  }
+
+  if (foldMaangTikka && piece?.renderSvg) {
+    return (
+      <span
+        className="inline-block pointer-events-none select-none"
+        style={{ clipPath: 'inset(48% 0 0 0)' }}
+      >
+        {piece.renderSvg(className)}
+      </span>
+    );
   }
 
   return piece?.renderSvg ? piece.renderSvg(className) : null;

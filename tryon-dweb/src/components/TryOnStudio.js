@@ -15,6 +15,7 @@ import {
   isFaceZone,
   isHandZone,
   selectPrimaryFaceLandmarks,
+  selectPrimaryPoseLandmarks,
   smoothAnchors,
   smoothBraceletPose,
   smoothRingPose,
@@ -369,6 +370,8 @@ export default function TryOnStudio({
     let cancelled = false;
     let rafId = null;
     lastVideoTimeRef.current = -1;
+    smoothedAnchorsByZoneRef.current = {};
+    missedFramesByZoneRef.current = {};
     setTrackingStatus('Initializing MediaPipe…');
 
     async function startTracking() {
@@ -425,7 +428,7 @@ export default function TryOnStudio({
 
             const faceLm = selectPrimaryFaceLandmarks(faceResult?.faceLandmarks);
             const handLm = handResult?.landmarks?.[0] || null;
-            const poseLm = poseResult?.landmarks?.[0] || null;
+            const poseLm = selectPrimaryPoseLandmarks(poseResult?.landmarks, faceLm);
 
             const activeLabels = [];
             const nextAnchorsMap = { ...smoothedAnchorsByZoneRef.current };
@@ -513,6 +516,7 @@ export default function TryOnStudio({
                 if (faceLm || (zone === 'necklace' && poseLm)) {
                   const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
                   computed = computeFaceAnchors(faceLm, zone, {
+                    mediaEl: video,
                     mediaW: video.videoWidth,
                     mediaH: video.videoHeight,
                     boxW: box.width,
@@ -537,7 +541,7 @@ export default function TryOnStudio({
                 } else {
                   const missed = (missedFramesByZoneRef.current[zone] || 0) + 1;
                   missedFramesByZoneRef.current[zone] = missed;
-                  if (missed >= 10 && nextAnchorsMap[zone]) {
+                  if (missed >= 18 && nextAnchorsMap[zone]) {
                     delete smoothedAnchorsByZoneRef.current[zone];
                     delete nextAnchorsMap[zone];
                     anchorsChanged = true;
@@ -632,7 +636,7 @@ export default function TryOnStudio({
 
         const faceLm = selectPrimaryFaceLandmarks(faceResult?.faceLandmarks);
         const handLm = handResult?.landmarks?.[0] || null;
-        const poseLm = poseResult?.landmarks?.[0] || null;
+        const poseLm = selectPrimaryPoseLandmarks(poseResult?.landmarks, faceLm);
 
         const nextAnchorsMap = {};
         let nextRingPose = null;
@@ -688,6 +692,7 @@ export default function TryOnStudio({
             if (faceLm || (zone === 'necklace' && poseLm)) {
               const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
               computed = computeFaceAnchors(faceLm, zone, {
+                mediaEl: imgEl,
                 mediaW: imgEl.naturalWidth,
                 mediaH: imgEl.naturalHeight,
                 boxW: box.width,
@@ -730,8 +735,19 @@ export default function TryOnStudio({
       imgEl.onload = runImageDetect;
     }
 
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== 'undefined' && stageRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        if (!cancelled && imgEl.complete && imgEl.naturalWidth > 0) {
+          runImageDetect();
+        }
+      });
+      resizeObserver.observe(stageRef.current);
+    }
+
     return () => {
       cancelled = true;
+      if (resizeObserver) resizeObserver.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uploadedImage, snapshotUrl, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger, selectedNoseSide]);
@@ -885,6 +901,7 @@ export default function TryOnStudio({
         return {
           key: `${wornPiece.id}-${anchor.key}`,
           anchorKey: anchor.key,
+          isTracked: true,
           piece: wornPiece,
           pieceVisual,
           isFocused,
@@ -897,6 +914,7 @@ export default function TryOnStudio({
           opacity: anchor.opacity ?? 1,
           singleEarring: zone === 'earrings',
           foldMaangTikka: zone === 'maang-tikka',
+          ambientLight: anchor.ambientLight ?? null,
           drapeNecklace: zone === 'necklace',
           fitNosePin: zone === 'nosepin',
           noseSide:
@@ -1230,7 +1248,7 @@ export default function TryOnStudio({
                       : ov.foldMaangTikka
                       ? '50% 0%'
                       : ov.drapeNecklace
-                      ? '50% 34%'
+                      ? '50% 54%'
                       : 'center center',
                     transform: `perspective(560px) ${
                       ov.singleEarring
@@ -1238,12 +1256,12 @@ export default function TryOnStudio({
                         : ov.foldMaangTikka
                         ? 'translate(-50%, 0%)'
                         : ov.drapeNecklace
-                        ? 'translate(-50%, -34%)'
+                        ? 'translate(-50%, -54%)'
                         : 'translate(-50%, -50%)'
                     } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
                   }}
                   className={`absolute cursor-grab active:cursor-grabbing ${
-                    ov.drapeNecklace || ov.fitNosePin
+                    ov.drapeNecklace || ov.fitNosePin || ov.foldMaangTikka
                       ? ''
                       : 'drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]'
                   } touch-none`}
@@ -1254,19 +1272,30 @@ export default function TryOnStudio({
                     singleEarring={ov.singleEarring}
                     earSide={ov.earSide}
                     foldMaangTikka={ov.foldMaangTikka}
+                    ambientLight={ov.ambientLight}
                     drapeNecklace={ov.drapeNecklace}
                     fitNosePin={ov.fitNosePin}
                     noseSide={ov.noseSide}
                     enhanceClarity
                     className={
                       ov.singleEarring
-                        ? 'w-20 h-32 sm:w-24 sm:h-36 pointer-events-none'
+                        ? ov.isTracked
+                          ? 'w-24 h-36 pointer-events-none'
+                          : 'w-20 h-32 sm:w-24 sm:h-36 pointer-events-none'
                         : ov.foldMaangTikka
-                        ? 'w-16 h-20 sm:w-[74px] sm:h-[86px] pointer-events-none'
+                        ? ov.isTracked
+                          ? 'w-[74px] h-[86px] pointer-events-none'
+                          : 'w-16 h-20 sm:w-[74px] sm:h-[86px] pointer-events-none'
                         : ov.drapeNecklace
-                        ? 'w-44 sm:w-52 pointer-events-none'
+                        ? ov.isTracked
+                          ? 'w-52 pointer-events-none'
+                          : 'w-44 sm:w-52 pointer-events-none'
                         : ov.fitNosePin
-                        ? 'w-7 h-8 sm:w-8 sm:h-9 pointer-events-none'
+                        ? ov.isTracked
+                          ? 'w-8 h-9 pointer-events-none'
+                          : 'w-7 h-8 sm:w-8 sm:h-9 pointer-events-none'
+                        : ov.isTracked
+                        ? 'w-52 h-52 pointer-events-none'
                         : 'w-44 h-44 sm:w-52 sm:h-52 pointer-events-none'
                     }
                   />

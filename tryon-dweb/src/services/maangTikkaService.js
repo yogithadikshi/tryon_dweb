@@ -203,7 +203,7 @@ function buildCenteredPartDataUrl(srcCanvas, x0, x1, y0, y1, pivotX, straightDeg
   if (!wctx) return null;
   wctx.drawImage(srcCanvas, x0, y0, cw, ch, 0, 0, cw, ch);
 
-  if (Math.abs(straightDeg) >= 3 && Math.abs(straightDeg) <= 32) {
+  if (Math.abs(straightDeg) >= 3 && Math.abs(straightDeg) <= 45) {
     const rad = (-straightDeg * Math.PI) / 180;
     const cos = Math.abs(Math.cos(rad));
     const sin = Math.abs(Math.sin(rad));
@@ -245,7 +245,7 @@ function buildCenteredPartDataUrl(srcCanvas, x0, x1, y0, y1, pivotX, straightDeg
 
   // Re-measure pivot at bottom join (chain) or top bail (pendant) of rotated crop
   let localPivotX = pivotX - x0;
-  if (Math.abs(straightDeg) >= 3 && Math.abs(straightDeg) <= 32) {
+  if (Math.abs(straightDeg) >= 3 && Math.abs(straightDeg) <= 45) {
     const bandRows = Math.max(3, Math.floor((maxY - minY) * 0.15));
     const joinStart = pivotAtTop ? minY : Math.max(minY, maxY - bandRows);
     const joinEnd = pivotAtTop ? Math.min(maxY, minY + bandRows) : maxY;
@@ -577,7 +577,7 @@ export function splitMaangTikkaImage(imageUrl) {
         const pendantDy = Math.max(1, pendantH * 0.55);
         const pendantSkewDeg = (Math.atan2(-(pendantBotX - pendantTopX), pendantDy) * 180) / Math.PI;
         const pendantAdjustDeg =
-          Math.abs(pendantSkewDeg) >= 3 && Math.abs(pendantSkewDeg) <= 32
+          Math.abs(pendantSkewDeg) >= 3 && Math.abs(pendantSkewDeg) <= 45
             ? pendantSkewDeg
             : 0;
 

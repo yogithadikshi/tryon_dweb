@@ -25,13 +25,17 @@ import {
 
 const {
   FINGER_OPTIONS,
+  analyzeForeheadGeometry,
   computeBracelet3DPose,
   computeFaceAnchors,
   computeHandAnchors,
+  computeNecklaceBodyAnchor,
   computePoseBracelet3DPose,
   computePoseWristAnchor,
   computeRing3DPose,
+  sampleForeheadHairline,
   selectPrimaryFaceLandmarks,
+  selectPrimaryPoseLandmarks,
   smoothBraceletPose,
   smoothRingPose,
 } = mediapipeTryOn;
@@ -784,7 +788,7 @@ test('anchors necklace to body shoulders instead of head tilt and handles ear ya
   });
   expect(fullLeftNose.anchors[0].opacity).toBe(1);
 
-  // Maang tikka anchors right at the hair parting (21% faceHeight above forehead landmark 10)
+  // Maang tikka anchors right at the upper-forehead hairline (landmark 10) so pendant sits on forehead, not hair
   const tikkaAnchor = computeFaceAnchors(yawedLeftFace, 'maang-tikka', {
     mediaW: 1280,
     mediaH: 720,
@@ -792,7 +796,8 @@ test('anchors necklace to body shoulders instead of head tilt and handles ear ya
     boxH: 720,
     mirrored: false,
   });
-  expect(tikkaAnchor.anchors[0].y).toBeCloseTo(11.6, 1);
+  expect(tikkaAnchor.anchors[0].y).toBeGreaterThan(20);
+  expect(tikkaAnchor.anchors[0].y).toBeLessThan(26);
 
   // Pose wrist fallback produces bracelet anchor when fingers aren't visible
   const bracelet = computePoseWristAnchor(poseLandmarks, {
@@ -1027,9 +1032,8 @@ test('detectMaangTikkaSplit finds chain-to-pendant seam and JewelleryVisual fold
   await waitFor(() => {
     const pendantImg = screen.getByAltText('Bridal Maang Tikka');
     expect(pendantImg).toHaveAttribute('src', 'data:image/png;base64,PENDANT');
-    const chainImg = pendantImg.previousSibling;
-    expect(chainImg).toHaveAttribute('src', 'data:image/png;base64,CHAIN');
-    expect(chainImg.style.transform).toContain('rotateX(64deg)');
+    expect(pendantImg.previousSibling).toBeNull();
+    expect(screen.queryByRole('img', { hidden: true })).toBe(pendantImg);
   });
 });
 
@@ -1609,4 +1613,212 @@ test('3D bracelets track wrist pose like rings, polarly unwrap circular bracelet
   const sideMidIdx = (0 * strideY + 2) * 3;   // far left edge, middle vertical row
   expect(domed.positions[centerMidIdx + 2]).toBeGreaterThan(domed.positions[centerRimIdx + 2]);
   expect(domed.colors[centerMidIdx]).toBeGreaterThan(domed.colors[sideMidIdx]);
+});
+
+test('multi-person try-on adapts cleanly across faces, distances, head turns, and screen sizes', () => {
+  const makePerson = ({ cx = 0.5, cy = 0.42, spanX = 0.24, spanY = 0.34, yawShift = 0 } = {}) => {
+    const lm = Array.from({ length: 468 }, () => ({ x: cx, y: cy, z: 0 }));
+    lm[10] = { x: cx, y: cy - spanY * 0.5, z: 0 };
+    lm[151] = { x: cx, y: cy - spanY * 0.36, z: 0 };
+    lm[9] = { x: cx, y: cy - spanY * 0.22, z: 0 };
+    lm[152] = { x: cx, y: cy + spanY * 0.5, z: 0 };
+    lm[33] = { x: cx - spanX * 0.28 + yawShift * 0.3, y: cy - spanY * 0.1, z: 0 };
+    lm[263] = { x: cx + spanX * 0.28 + yawShift * 0.3, y: cy - spanY * 0.1, z: 0 };
+    lm[234] = { x: cx - spanX * 0.5, y: cy, z: 0 };
+    lm[454] = { x: cx + spanX * 0.5, y: cy, z: 0 };
+    lm[177] = { x: cx - spanX * 0.45, y: cy + spanY * 0.22, z: 0 };
+    lm[401] = { x: cx + spanX * 0.45, y: cy + spanY * 0.22, z: 0 };
+    lm[1] = { x: cx + yawShift, y: cy + spanY * 0.08, z: -0.05 };
+    lm[279] = { x: cx + spanX * 0.12 + yawShift, y: cy + spanY * 0.11, z: -0.02 };
+    lm[278] = { x: cx + spanX * 0.1 + yawShift, y: cy + spanY * 0.08, z: -0.02 };
+    lm[49] = { x: cx - spanX * 0.12 + yawShift, y: cy + spanY * 0.11, z: -0.02 };
+    lm[48] = { x: cx - spanX * 0.1 + yawShift, y: cy + spanY * 0.08, z: -0.02 };
+    return lm;
+  };
+
+  // Foreground pose matching foreground face beats a background coworker pose
+  const fgFace = makePerson({ cx: 0.48, spanX: 0.24 });
+  const bgPose = Array.from({ length: 33 }, () => ({ x: 0.85, y: 0.45, visibility: 0.9, presence: 0.9 }));
+  bgPose[0] = { x: 0.85, y: 0.3, visibility: 0.9, presence: 0.9 };
+  bgPose[11] = { x: 0.78, y: 0.55, visibility: 0.9, presence: 0.9 };
+  bgPose[12] = { x: 0.92, y: 0.55, visibility: 0.9, presence: 0.9 };
+  const fgPose = Array.from({ length: 33 }, () => ({ x: 0.48, y: 0.75, visibility: 0.95, presence: 0.95 }));
+  fgPose[0] = { x: 0.48, y: 0.42, visibility: 0.95, presence: 0.95 };
+  fgPose[11] = { x: 0.28, y: 0.79, visibility: 0.95, presence: 0.95 };
+  fgPose[12] = { x: 0.68, y: 0.79, visibility: 0.95, presence: 0.95 };
+  expect(selectPrimaryPoseLandmarks([bgPose, fgPose], fgFace)).toBe(fgPose);
+
+  // Necklace sits anatomically on the collarbone between chin (59%) and shoulders (79%) rather than dropping to shoulder line
+  const collar = computeNecklaceBodyAnchor(fgPose, {
+    faceLandmarks: fgFace,
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+    category: 'Necklace',
+  });
+  expect(collar.anchors[0].x).toBeGreaterThan(47);
+  expect(collar.anchors[0].x).toBeLessThan(49);
+  expect(collar.anchors[0].y).toBeGreaterThan(75);
+  expect(collar.anchors[0].y).toBeLessThan(84);
+
+  // Maang Tikka stays anchored at the upper forehead hairline (~25%), never flying off above landmark 10
+  const tikka = computeFaceAnchors(fgFace, 'maang-tikka', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  expect(tikka.anchors[0].y).toBeGreaterThan(23);
+  expect(tikka.anchors[0].y).toBeLessThan(30);
+
+  // Narrow mobile viewport (375px) scales down proportionally with face pixel size compared to desktop (845px)
+  const earDesktop = computeFaceAnchors(fgFace, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  const earMobile = computeFaceAnchors(fgFace, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 375,
+    boxH: 340,
+    mirrored: false,
+  });
+  expect(earMobile.anchors[0].scale).toBeLessThan(earDesktop.anchors[0].scale * 0.65);
+
+  // Subtle ~12deg turn hides the occluded far-side ear so it never sticks onto the cheek
+  const turnedGirl = makePerson({ cx: 0.5, spanX: 0.24, yawShift: -0.05 });
+  const turnedEars = computeFaceAnchors(turnedGirl, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  expect(turnedEars.anchors[0].opacity).toBe(0);
+  expect(turnedEars.anchors[1].opacity).toBe(1);
+
+  // Shorter forehead shrinks Maang Tikka scale cleanly while preserving flexible head-chain reach
+  const shortForehead = makePerson({ cx: 0.5, spanX: 0.24, spanY: 0.34 });
+  shortForehead[10] = { x: 0.5, y: 0.285, z: 0 };
+  const tikkaShort = computeFaceAnchors(shortForehead, 'maang-tikka', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: false,
+  });
+  expect(tikkaShort.anchors[0].scale).toBeLessThan(tikka.anchors[0].scale);
+  expect(tikkaShort.anchors[0].chainFlexPct).toBeGreaterThanOrEqual(88);
+
+  // Backlit tall forehead (skin RGB 127,111,98 vs backlit hair RGB 89,106,116 below bright wall) detects high hairline (~1.44x)
+  let mockImgMode = 'backlit';
+  const mockCanvas = document.createElement('canvas');
+  mockCanvas.width = 100;
+  mockCanvas.height = 100;
+  jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+    drawImage: jest.fn(),
+    getImageData: (_x, _y, w, h) => {
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (let py = 0; py < h; py++) {
+        for (let px = 0; px < w; px++) {
+          let r = 127; let g = 111; let b = 98; // skin y=44..99
+          if (py < 24) { r = 247; g = 255; b = 255; }
+          else if (py < 44) {
+            if (mockImgMode === 'parted' && Math.abs(px - 47) <= 1) {
+              r = 135; g = 115; b = 98; // visible parting peak at -3px
+            } else if (mockImgMode === 'backlit') {
+              r = 89; g = 106; b = 116; // backlit dark hair y=24..43
+            } else {
+              r = 60; g = 65; b = 70;
+            }
+          } else if (mockImgMode !== 'backlit') {
+            r = 135; g = 115; b = 98;
+          }
+          const idx = (py * w + px) * 4;
+          data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = 255;
+        }
+      }
+      return { data };
+    },
+  }));
+  const backlit = sampleForeheadHairline(
+    mockCanvas,
+    { px: 50, py: 80 }, // glabella
+    { px: 50, py: 55 }, // landmark 10 (browTo10 = 25px, actual hairline at y=44 -> 36px = 1.44x)
+    { mediaW: 100, mediaH: 100, boxW: 100, boxH: 100, mirrored: false }
+  );
+  expect(backlit.hairlineMult).toBeGreaterThan(1.32);
+  expect(backlit.hairlineMult).toBeLessThan(1.60);
+  expect(backlit.partingOffsetMult).toBe(0);
+  expect(backlit.ambientLight.brightness).toBeLessThan(1.0);
+  expect(backlit.ambientLight.brightness).toBeGreaterThan(0.8);
+
+  // Visible middle hair partition (e.g. skin parting shifted slightly left at x=47) & src-change cache invalidation
+  mockImgMode = 'parted';
+  const partedImg = document.createElement('img');
+  partedImg.src = 'https://example.test/person-a.jpg';
+  Object.defineProperty(partedImg, 'naturalWidth', { value: 100 });
+  Object.defineProperty(partedImg, 'naturalHeight', { value: 100 });
+  const parted = sampleForeheadHairline(
+    partedImg,
+    { px: 50, py: 80 },
+    { px: 50, py: 55 },
+    { mediaW: 100, mediaH: 100, boxW: 100, boxH: 100, mirrored: false }
+  );
+  expect(parted.partingOffsetMult).toBeLessThan(-0.04);
+  partedImg.src = 'https://example.test/person-b.jpg';
+  mockImgMode = 'unparted';
+  const unparted = sampleForeheadHairline(
+    partedImg,
+    { px: 50, py: 80 },
+    { px: 50, py: 55 },
+    { mediaW: 100, mediaH: 100, boxW: 100, boxH: 100, mirrored: false }
+  );
+  expect(unparted.partingOffsetMult).toBe(0);
+
+  // Per-face forehead geometry detects width, height, centre, eyebrow line, hairline & chain length
+  const wideFace = makePerson({ cx: 0.5, spanX: 0.30, spanY: 0.38 });
+  wideFace[54] = { x: 0.36, y: 0.28, z: 0 };
+  wideFace[284] = { x: 0.64, y: 0.28, z: 0 };
+  wideFace[105] = { x: 0.43, y: 0.32, z: 0 };
+  wideFace[334] = { x: 0.57, y: 0.32, z: 0 };
+  const geoWide = analyzeForeheadGeometry(wideFace, { mediaW: 1280, mediaH: 720, boxW: 845, boxH: 528, mirrored: false });
+  expect(geoWide.foreheadWidthPx).toBeGreaterThan(200);
+  expect(geoWide.foreheadHeightPx).toBeGreaterThan(40);
+  expect(geoWide.foreheadCenter.x).toBeCloseTo(50, 0);
+  expect(geoWide.eyebrowPosition.y).toBeLessThan(34);
+  expect(geoWide.estimatedHairline.y).toBeLessThan(geoWide.foreheadCenter.y);
+  expect(geoWide.chainLengthPx).toBeGreaterThan(15);
+
+  // Automatic forehead positioning renders cleanly without manual Pos X / Pos Y sliders, while Size & Angle remain active
+  const tikkaPiece = {
+    id: 44,
+    name: 'Rosegold Maang Tikka',
+    category: 'Maang Tikka',
+    itemCode: 'RMT001',
+    tryOnZone: 'maang-tikka',
+    defaultPos: { x: 50, y: 14, scale: 0.8 },
+    renderSvg: (c) => <svg data-testid="svg-tikka-manual" className={c} />,
+  };
+  render(
+    <TryOnStudio
+      pieces={[tikkaPiece]}
+      selectedPiece={tikkaPiece}
+      mode="preview"
+      onSelectPiece={jest.fn()}
+    />
+  );
+  expect(screen.queryByLabelText('Pos X')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Pos Y')).not.toBeInTheDocument();
+  const angleSlider = screen.getByLabelText('Angle');
+  fireEvent.change(angleSlider, { target: { value: '12' } });
+  const stageEl = screen.getByLabelText('Virtual try-on stage');
+  const overlayDiv = within(stageEl).getByTestId('svg-tikka-manual').closest('div[role="presentation"]');
+  expect(overlayDiv.style.transform).toContain('rotate(12deg)');
 });
