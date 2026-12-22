@@ -5,7 +5,17 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
-builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+builder.Services.AddDbContext<ApplicationDbContext>(o =>
+    o.UseSqlServer(
+        builder.Configuration.GetConnectionString("DefaultConnection"),
+        sql =>
+        {
+            sql.CommandTimeout(60);
+            sql.EnableRetryOnFailure(
+                maxRetryCount: 3,
+                maxRetryDelay: TimeSpan.FromSeconds(5),
+                errorNumbersToAdd: new[] { -2 });
+        }));
 builder.Services.AddSingleton<OnnxBackgroundRemovalService>();
 builder.Services.AddSingleton<IBackgroundRemovalService>(sp => sp.GetRequiredService<OnnxBackgroundRemovalService>());
 builder.Services.AddHostedService<OnnxWarmupService>();

@@ -3,9 +3,12 @@ import App from './App';
 import CatalogAdmin from './components/CatalogAdmin';
 import JewelleryVisual from './components/JewelleryVisual';
 import {
+  BRACELET_OCCLUDER_SCALE,
   RING_OCCLUDER_SCALE,
   RING_WRAP_ARC,
   computeCurvedRingWrapVertices,
+  computeDomedBraceletArcVertices,
+  computeFullWrapStripVertices,
   createCurvedRingWrapGeometry,
 } from './components/RingTryOnCanvas';
 import TryOnStudio from './components/TryOnStudio';
@@ -14,19 +17,26 @@ import * as maangTikkaService from './services/maangTikkaService';
 import * as mediapipeTryOn from './services/mediapipeTryOn';
 import { analyzeNecklaceGeometry } from './services/necklaceDrapeService';
 import { classifyNosePinShape, detectNoseStudFrontBounds } from './services/nosePinService';
-import { analyzeRingProductAsset } from './services/ringAssetAnalyzer';
+import {
+  analyzeRingProductAsset,
+  detectBackArcCutY,
+  polarUnwrapBraceletData,
+} from './services/ringAssetAnalyzer';
 
 const {
   FINGER_OPTIONS,
   analyzeForeheadGeometry,
+  computeBracelet3DPose,
   computeFaceAnchors,
   computeHandAnchors,
   computeNecklaceBodyAnchor,
+  computePoseBracelet3DPose,
   computePoseWristAnchor,
   computeRing3DPose,
   sampleForeheadHairline,
   selectPrimaryFaceLandmarks,
   selectPrimaryPoseLandmarks,
+  smoothBraceletPose,
   smoothRingPose,
 } = mediapipeTryOn;
 
@@ -1439,6 +1449,170 @@ test('supports switching nose pin manually between Left and Right nostrils', () 
   });
   expect(sideNose.anchors[0].x).toBeGreaterThan(46);
   expect(sideNose.anchors[0].y).toBeLessThan(rightNose.anchors[0].y);
+});
+
+test('3D bracelets track wrist pose like rings, polarly unwrap circular bracelets, and wrap 360° around the wrist', () => {
+  const mkHand = (indexX, pinkyX, tiltZ = 0) => {
+    const lm = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+    lm[0] = { x: 0.5, y: 0.78, z: 0 };
+    lm[5] = { x: indexX, y: 0.52, z: -tiltZ };
+    lm[9] = { x: 0.5, y: 0.50, z: 0 };
+    lm[17] = { x: pinkyX, y: 0.55, z: tiltZ };
+    return lm;
+  };
+
+  // Matches computeRing3DPose live Chrome orientation convention (Front on knuckles, Back on palm)
+  const wristFront = computeBracelet3DPose(mkHand(0.58, 0.40), {
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const wristBack = computeBracelet3DPose(mkHand(0.40, 0.58), {
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const ringPose = computeRing3DPose(mkHand(0.58, 0.40), {
+    fingerId: 'ring',
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const wristPose = wristFront;
+  expect(wristFront.zone).toBe('bracelet');
+  expect(wristFront.fingerRadiusPx).toBeGreaterThan(ringPose.fingerRadiusPx);
+  expect(wristFront.dorsalNormal.z).toBeGreaterThan(0.9);
+  expect(wristFront.trackedLabel).toContain('Front');
+  expect(wristBack.dorsalNormal.z).toBeLessThan(-0.9);
+  expect(wristBack.trackedLabel).toContain('Back');
+
+  // Sideways 90° rotation keeps physical wrist width constant (no collapse) & reports Left/Right Side
+  const wristSide = computeBracelet3DPose(mkHand(0.50, 0.50, 0.09), {
+    handedness: 'Left',
+    mirrored: true,
+  });
+  expect(Math.abs(wristSide.dorsalNormal.x)).toBeGreaterThan(0.9);
+  expect(wristSide.trackedLabel).toMatch(/Left Side|Right Side/);
+  expect(wristSide.wristWidthPx).toBeGreaterThan(ringPose.fingerRadiusPx * 2);
+
+  // Great-circle slerp3 smoothly turns 180° around the wrist without collapsing to zero
+  const midFlip = smoothBraceletPose(wristFront, wristBack);
+  expect(
+    Math.hypot(midFlip.dorsalNormal.x, midFlip.dorsalNormal.y, midFlip.dorsalNormal.z)
+  ).toBeCloseTo(1, 3);
+
+  // Turning wrist changes dorsal normal X cleanly
+  const turnedL = computeBracelet3DPose(mkHand(0.58, 0.40, -0.06), {
+    handedness: 'Left',
+    mirrored: true,
+  });
+  const turnedR = computeBracelet3DPose(mkHand(0.58, 0.40, 0.06), {
+    handedness: 'Left',
+    mirrored: true,
+  });
+  expect(turnedL.dorsalNormal.x).not.toBeCloseTo(turnedR.dorsalNormal.x, 1);
+
+  // Smoothing retains wrist identity and damps small jitter
+  const smoothed = smoothBraceletPose(wristPose, {
+    ...wristPose,
+    centerTx: wristPose.centerTx + 2,
+  });
+  expect(smoothed.centerTx).toBeGreaterThan(wristPose.centerTx);
+  expect(smoothed.centerTx).toBeLessThan(wristPose.centerTx + 2);
+
+  // PoseLandmarker fallback produces valid 3D wrist pose when hand is absent
+  const poseLm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.9, presence: 0.9 }));
+  poseLm[13] = { x: 0.3, y: 0.75, z: 0, visibility: 0.9, presence: 0.9 };
+  poseLm[15] = { x: 0.42, y: 0.52, z: 0, visibility: 0.95, presence: 0.95 };
+  const poseWrist = computePoseBracelet3DPose(poseLm, { boxW: 1280, boxH: 720 });
+  expect(poseWrist).toBeTruthy();
+  expect(poseWrist.fingerRadiusPx).toBeGreaterThan(0);
+
+  // Polar unwrap detects circular hollow bracelet (e.g. tennis / Cuban link)
+  const size = 120;
+  const circleData = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = Math.hypot(x - 60, y - 60);
+      if (r >= 40 && r <= 50) {
+        const idx = (y * size + x) * 4;
+        circleData[idx] = 225;
+        circleData[idx + 1] = 185;
+        circleData[idx + 2] = 95;
+        circleData[idx + 3] = 255;
+      }
+    }
+  }
+  const strip = polarUnwrapBraceletData(circleData, size, size, 256, 48);
+  expect(strip).toBeTruthy();
+  expect(strip.width).toBe(256);
+  expect(strip.height).toBe(48);
+  expect(strip.stripAspect).toBeGreaterThan(2.6);
+
+  // Closed 360° oval wrist geometry wraps cleanly outside the wrist occluder
+  const wrap = computeFullWrapStripVertices(1.05, 0.76, 0.4, 48);
+  const zs = [];
+  const xs = [];
+  for (let i = 0; i < wrap.positions.length; i += 3) {
+    xs.push(wrap.positions[i]);
+    zs.push(wrap.positions[i + 2]);
+  }
+  expect(Math.max(...xs)).toBeGreaterThan(BRACELET_OCCLUDER_SCALE.x);
+  expect(Math.min(...zs)).toBeLessThan(-0.7);
+  expect(Math.max(...zs)).toBeGreaterThan(0.7);
+
+  // Open-cuff back image (far upper arch + two end-caps with open gap in middle)
+  const bw = 120;
+  const bh = 80;
+  const backCuff = new Uint8ClampedArray(bw * bh * 4);
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const inTopArch = y >= 10 && y <= 24 && x >= 10 && x <= 110;
+      const inEndCaps = y >= 54 && y <= 70 && ((x >= 10 && x <= 44) || (x >= 76 && x <= 110));
+      if (inTopArch || inEndCaps) {
+        backCuff[(y * bw + x) * 4 + 3] = 255;
+      }
+    }
+  }
+  const cutY = detectBackArcCutY(backCuff, bw, bh);
+  expect(cutY).not.toBeNull();
+  expect(cutY).toBeGreaterThanOrEqual(24);
+  expect(cutY).toBeLessThanOrEqual(54);
+
+  // Per-user wrist measurement & Front View / Back View switcher in TryOnStudio
+  expect(wristPose.wristWidthPx).toBeGreaterThan(0);
+  expect(wristPose.trackedLabel).toContain('px');
+
+  const braceletPiece = {
+    id: 49,
+    name: 'Gents Gold Bracelet',
+    category: 'Gents Bracelet',
+    metal: 'Gold',
+    tryOnZone: 'bracelet',
+    defaultPos: { x: 50, y: 60, scale: 1 },
+    renderSvg: (c) => <svg data-testid="svg-bracelet" className={c} />,
+  };
+  render(
+    <TryOnStudio
+      mode="preview"
+      pieces={[braceletPiece]}
+      selectedPiece={braceletPiece}
+      onSelectPiece={jest.fn()}
+    />
+  );
+  const frontViewBtn = screen.getByRole('button', { name: 'Front View' });
+  const backViewBtn = screen.getByRole('button', { name: 'Back View' });
+  expect(frontViewBtn).toBeInTheDocument();
+  expect(backViewBtn).toBeInTheDocument();
+  expect(frontViewBtn.className).toContain('gold-shimmer-btn');
+  fireEvent.click(backViewBtn);
+  expect(backViewBtn.className).toContain('gold-shimmer-btn');
+
+  // Domed comfort-fit bracelet geometry bows outward at center and shades edges darker than front
+  const domed = computeDomedBraceletArcVertices(1.05, 0.77, 0.6, Math.PI, 0, true, 16, 4, 0.04);
+  const strideY = 5;
+  const centerMidIdx = (8 * strideY + 2) * 3; // front center, middle vertical row
+  const centerRimIdx = (8 * strideY + 0) * 3; // front center, bottom rim
+  const sideMidIdx = (0 * strideY + 2) * 3;   // far left edge, middle vertical row
+  expect(domed.positions[centerMidIdx + 2]).toBeGreaterThan(domed.positions[centerRimIdx + 2]);
+  expect(domed.colors[centerMidIdx]).toBeGreaterThan(domed.colors[sideMidIdx]);
 });
 
 test('multi-person try-on adapts cleanly across faces, distances, head turns, and screen sizes', () => {

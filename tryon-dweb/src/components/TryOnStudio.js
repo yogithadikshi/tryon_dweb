@@ -5,9 +5,9 @@ import {
 } from '../data/jewellery';
 import {
   FINGER_OPTIONS,
+  computeBracelet3DPose,
   computeFaceAnchors,
-  computeHandAnchors,
-  computePoseWristAnchor,
+  computePoseBracelet3DPose,
   computeRing3DPose,
   getFaceLandmarker,
   getHandLandmarker,
@@ -17,6 +17,7 @@ import {
   selectPrimaryFaceLandmarks,
   selectPrimaryPoseLandmarks,
   smoothAnchors,
+  smoothBraceletPose,
   smoothRingPose,
 } from '../services/mediapipeTryOn';
 import CategoryFilter from './CategoryFilter';
@@ -52,10 +53,13 @@ export default function TryOnStudio({
   const streamRef = useRef(null);
   const stageRef = useRef(null);
   const ringCanvasRef = useRef(null);
+  const braceletCanvasRef = useRef(null);
   const lastVideoTimeRef = useRef(-1);
   const smoothedAnchorsByZoneRef = useRef({});
   const smoothedRingPoseRef = useRef(null);
+  const smoothedBraceletPoseRef = useRef(null);
   const missedHandFramesRef = useRef(0);
+  const missedBraceletFramesRef = useRef(0);
   const missedFramesByZoneRef = useRef({});
 
   const [cameraError, setCameraError] = useState('');
@@ -69,10 +73,12 @@ export default function TryOnStudio({
   const [pieceAdjustments, setPieceAdjustments] = useState({});
   const [selectedFinger, setSelectedFinger] = useState('ring');
   const [ringView, setRingView] = useState('front');
+  const [braceletView, setBraceletView] = useState('front');
   const [selectedNoseSide, setSelectedNoseSide] = useState('auto'); // 'auto' | 'left' | 'right'
   const [trackingStatus, setTrackingStatus] = useState('Standby');
   const [trackedAnchorsByZone, setTrackedAnchorsByZone] = useState({});
   const [ringPose, setRingPose] = useState(null);
+  const [braceletPose, setBraceletPose] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [draggingPieceId, setDraggingPieceId] = useState(null);
   const [draggingAnchorKey, setDraggingAnchorKey] = useState(null);
@@ -131,6 +137,11 @@ export default function TryOnStudio({
 
   const wornRingPiece = useMemo(
     () => wornPieces.find((p) => getPieceZone(p) === 'ring') || null,
+    [wornPieces]
+  );
+
+  const wornBraceletPiece = useMemo(
+    () => wornPieces.find((p) => getPieceZone(p) === 'bracelet') || null,
     [wornPieces]
   );
 
@@ -207,6 +218,14 @@ export default function TryOnStudio({
     setRingView('front');
   }, [wornRingPiece?.id]);
 
+  useEffect(() => {
+    smoothedBraceletPoseRef.current = null;
+    setBraceletView('front');
+    if (wornBraceletPiece?.id) {
+      updatePieceAdj(wornBraceletPiece.id, { manualOffset: { x: 0, y: 0 } });
+    }
+  }, [wornBraceletPiece?.id]);
+
   const handleToggleLayerPiece = (piece) => {
     if (!piece) return;
     const alreadyWorn = wornPieces.some((p) => p.id === piece.id);
@@ -218,9 +237,10 @@ export default function TryOnStudio({
       setMultiWear(true);
     }
     setWornPieces((prev) => {
-      if (getPieceZone(piece) === 'ring') {
-        // Only one 3D ring canvas renders at a time; swap ring slot cleanly
-        return [...prev.filter((p) => getPieceZone(p) !== 'ring'), piece];
+      const pieceZone = getPieceZone(piece);
+      if (pieceZone === 'ring' || pieceZone === 'bracelet') {
+        // Only one 3D canvas renders per ring/bracelet slot; swap slot cleanly
+        return [...prev.filter((p) => getPieceZone(p) !== pieceZone), piece];
       }
       return [...prev, piece];
     });
@@ -238,6 +258,10 @@ export default function TryOnStudio({
     if (zoneRemoved === 'ring') {
       smoothedRingPoseRef.current = null;
       setRingPose(null);
+    }
+    if (zoneRemoved === 'bracelet') {
+      smoothedBraceletPoseRef.current = null;
+      setBraceletPose(null);
     }
   };
 
@@ -321,18 +345,23 @@ export default function TryOnStudio({
       if (!autoTrack) {
         smoothedAnchorsByZoneRef.current = {};
         smoothedRingPoseRef.current = null;
+        smoothedBraceletPoseRef.current = null;
         setTrackedAnchorsByZone({});
         setRingPose(null);
+        setBraceletPose(null);
         setTrackingStatus('Manual Adjust Mode');
       } else if (wornZones.length > 0 && !hasTrackableZone) {
         smoothedAnchorsByZoneRef.current = {};
         smoothedRingPoseRef.current = null;
+        smoothedBraceletPoseRef.current = null;
         setTrackedAnchorsByZone({});
         setRingPose(null);
+        setBraceletPose(null);
         setTrackingStatus('Drag to Position');
       } else if (wornZones.length === 0) {
         setTrackedAnchorsByZone({});
         setRingPose(null);
+        setBraceletPose(null);
         setTrackingStatus('Select ornaments to try on');
       }
       return undefined;
@@ -438,29 +467,53 @@ export default function TryOnStudio({
               }
             }
 
+            if (activeZones.includes('bracelet')) {
+              let rawBraceletPose = null;
+              if (handLm) {
+                const handedness =
+                  handResult?.handednesses?.[0]?.[0]?.categoryName || null;
+                rawBraceletPose = computeBracelet3DPose(handLm, {
+                  handedness,
+                  mediaEl: video,
+                  mediaW: video.videoWidth,
+                  mediaH: video.videoHeight,
+                  boxW: box.width,
+                  boxH: box.height,
+                  mirrored: true,
+                });
+              } else if (poseLm) {
+                rawBraceletPose = computePoseBracelet3DPose(poseLm, {
+                  mediaEl: video,
+                  mediaW: video.videoWidth,
+                  mediaH: video.videoHeight,
+                  boxW: box.width,
+                  boxH: box.height,
+                  mirrored: true,
+                });
+              }
+              if (rawBraceletPose) {
+                missedBraceletFramesRef.current = 0;
+                const smoothedB = smoothBraceletPose(
+                  smoothedBraceletPoseRef.current,
+                  rawBraceletPose
+                );
+                smoothedBraceletPoseRef.current = smoothedB;
+                setBraceletPose(smoothedB);
+                activeLabels.push(smoothedB.trackedLabel);
+              } else {
+                missedBraceletFramesRef.current += 1;
+                if (missedBraceletFramesRef.current >= 4) {
+                  smoothedBraceletPoseRef.current = null;
+                  setBraceletPose(null);
+                }
+              }
+            }
+
             activeZones
-              .filter((z) => z !== 'ring' && z !== 'manual')
+              .filter((z) => z !== 'ring' && z !== 'bracelet' && z !== 'manual')
               .forEach((zone) => {
                 let computed = null;
-                if (zone === 'bracelet') {
-                  if (handLm) {
-                    computed = computeHandAnchors(handLm, 'bracelet', {
-                      mediaW: video.videoWidth,
-                      mediaH: video.videoHeight,
-                      boxW: box.width,
-                      boxH: box.height,
-                      mirrored: true,
-                    });
-                  } else if (poseLm) {
-                    computed = computePoseWristAnchor(poseLm, {
-                      mediaW: video.videoWidth,
-                      mediaH: video.videoHeight,
-                      boxW: box.width,
-                      boxH: box.height,
-                      mirrored: true,
-                    });
-                  }
-                } else if (faceLm || (zone === 'necklace' && poseLm)) {
+                if (faceLm || (zone === 'necklace' && poseLm)) {
                   const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
                   computed = computeFaceAnchors(faceLm, zone, {
                     mediaEl: video,
@@ -510,6 +563,8 @@ export default function TryOnStudio({
               setTrackingStatus(
                 activeZones.length === 1 && activeZones[0] === 'ring'
                   ? 'Show hand in camera to fit 3D ring'
+                  : activeZones.length === 1 && activeZones[0] === 'bracelet'
+                  ? 'Show wrist in camera to fit 3D bracelet'
                   : needsHand && !needsFace
                   ? 'Show hand in camera to auto-fit'
                   : 'Center face or body in camera to auto-fit'
@@ -545,6 +600,7 @@ export default function TryOnStudio({
     if (!autoTrack || !displayImage || !hasTrackableZone) {
       if (!autoTrack) {
         setRingPose(null);
+        setBraceletPose(null);
         setTrackedAnchorsByZone({});
       }
       return undefined;
@@ -584,6 +640,7 @@ export default function TryOnStudio({
 
         const nextAnchorsMap = {};
         let nextRingPose = null;
+        let nextBraceletPose = null;
         const activeLabels = [];
 
         if (activeZones.includes('ring') && handLm) {
@@ -602,29 +659,37 @@ export default function TryOnStudio({
           if (nextRingPose) activeLabels.push(nextRingPose.trackedLabel);
         }
 
+        if (activeZones.includes('bracelet')) {
+          if (handLm) {
+            const handedness =
+              handResult?.handednesses?.[0]?.[0]?.categoryName || null;
+            nextBraceletPose = computeBracelet3DPose(handLm, {
+              handedness,
+              mediaEl: imgEl,
+              mediaW: imgEl.naturalWidth,
+              mediaH: imgEl.naturalHeight,
+              boxW: box.width,
+              boxH: box.height,
+              mirrored: false,
+            });
+          } else if (poseLm) {
+            nextBraceletPose = computePoseBracelet3DPose(poseLm, {
+              mediaEl: imgEl,
+              mediaW: imgEl.naturalWidth,
+              mediaH: imgEl.naturalHeight,
+              boxW: box.width,
+              boxH: box.height,
+              mirrored: false,
+            });
+          }
+          if (nextBraceletPose) activeLabels.push(nextBraceletPose.trackedLabel);
+        }
+
         activeZones
-          .filter((z) => z !== 'ring' && z !== 'manual')
+          .filter((z) => z !== 'ring' && z !== 'bracelet' && z !== 'manual')
           .forEach((zone) => {
             let computed = null;
-            if (zone === 'bracelet') {
-              if (handLm) {
-                computed = computeHandAnchors(handLm, 'bracelet', {
-                  mediaW: imgEl.naturalWidth,
-                  mediaH: imgEl.naturalHeight,
-                  boxW: box.width,
-                  boxH: box.height,
-                  mirrored: false,
-                });
-              } else if (poseLm) {
-                computed = computePoseWristAnchor(poseLm, {
-                  mediaW: imgEl.naturalWidth,
-                  mediaH: imgEl.naturalHeight,
-                  boxW: box.width,
-                  boxH: box.height,
-                  mirrored: false,
-                });
-              }
-            } else if (faceLm || (zone === 'necklace' && poseLm)) {
+            if (faceLm || (zone === 'necklace' && poseLm)) {
               const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
               computed = computeFaceAnchors(faceLm, zone, {
                 mediaEl: imgEl,
@@ -646,6 +711,7 @@ export default function TryOnStudio({
 
         if (!cancelled) {
           setRingPose(nextRingPose);
+          setBraceletPose(nextBraceletPose);
           setTrackedAnchorsByZone(nextAnchorsMap);
           setTrackingStatus(
             activeLabels.length > 1
@@ -658,6 +724,7 @@ export default function TryOnStudio({
           setTrackingStatus('MediaPipe offline · Drag manually');
           setTrackedAnchorsByZone({});
           setRingPose(null);
+          setBraceletPose(null);
         }
       }
     };
@@ -733,6 +800,9 @@ export default function TryOnStudio({
     if (ringCanvasRef.current && wornRingPiece) {
       ctx.drawImage(ringCanvasRef.current, 0, 0, outW, outH);
     }
+    if (braceletCanvasRef.current && wornBraceletPiece) {
+      ctx.drawImage(braceletCanvasRef.current, 0, 0, outW, outH);
+    }
 
     const link = document.createElement('a');
     link.download = `dikshi-tryon-${selectedPiece?.itemCode || 'ring'}.png`;
@@ -757,6 +827,13 @@ export default function TryOnStudio({
         manualOffset: {
           x: pointerX - ringPose.xPct,
           y: pointerY - ringPose.yPct,
+        },
+      });
+    } else if (autoTrack && targetZone === 'bracelet' && braceletPose) {
+      updatePieceAdj(targetPiece.id, {
+        manualOffset: {
+          x: pointerX - braceletPose.xPct,
+          y: pointerY - braceletPose.yPct,
         },
       });
     } else if (autoTrack && targetAnchors?.length) {
@@ -805,10 +882,10 @@ export default function TryOnStudio({
     search: searchQuery,
   });
 
-  // Build live overlays for every worn non-ring ornament simultaneously
+  // Build live overlays for every worn non-ring/non-bracelet ornament simultaneously
   const activeOverlays = wornPieces.flatMap((wornPiece) => {
     const zone = getPieceZone(wornPiece);
-    if (zone === 'ring') return [];
+    if (zone === 'ring' || zone === 'bracelet') return [];
     const adj = getPieceAdj(wornPiece);
     const pieceVisual = getEffectivePiece(wornPiece);
     const zoneAnchors = autoTrack ? trackedAnchorsByZone[zone] : null;
@@ -1059,7 +1136,7 @@ export default function TryOnStudio({
               </div>
             )}
 
-            {/* 3D Ring WebGL Renderer (with finger occlusion & lighting) AND 2D Tracked Overlay(s) */}
+            {/* 3D Ring & Bracelet WebGL Renderers (with finger/wrist occlusion & lighting) AND 2D Tracked Overlay(s) */}
             {wornRingPiece && (() => {
               const ringAdj = getPieceAdj(wornRingPiece);
               const ringVisual = getEffectivePiece(wornRingPiece);
@@ -1081,8 +1158,53 @@ export default function TryOnStudio({
                   canvasRefExternal={ringCanvasRef}
                   onPointerDown={(e) => {
                     e.preventDefault();
-                    onSelectPiece?.(wornRingPiece);
-                    setDraggingPieceId(wornRingPiece.id);
+                    let targetPiece = wornRingPiece;
+                    if (wornBraceletPiece && stageRef.current) {
+                      const rect = stageRef.current.getBoundingClientRect();
+                      const px = ((e.clientX - rect.left) / rect.width) * 100;
+                      const py = ((e.clientY - rect.top) / rect.height) * 100;
+                      const bAdj = getPieceAdj(wornBraceletPiece);
+                      const rx = (autoTrack && ringPose ? ringPose.xPct : ringAdj.overlayPos.x) + (ringAdj.manualOffset?.x || 0);
+                      const ry = (autoTrack && ringPose ? ringPose.yPct : ringAdj.overlayPos.y) + (ringAdj.manualOffset?.y || 0);
+                      const bx = (autoTrack && braceletPose ? braceletPose.xPct : bAdj.overlayPos.x) + (bAdj.manualOffset?.x || 0);
+                      const by = (autoTrack && braceletPose ? braceletPose.yPct : bAdj.overlayPos.y) + (bAdj.manualOffset?.y || 0);
+                      if (Math.hypot(px - bx, py - by) < Math.hypot(px - rx, py - ry)) {
+                        targetPiece = wornBraceletPiece;
+                      }
+                    }
+                    onSelectPiece?.(targetPiece);
+                    setDraggingPieceId(targetPiece.id);
+                    setIsDragging(true);
+                  }}
+                />
+              );
+            })()}
+
+            {wornBraceletPiece && (() => {
+              const bAdj = getPieceAdj(wornBraceletPiece);
+              const bVisual = getEffectivePiece(wornBraceletPiece);
+              const hasBackOrSideUpload =
+                Boolean(bAdj.activeImageUrl) &&
+                bAdj.activeImageUrl !== wornBraceletPiece.primaryImageUrl;
+              return (
+                <RingTryOnCanvas
+                  variant="bracelet"
+                  piece={bVisual}
+                  ringPose={autoTrack ? braceletPose : null}
+                  ringView={braceletView}
+                  rawRingImage={hasBackOrSideUpload}
+                  rendererVersion="natural-3d-v2"
+                  hideWhenUntracked={autoTrack && activeMode !== 'preview'}
+                  manualOffset={bAdj.manualOffset}
+                  scaleMultiplier={bAdj.scaleMultiplier}
+                  rotationOffset={bAdj.rotation}
+                  fallbackPos={bAdj.overlayPos}
+                  canvasRefExternal={braceletCanvasRef}
+                  interactive={!wornRingPiece}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    onSelectPiece?.(wornBraceletPiece);
+                    setDraggingPieceId(wornBraceletPiece.id);
                     setIsDragging(true);
                   }}
                 />
@@ -1413,6 +1535,54 @@ export default function TryOnStudio({
                               activeImageUrl: backImg?.url || wornRingPiece.primaryImageUrl,
                             });
                           }
+                        }}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
+                          active
+                            ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                            : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                        }`}
+                      >
+                        <span className="relative z-10">{v.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {wornBraceletPiece && (
+              <div className="flex flex-wrap items-center justify-between gap-2 w-full pb-3 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 font-semibold">
+                    AI Wrist Fit
+                  </span>
+                  {autoTrack && braceletPose?.wristWidthPx ? (
+                    <span className="text-[10.5px] font-medium px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-white/15 text-emerald-300">
+                      Wrist: {braceletPose.wristWidthPx}px · Auto-Sized
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 mr-1 font-semibold">
+                    Bracelet:
+                  </span>
+                  {[
+                    { id: 'front', label: 'Front View' },
+                    { id: 'back', label: 'Back View' },
+                  ].map((v) => {
+                    const active = braceletView === v.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => {
+                          setBraceletView(v.id);
+                          onSelectPiece?.(wornBraceletPiece);
+                          // Keep primary asset selected so the 3D wrist model smoothly rotates
+                          // between the real front and back reference images of the same bracelet.
+                          updatePieceAdj(wornBraceletPiece.id, {
+                            activeImageUrl: wornBraceletPiece.primaryImageUrl || null,
+                          });
                         }}
                         className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
                           active
