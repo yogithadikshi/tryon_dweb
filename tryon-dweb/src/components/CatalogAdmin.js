@@ -116,6 +116,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     genderId: '',
     categoryId: '',
     pageNumber: 1,
+    pageSize: 8,
   });
   const [editingProductId, setEditingProductId] = useState(null);
   const [productForm, setProductForm] = useState({
@@ -230,7 +231,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         genderId: productFilters.genderId ? Number(productFilters.genderId) : undefined,
         categoryId: productFilters.categoryId ? Number(productFilters.categoryId) : undefined,
         pageNumber: productFilters.pageNumber,
-        pageSize: 8,
+        pageSize: productFilters.pageSize || 8,
       });
       setProducts(res?.data || []);
       if (res?.pagination) {
@@ -618,6 +619,197 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         (gc) => String(gc.genderId) === String(productForm.genderId)
       )
     : [];
+
+  const renderImageManagerPanel = () => {
+    if (!imageManagerProduct) return null;
+    return (
+      <div
+        ref={imageDrawerRef}
+        className="mt-3 rounded-2xl bg-[#091933] text-white p-5 border border-gold-300/35 shadow-lg space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-1">
+              <p className="text-[11px] uppercase tracking-[0.16em] text-gold-300">
+                ProductImages API
+              </p>
+              <span className="rounded-full bg-gold-400/20 border border-gold-300/50 px-2.5 py-0.5 text-[11px] font-semibold text-gold-200">
+                Total Images: {productImages.length}
+              </span>
+            </div>
+            <h3 className="text-base font-bold">
+              Images for {imageManagerProduct.productName} ({imageManagerProduct.itemCode})
+            </h3>
+          </div>
+          <div className="flex items-center gap-2">
+            {onTryProduct && (
+              <button
+                type="button"
+                onClick={() => onTryProduct(imageManagerProduct)}
+                className="rounded-full px-3.5 py-1 text-xs font-semibold bg-gold-400 text-[#091933] hover:brightness-105"
+              >
+                Try On
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setImageManagerProduct(null)}
+              className="rounded-full px-3 py-1 text-xs bg-white/10 hover:bg-white/20"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              ref={uploadInputRef}
+              type="file"
+              multiple
+              accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+              onChange={(e) => {
+                handleQueueFiles(e.target.files, 'manager');
+                e.target.value = '';
+              }}
+              className="text-xs text-slate-200 file:mr-3 file:rounded-full file:border-0 file:bg-gold-400 file:px-4 file:py-1.5 file:text-xs file:font-semibold file:text-[#091933]"
+            />
+            <button
+              type="button"
+              disabled={busy || selectedFiles.length === 0}
+              onClick={() => handleUploadImages(true)}
+              className="gold-shimmer-btn rounded-full px-5 py-1.5 text-xs font-semibold disabled:opacity-50"
+            >
+              <span className="relative z-10">
+                {busy && uploadActionMode === 'remove'
+                  ? 'Removing Background…'
+                  : `Upload & Remove BG ${selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}`}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={busy || selectedFiles.length === 0}
+              onClick={() => handleUploadImages(false)}
+              className="rounded-full px-5 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/25 transition disabled:opacity-50"
+            >
+              {busy && uploadActionMode === 'keep'
+                ? 'Uploading Original…'
+                : `Upload Original (Don't Remove BG) ${selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}`}
+            </button>
+          </div>
+
+          {selectedFilePreviews.length > 0 && (
+            <div className="flex flex-wrap gap-2.5 pt-1">
+              {selectedFilePreviews.map((preview, idx) => (
+                <div
+                  key={`${preview.name}-${idx}`}
+                  className="w-24 rounded-xl bg-[#050F21] border border-gold-400/40 p-1.5 text-center"
+                >
+                  <img
+                    src={preview.url}
+                    alt={preview.name}
+                    className="w-full h-14 object-contain rounded"
+                  />
+                  <p className="text-[10px] font-semibold text-gold-300 mt-1 truncate">
+                    {preview.viewLabel}
+                  </p>
+                  <p className="text-[9.5px] text-gold-200 truncate">
+                    {preview.name} ({preview.sizeKb} KB)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedFiles((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="text-[10px] text-rose-300 hover:underline mt-0.5"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {productImages.length === 0 ? (
+          <div className="rounded-xl bg-white/[0.04] border border-white/10 p-4 text-center text-xs text-slate-300">
+            No uploaded images yet for {imageManagerProduct.productName} ({imageManagerProduct.itemCode}). Upload JPG, PNG, or WebP images above.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+            {productImages.map((img, idx) => {
+              const isBroken = Boolean(brokenImageIds[img.imageId]);
+              const viewTag = getViewLabel(idx);
+              const fileName = (img.imagePath || '').split('/').pop() || img.imagePath;
+              return (
+                <div
+                  key={img.imageId}
+                  className={`rounded-xl p-3 border ${
+                    img.isPrimary
+                      ? 'bg-[#102A52] border-gold-300'
+                      : 'bg-white/[0.04] border-white/10'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[11px] mb-1.5">
+                    <span className="font-semibold text-gold-200">
+                      #{idx + 1} · {viewTag}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-300 truncate max-w-[140px]">
+                      {fileName}
+                    </span>
+                  </div>
+                  <div className="h-32 sm:h-36 rounded-lg bg-[#050F21] flex items-center justify-center overflow-hidden mb-2 p-2 text-center">
+                    {isBroken ? (
+                      <span className="text-[10px] text-amber-200">
+                        Image file missing on server
+                      </span>
+                    ) : (
+                      <img
+                        src={resolveImageUrl(img.imagePath)}
+                        alt={`${imageManagerProduct.productName} - ${viewTag}`}
+                        onError={() =>
+                          setBrokenImageIds((prev) => ({ ...prev, [img.imageId]: true }))
+                        }
+                        style={{
+                          filter: 'brightness(1.14) contrast(1.10) saturate(1.12)',
+                        }}
+                        className="w-full h-full object-contain"
+                      />
+                    )}
+                  </div>
+                  <p className="text-[10.5px] text-slate-300 truncate mb-2" title={img.imagePath}>
+                    {img.imagePath}
+                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    {img.isPrimary ? (
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-gold-300">
+                        Primary
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleSetPrimaryImage(img.imageId)}
+                        className="text-[11px] text-gold-300 underline"
+                      >
+                        Set Primary
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteImage(img.imageId)}
+                      className="text-[11px] text-rose-300 hover:underline"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <section className="max-w-[1360px] mx-auto px-5 sm:px-10 py-6">
@@ -1388,85 +1580,152 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                 ) : (
                   products.map((p) => {
                     const visualPiece = normalizeBackendProduct(p, genderCategories);
+                    const isExpanded = imageManagerProduct?.productId === p.productId;
+                    const rowImages = Array.isArray(p.images) ? p.images : [];
                     return (
                     <div
                       key={p.productId}
-                      className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                      className={`py-3.5 transition ${isExpanded ? 'bg-ivory-100/70 -mx-2 px-2 rounded-xl' : ''}`}
                     >
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="w-20 h-20 sm:w-24 sm:h-24 p-1.5 rounded-xl bg-[#091933] border border-[#E2D6BE] flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
-                          <JewelleryVisual
-                            piece={visualPiece}
-                            enhanceClarity
-                            tightCrop
-                            className="w-full h-full"
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-mono px-2 py-0.5 rounded bg-ivory-200 text-[#091933]">
-                              {p.itemCode}
-                            </span>
-                            <p className="font-semibold text-sm text-[#091933]">
-                              {p.productName}
-                            </p>
-                          </div>
-                          <p className="text-xs text-slate-600 mt-0.5">
-                            {p.gender} · {p.category} · {p.metalType} · {p.images?.length || 0} image(s)
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onTryProduct?.(p)}
-                          className="rounded-full px-3 py-1 text-xs font-semibold bg-[#091933] text-gold-300"
-                        >
-                          Try On
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openImageManager(p, { scroll: true })}
-                          className="rounded-full px-3 py-1 text-xs font-medium bg-ivory-200 text-[#091933]"
-                        >
-                          Images
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const matchedGc = activeGenderCategories.find(
-                              (gc) => gc.genderCategoryId === p.genderCategoryId
-                            );
-                            setFormNotice(null);
-                            setEditingProductId(p.productId);
-                            setProductForm({
-                              genderId: matchedGc ? String(matchedGc.genderId) : '',
-                              categoryId: matchedGc ? String(matchedGc.categoryId) : '',
-                              genderCategoryId: String(p.genderCategoryId),
-                              productName: p.productName,
-                              itemCode: p.itemCode,
-                              metalType: p.metalType,
-                              description: p.description || '',
-                            });
-                            openImageManager(p);
-                            editFormRef.current?.scrollIntoView?.({
-                              behavior: 'smooth',
-                              block: 'start',
-                            });
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={isExpanded}
+                          aria-label={`Open full image list for ${p.productName}`}
+                          onClick={() =>
+                            isExpanded
+                              ? setImageManagerProduct(null)
+                              : openImageManager(p)
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              if (isExpanded) {
+                                setImageManagerProduct(null);
+                              } else {
+                                openImageManager(p);
+                              }
+                            }
                           }}
-                          className="rounded-full px-3 py-1 text-xs font-medium border border-slate-300"
+                          className="cursor-pointer flex items-center gap-3.5 min-w-0 flex-1"
                         >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeactivateProduct(p.productId)}
-                          className="rounded-full px-3 py-1 text-xs font-medium text-rose-700 border border-rose-200 hover:bg-rose-50"
+                          <div className="w-20 h-20 sm:w-24 sm:h-24 p-1.5 rounded-xl bg-[#091933] border border-[#E2D6BE] flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
+                            <JewelleryVisual
+                              piece={visualPiece}
+                              enhanceClarity
+                              tightCrop
+                              className="w-full h-full"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-mono px-2 py-0.5 rounded bg-ivory-200 text-[#091933]">
+                                {p.itemCode}
+                              </span>
+                              <p className="font-semibold text-sm text-[#091933]">
+                                {p.productName}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 mt-1">
+                              <p className="text-xs text-slate-600">
+                                {p.gender} · {p.category} · {p.metalType}
+                              </p>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                  isExpanded
+                                    ? 'bg-[#091933] text-gold-300'
+                                    : 'bg-ivory-200 text-[#091933]'
+                                }`}
+                              >
+                                {rowImages.length} image(s) {isExpanded ? '▴' : '▾'}
+                              </span>
+                            </div>
+                            {rowImages.length > 0 && (
+                              <div className="flex items-center gap-1.5 mt-1.5">
+                                {rowImages.slice(0, 4).map((thumb, idx) => (
+                                  <img
+                                    key={thumb.imageId || idx}
+                                    src={resolveImageUrl(thumb.imagePath)}
+                                    alt={`${p.productName} ${idx + 1}`}
+                                    className={`w-7 h-7 rounded object-contain bg-[#091933] p-0.5 border ${
+                                      thumb.isPrimary ? 'border-gold-400' : 'border-slate-300'
+                                    }`}
+                                  />
+                                ))}
+                                {rowImages.length > 4 && (
+                                  <span className="text-[11px] font-semibold text-slate-500">
+                                    +{rowImages.length - 4}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          className="flex flex-wrap items-center gap-2"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          Delete
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => onTryProduct?.(p)}
+                            className="rounded-full px-3 py-1 text-xs font-semibold bg-[#091933] text-gold-300"
+                          >
+                            Try On
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isExpanded
+                                ? setImageManagerProduct(null)
+                                : openImageManager(p)
+                            }
+                            className={`rounded-full px-3 py-1 text-xs font-medium ${
+                              isExpanded
+                                ? 'bg-[#091933] text-gold-200'
+                                : 'bg-ivory-200 text-[#091933]'
+                            }`}
+                          >
+                            {isExpanded ? 'Hide Images' : `Images (${rowImages.length})`}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const matchedGc = activeGenderCategories.find(
+                                (gc) => gc.genderCategoryId === p.genderCategoryId
+                              );
+                              setFormNotice(null);
+                              setEditingProductId(p.productId);
+                              setProductForm({
+                                genderId: matchedGc ? String(matchedGc.genderId) : '',
+                                categoryId: matchedGc ? String(matchedGc.categoryId) : '',
+                                genderCategoryId: String(p.genderCategoryId),
+                                productName: p.productName,
+                                itemCode: p.itemCode,
+                                metalType: p.metalType,
+                                description: p.description || '',
+                              });
+                              openImageManager(p);
+                              editFormRef.current?.scrollIntoView?.({
+                                behavior: 'smooth',
+                                block: 'start',
+                              });
+                            }}
+                            className="rounded-full px-3 py-1 text-xs font-medium border border-slate-300"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeactivateProduct(p.productId)}
+                            className="rounded-full px-3 py-1 text-xs font-medium text-rose-700 border border-rose-200 hover:bg-rose-50"
+                          >
+                            Delete
+                          </button>
+                        </div>
                       </div>
+                      {isExpanded && renderImageManagerPanel()}
                     </div>
                     );
                   })
@@ -1474,12 +1733,31 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
               </div>
 
               {/* Pagination */}
-              <div className="flex items-center justify-between pt-2 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-slate-600">
                 <span>
                   Page {pagination.pageNumber} of {Math.max(1, pagination.totalPages)} (
                   {pagination.totalRecords} total)
                 </span>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5">
+                    <span>Show:</span>
+                    <select
+                      aria-label="Products per page"
+                      value={productFilters.pageSize}
+                      onChange={(e) =>
+                        setProductFilters((prev) => ({
+                          ...prev,
+                          pageSize: Number(e.target.value),
+                          pageNumber: 1,
+                        }))
+                      }
+                      className="rounded-lg border border-slate-300 px-2 py-1 text-xs bg-white"
+                    >
+                      <option value={8}>8</option>
+                      <option value={25}>25</option>
+                      <option value={100}>All (100)</option>
+                    </select>
+                  </label>
                   <button
                     type="button"
                     disabled={pagination.pageNumber <= 1}
@@ -1510,163 +1788,10 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
               </div>
             </div>
 
-            {/* Product Images Manager Panel */}
-            {imageManagerProduct && (
-              <div
-                ref={imageDrawerRef}
-                className="rounded-2xl bg-[#091933] text-white p-5 border border-white/10 shadow-lg space-y-4"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] uppercase tracking-[0.16em] text-gold-300">
-                      ProductImages API
-                    </p>
-                    <h3 className="text-base font-bold">
-                      Images for {imageManagerProduct.productName} ({imageManagerProduct.itemCode})
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setImageManagerProduct(null)}
-                    className="rounded-full px-3 py-1 text-xs bg-white/10 hover:bg-white/20"
-                  >
-                    Close
-                  </button>
-                </div>
-
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <input
-                      ref={uploadInputRef}
-                      type="file"
-                      multiple
-                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                      onChange={(e) => {
-                        handleQueueFiles(e.target.files, 'manager');
-                        e.target.value = '';
-                      }}
-                      className="text-xs text-slate-200 file:mr-3 file:rounded-full file:border-0 file:bg-gold-400 file:px-4 file:py-1.5 file:text-xs file:font-semibold file:text-[#091933]"
-                    />
-                    <button
-                      type="button"
-                      disabled={busy || selectedFiles.length === 0}
-                      onClick={() => handleUploadImages(true)}
-                      className="gold-shimmer-btn rounded-full px-5 py-1.5 text-xs font-semibold disabled:opacity-50"
-                    >
-                      <span className="relative z-10">
-                        {busy && uploadActionMode === 'remove'
-                          ? 'Removing Background…'
-                          : `Upload & Remove BG ${selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}`}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy || selectedFiles.length === 0}
-                      onClick={() => handleUploadImages(false)}
-                      className="rounded-full px-5 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/25 transition disabled:opacity-50"
-                    >
-                      {busy && uploadActionMode === 'keep'
-                        ? 'Uploading Original…'
-                        : `Upload Original (Don't Remove BG) ${selectedFiles.length > 0 ? `(${selectedFiles.length})` : ''}`}
-                    </button>
-                  </div>
-
-                  {selectedFilePreviews.length > 0 && (
-                    <div className="flex flex-wrap gap-2.5 pt-1">
-                      {selectedFilePreviews.map((preview, idx) => (
-                        <div
-                          key={`${preview.name}-${idx}`}
-                          className="w-24 rounded-xl bg-[#050F21] border border-gold-400/40 p-1.5 text-center"
-                        >
-                          <img
-                            src={preview.url}
-                            alt={preview.name}
-                            className="w-full h-14 object-contain rounded"
-                          />
-                          <p className="text-[10px] font-semibold text-gold-300 mt-1 truncate">
-                            {preview.viewLabel}
-                          </p>
-                          <p className="text-[9.5px] text-gold-200 truncate">
-                            {preview.name} ({preview.sizeKb} KB)
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedFiles((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            className="text-[10px] text-rose-300 hover:underline mt-0.5"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {productImages.map((img, idx) => {
-                    const isBroken = Boolean(brokenImageIds[img.imageId]);
-                    const viewTag = getViewLabel(idx);
-                    return (
-                      <div
-                        key={img.imageId}
-                        className={`rounded-xl p-3 border ${
-                          img.isPrimary
-                            ? 'bg-[#102A52] border-gold-300'
-                            : 'bg-white/[0.04] border-white/10'
-                        }`}
-                      >
-                        <div className="h-32 sm:h-36 rounded-lg bg-[#050F21] flex items-center justify-center overflow-hidden mb-2 p-2 text-center">
-                          {isBroken ? (
-                            <span className="text-[10px] text-amber-200">
-                              Image file missing on server
-                            </span>
-                          ) : (
-                            <img
-                              src={resolveImageUrl(img.imagePath)}
-                              alt={imageManagerProduct.productName}
-                              onError={() =>
-                                setBrokenImageIds((prev) => ({ ...prev, [img.imageId]: true }))
-                              }
-                              style={{
-                                filter: 'brightness(1.14) contrast(1.10) saturate(1.12)',
-                              }}
-                              className="w-full h-full object-contain"
-                            />
-                          )}
-                        </div>
-                        <p className="text-[11px] text-slate-300 truncate mb-2">
-                          {viewTag} · {img.imagePath}
-                        </p>
-                        <div className="flex items-center justify-between gap-2">
-                          {img.isPrimary ? (
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-gold-300">
-                              Primary
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleSetPrimaryImage(img.imageId)}
-                              className="text-[11px] text-gold-300 underline"
-                            >
-                              Set Primary
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteImage(img.imageId)}
-                            className="text-[11px] text-rose-300 hover:underline"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            {/* Product Images Manager Panel fallback when active product is outside visible list page */}
+            {imageManagerProduct &&
+              !products.some((p) => p.productId === imageManagerProduct.productId) &&
+              renderImageManagerPanel()}
           </div>
         </div>
       )}

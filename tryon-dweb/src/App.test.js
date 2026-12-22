@@ -1822,3 +1822,76 @@ test('multi-person try-on adapts cleanly across faces, distances, head turns, an
   const overlayDiv = within(stageEl).getByTestId('svg-tikka-manual').closest('div[role="presentation"]');
   expect(overlayDiv.style.transform).toContain('rotate(12deg)');
 });
+
+test('opening a product card displays its full list and count of uploaded images in both Homepage and Catalog Admin', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+  baseFetch.mockImplementation((url, options) => {
+    const u = String(url);
+    if (u.endsWith('/api/products/1/images')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          { imageId: 17, imagePath: '/uploads/1/WNE001.png', isPrimary: true, displayOrder: 1 },
+          { imageId: 44, imagePath: '/uploads/1/WNE001_2.png', isPrimary: false, displayOrder: 2 },
+        ],
+      });
+    }
+    if (u.includes('/api/products?')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          success: true,
+          pagination: { pageNumber: 1, pageSize: 8, totalRecords: 1, totalPages: 1 },
+          data: [
+            {
+              productId: 1,
+              productName: 'Traditional Gold Necklace',
+              itemCode: 'WNE001',
+              metalType: 'Gold',
+              description: 'Traditional gold necklace',
+              genderCategoryId: 1,
+              gender: 'Female',
+              category: 'Necklace',
+              primaryImage: '/uploads/1/WNE001.png',
+              images: [
+                { imageId: 17, imagePath: '/uploads/1/WNE001.png', isPrimary: true, displayOrder: 1 },
+                { imageId: 44, imagePath: '/uploads/1/WNE001_2.png', isPrimary: false, displayOrder: 2 },
+              ],
+            },
+          ],
+        }),
+      });
+    }
+    return baseImpl(url, options);
+  });
+
+  // 1) Homepage card click -> Full Image List modal
+  const { unmount } = render(<App />);
+  await waitFor(() => {
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  });
+  fireEvent.click(screen.getByRole('button', { name: /All Images \(2\)/i }));
+  const modal = screen.getByRole('dialog', { name: /Product images for Traditional Gold Necklace/i });
+  expect(within(modal).getByText(/Total Images: 2/i)).toBeInTheDocument();
+  expect(within(modal).getByText('WNE001.png')).toBeInTheDocument();
+  expect(within(modal).getByText('WNE001_2.png')).toBeInTheDocument();
+  fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
+  unmount();
+
+  // 2) CatalogAdmin card open -> Inline Full Image List
+  render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /Images \(2\)/i })).toBeInTheDocument();
+  });
+  fireEvent.click(screen.getByRole('button', { name: /Images \(2\)/i }));
+  await waitFor(() => {
+    expect(screen.getByText(/Total Images: 2/i)).toBeInTheDocument();
+  });
+  expect(screen.getByText('WNE001.png')).toBeInTheDocument();
+  expect(screen.getByText('WNE001_2.png')).toBeInTheDocument();
+});
