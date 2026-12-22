@@ -926,6 +926,8 @@ export default function TryOnStudio({
               : anchor.key === 'ear-right'
               ? 'right'
               : null,
+          chainFlexPct: anchor.chainFlexPct ?? 104,
+          chainLengthPx: anchor.chainLengthPx ?? null,
         };
       });
     }
@@ -951,6 +953,8 @@ export default function TryOnStudio({
             fitNosePin: zone === 'nosepin',
             noseSide: selectedNoseSide === 'left' ? 'left' : 'right',
             earSide: zone === 'earrings' ? 'left' : null,
+            chainFlexPct: 104,
+            chainLengthPx: null,
           },
         ];
       }
@@ -976,6 +980,8 @@ export default function TryOnStudio({
         fitNosePin: zone === 'nosepin',
         noseSide: selectedNoseSide === 'left' ? 'left' : 'right',
         earSide: zone === 'earrings' && activeMode !== 'preview' ? 'left' : null,
+        chainFlexPct: 104,
+        chainLengthPx: null,
       },
     ];
   });
@@ -1246,7 +1252,11 @@ export default function TryOnStudio({
                     transformOrigin: ov.singleEarring
                       ? '50% 9%'
                       : ov.foldMaangTikka
-                      ? '50% 0%'
+                      ? (() => {
+                          const cfp = ov.chainFlexPct ?? 104;
+                          const chainPct = (cfp / (100 + cfp)) * 100;
+                          return `50% ${chainPct.toFixed(1)}%`;
+                        })()
                       : ov.drapeNecklace
                       ? '50% 54%'
                       : 'center center',
@@ -1254,7 +1264,11 @@ export default function TryOnStudio({
                       ov.singleEarring
                         ? 'translate(-50%, -9%)'
                         : ov.foldMaangTikka
-                        ? 'translate(-50%, 0%)'
+                        ? (() => {
+                            const cfp = ov.chainFlexPct ?? 104;
+                            const chainPct = (cfp / (100 + cfp)) * 100;
+                            return `translate(-50%, -${chainPct.toFixed(1)}%)`;
+                          })()
                         : ov.drapeNecklace
                         ? 'translate(-50%, -54%)'
                         : 'translate(-50%, -50%)'
@@ -1276,6 +1290,7 @@ export default function TryOnStudio({
                     drapeNecklace={ov.drapeNecklace}
                     fitNosePin={ov.fitNosePin}
                     noseSide={ov.noseSide}
+                    chainFlexPct={ov.chainFlexPct ?? 104}
                     enhanceClarity
                     className={
                       ov.singleEarring
@@ -1284,8 +1299,8 @@ export default function TryOnStudio({
                           : 'w-20 h-32 sm:w-24 sm:h-36 pointer-events-none'
                         : ov.foldMaangTikka
                         ? ov.isTracked
-                          ? 'w-[74px] h-[86px] pointer-events-none'
-                          : 'w-16 h-20 sm:w-[74px] sm:h-[86px] pointer-events-none'
+                          ? 'w-[74px] h-[160px] pointer-events-none'
+                          : 'w-16 h-36 sm:w-[74px] sm:h-[160px] pointer-events-none'
                         : ov.drapeNecklace
                         ? ov.isTracked
                           ? 'w-52 pointer-events-none'
