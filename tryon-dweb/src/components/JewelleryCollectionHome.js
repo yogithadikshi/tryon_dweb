@@ -29,51 +29,111 @@ export default function JewelleryCollectionHome({
   const [detailPiece, setDetailPiece] = useState(null);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [introState, setIntroState] = useState('visible'); // 'visible' | 'sliding-up' | 'dismissed'
+  const [slideGeometry, setSlideGeometry] = useState({ top: 72, height: 800 });
+  const [slideActive, setSlideActive] = useState(false);
+  const curtainRef = useRef(null);
   const catalogueRef = useRef(null);
   const dismissTimerRef = useRef(null);
+  const rafSlideRef = useRef(null);
+
+  const safeSmoothScrollTop = useCallback(() => {
+    if (
+      typeof window === 'undefined' ||
+      typeof window.scrollTo !== 'function' ||
+      /jsdom/i.test(window.navigator?.userAgent || '')
+    ) {
+      return;
+    }
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && 'scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
+    if (typeof window !== 'undefined' && window.scrollY > 0) {
+      safeSmoothScrollTop();
+    }
+    const handlePageShow = () => {
+      if (window.scrollY > 0) {
+        safeSmoothScrollTop();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pageshow', handlePageShow);
+    }
     return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pageshow', handlePageShow);
+      }
       if (dismissTimerRef.current) {
         window.clearTimeout(dismissTimerRef.current);
       }
+      if (rafSlideRef.current && typeof window !== 'undefined' && window.cancelAnimationFrame) {
+        window.cancelAnimationFrame(rafSlideRef.current);
+      }
     };
-  }, []);
+  }, [safeSmoothScrollTop]);
 
   const triggerIntroSlideUp = useCallback(() => {
     setIntroState((prev) => {
       if (prev !== 'visible') return prev;
-      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-        try {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        } catch {
-          // ignore jsdom scroll limitation
-        }
+      safeSmoothScrollTop();
+
+      const rect = curtainRef.current?.getBoundingClientRect?.();
+      const topPx = rect && rect.height > 0 ? Math.max(0, rect.top) : 72;
+      const heightPx =
+        rect && rect.height > 0
+          ? rect.height
+          : typeof window !== 'undefined' && window.innerHeight > 72
+          ? window.innerHeight - 72
+          : 760;
+
+      setSlideGeometry({ top: topPx, height: heightPx });
+      setSlideActive(false);
+
+      if (rafSlideRef.current && typeof window !== 'undefined' && window.cancelAnimationFrame) {
+        window.cancelAnimationFrame(rafSlideRef.current);
       }
+      if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+        // Double rAF commits initial translate3d offset cleanly before triggering the GPU transition
+        rafSlideRef.current = window.requestAnimationFrame(() => {
+          rafSlideRef.current = window.requestAnimationFrame(() => {
+            setSlideActive(true);
+          });
+        });
+      } else {
+        setSlideActive(true);
+      }
+
       if (dismissTimerRef.current) {
         window.clearTimeout(dismissTimerRef.current);
       }
       dismissTimerRef.current = window.setTimeout(() => {
         setIntroState('dismissed');
-      }, 860);
+        setSlideActive(false);
+      }, 1100);
       return 'sliding-up';
     });
-  }, []);
+  }, [safeSmoothScrollTop]);
 
   const replayOpeningShowcase = useCallback(() => {
     if (dismissTimerRef.current) {
       window.clearTimeout(dismissTimerRef.current);
       dismissTimerRef.current = null;
     }
-    setIntroState('visible');
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-      try {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } catch {
-        // ignore
-      }
+    if (rafSlideRef.current && typeof window !== 'undefined' && window.cancelAnimationFrame) {
+      window.cancelAnimationFrame(rafSlideRef.current);
+      rafSlideRef.current = null;
     }
-  }, []);
+    setSlideActive(false);
+    setIntroState('visible');
+    safeSmoothScrollTop();
+  }, [safeSmoothScrollTop]);
 
   const detailImages = useMemo(() => {
     if (!detailPiece) return [];
@@ -103,42 +163,58 @@ export default function JewelleryCollectionHome({
     selectedMetal !== 'All' ||
     Boolean(searchQuery.trim());
 
+  const isSlidingUp = !hasActiveFilter && introState === 'sliding-up';
+  const slideTiming = 'transform 1050ms cubic-bezier(0.22, 1, 0.36, 1)';
+
   return (
     <section
       aria-label="Jewellery Collection Catalogue"
-      className="w-full"
+      className="w-full overflow-x-clip"
     >
       {!hasActiveFilter && introState !== 'dismissed' && (
         <div
+          ref={curtainRef}
           data-testid="opening-showcase-curtain"
           data-intro-state={introState}
-          className="w-full overflow-hidden transition-all duration-[850ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={
-            introState === 'sliding-up'
+            isSlidingUp
               ? {
-                  maxHeight: '0px',
-                  opacity: 0,
-                  transform: 'translateY(-48px)',
+                  position: 'fixed',
+                  top: `${slideGeometry.top}px`,
+                  left: 0,
+                  right: 0,
+                  height: `${slideGeometry.height}px`,
+                  zIndex: 30,
+                  transform: slideActive
+                    ? `translate3d(0, -${slideGeometry.height}px, 0)`
+                    : 'translate3d(0, 0, 0)',
+                  transition: slideActive ? slideTiming : 'none',
+                  willChange: 'transform',
                   pointerEvents: 'none',
                 }
               : {
-                  maxHeight: '1400px',
-                  opacity: 1,
-                  transform: 'translateY(0px)',
+                  transform: 'translate3d(0, 0, 0)',
                 }
           }
         >
-          <OpeningShowcase
-            onTryOnClick={onOpenTryOnMirror || onOpenLiveStudio}
-            onExploreClick={triggerIntroSlideUp}
-            onComplete={triggerIntroSlideUp}
-          />
+          <OpeningShowcase onComplete={triggerIntroSlideUp} />
         </div>
       )}
 
       <div
         ref={catalogueRef}
         id="collection-catalogue"
+        style={
+          isSlidingUp
+            ? {
+                transform: slideActive
+                  ? 'translate3d(0, 0, 0)'
+                  : `translate3d(0, ${slideGeometry.height}px, 0)`,
+                transition: slideActive ? slideTiming : 'none',
+                willChange: 'transform',
+              }
+            : undefined
+        }
         className="max-w-[1440px] mx-auto px-5 sm:px-10 pt-7 sm:pt-9 pb-14"
       >
       {/* Collection Header Bar */}
@@ -162,7 +238,7 @@ export default function JewelleryCollectionHome({
               ? 'Loading...'
               : `${pieces.length} ${pieces.length === 1 ? 'Piece' : 'Pieces'}`}
           </span>
-          {!hasActiveFilter && introState === 'dismissed' && (
+          {!hasActiveFilter && introState !== 'visible' && (
             <button
               type="button"
               onClick={replayOpeningShowcase}

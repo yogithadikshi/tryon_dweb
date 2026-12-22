@@ -2027,33 +2027,29 @@ test('opening a product card displays its full list and count of uploaded images
   expect(screen.getByText('WNE001_2.png')).toBeInTheDocument();
 });
 
-test('renders editorial opening showcase stages on homepage and steps through Cut to be Seen -> Made to Wear without From Stone to Signature text', async () => {
+test('renders text-free editorial opening showcase on homepage and transitions smoothly to Signature Jewellery Collection', async () => {
   mockBackendFetch();
   render(<App />);
 
   const hero = screen.getByLabelText('DIKSHI Editorial Opening Showcase');
   expect(hero).toBeInTheDocument();
-  expect(within(hero).getByText('CUT TO BE SEEN.')).toBeInTheDocument();
-
-  fireEvent.click(within(hero).getByRole('tab', { name: 'Set in Gold' }));
-  expect(within(hero).getByText('SET IN GOLD.')).toBeInTheDocument();
-
-  fireEvent.click(within(hero).getByRole('tab', { name: 'Made to Wear' }));
-  expect(within(hero).getByText('MADE TO WEAR.')).toBeInTheDocument();
+  expect(within(hero).queryByText(/CUT TO BE SEEN/i)).not.toBeInTheDocument();
+  expect(within(hero).queryByText(/SET IN GOLD/i)).not.toBeInTheDocument();
+  expect(within(hero).queryByText('MADE TO WEAR.')).not.toBeInTheDocument();
   expect(within(hero).queryByText(/FROM STONE TO SIGNATURE/i)).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('tablist', { name: 'Showcase steps' })).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('navigation', { name: 'Showcase breadcrumb' })).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('button', { name: /Replay/i })).not.toBeInTheDocument();
   expect(within(hero).queryByRole('button', { name: 'Next showcase slide' })).not.toBeInTheDocument();
   expect(within(hero).queryByRole('button', { name: /Explore Collection/i })).not.toBeInTheDocument();
   expect(within(hero).queryByRole('button', { name: 'Open Live Mirror' })).not.toBeInTheDocument();
 
-  // Clicking DIKSHI Studio slides the opening showcase upward so Signature Jewellery Collection becomes main screen
-  fireEvent.click(within(hero).getByRole('button', { name: 'DIKSHI Studio' }));
-  const curtain = screen.getByTestId('opening-showcase-curtain');
-  expect(curtain).toHaveAttribute('data-intro-state', 'sliding-up');
-  await waitFor(
-    () => {
-      expect(screen.queryByTestId('opening-showcase-curtain')).not.toBeInTheDocument();
-    },
-    { timeout: 1500 }
-  );
+  // Switching via header Women's navigation dismisses showcase curtain immediately to Signature Jewellery Collection
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+  expect(screen.queryByTestId('opening-showcase-curtain')).not.toBeInTheDocument();
   expect(screen.getByText(/Signature Jewellery/i)).toBeInTheDocument();
+  if ('scrollRestoration' in window.history) {
+    expect(window.history.scrollRestoration).toBe('manual');
+  }
 });
