@@ -65,7 +65,13 @@ function mockBackendFetch() {
       return json([
         { categoryId: 1, categoryName: 'Necklace', description: 'Neck', isActive: true },
         { categoryId: 2, categoryName: 'Ring', description: 'Ring', isActive: true },
+        { categoryId: 3, categoryName: 'Nose Pin', description: 'Nose', isActive: true },
+        { categoryId: 4, categoryName: 'Earrings', description: 'Earrings', isActive: true },
+        { categoryId: 5, categoryName: 'Bracelet', description: 'Bracelet', isActive: true },
+        { categoryId: 6, categoryName: 'Maang Tikka', description: 'Tikka', isActive: true },
         { categoryId: 11, categoryName: 'Gents Chain', description: 'Chain', isActive: true },
+        { categoryId: 12, categoryName: 'Gents Stud', description: 'Stud', isActive: true },
+        { categoryId: 13, categoryName: 'Gents Bracelet', description: 'Gents Bracelet', isActive: true },
       ]);
     }
     if (u.endsWith('/api/gender-categories')) {
@@ -87,11 +93,59 @@ function mockBackendFetch() {
           isActive: true,
         },
         {
+          genderCategoryId: 3,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 3,
+          categoryName: 'Nose Pin',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 4,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 4,
+          categoryName: 'Earrings',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 5,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 5,
+          categoryName: 'Bracelet',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 6,
+          genderId: 2,
+          genderName: 'Female',
+          categoryId: 6,
+          categoryName: 'Maang Tikka',
+          isActive: true,
+        },
+        {
           genderCategoryId: 14,
           genderId: 1,
           genderName: 'Male',
           categoryId: 11,
           categoryName: 'Gents Chain',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 15,
+          genderId: 1,
+          genderName: 'Male',
+          categoryId: 12,
+          categoryName: 'Gents Stud',
+          isActive: true,
+        },
+        {
+          genderCategoryId: 16,
+          genderId: 1,
+          genderName: 'Male',
+          categoryId: 13,
+          categoryName: 'Gents Bracelet',
           isActive: true,
         },
       ]);
@@ -903,6 +957,77 @@ test('CatalogAdmin Create Product validates missing fields, surfaces backend err
     });
 
     // Fill required form fields
+    expect(document.querySelectorAll('[data-preview-category="none"]').length).toBe(3);
+    fireEvent.change(screen.getByLabelText('Product Gender'), {
+      target: { value: '2' },
+    });
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '2' },
+    });
+    expect(document.querySelector('[data-preview-category="ring"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="ring"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="ring"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="ring"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '5' },
+    });
+    expect(document.querySelector('[data-preview-category="bracelet"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="bracelet"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="bracelet"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="bracelet"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '3' },
+    });
+    expect(document.querySelector('[data-preview-category="nose-pin"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="nose-pin"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="nose-pin"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="nose-pin"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '4' },
+    });
+    expect(document.querySelector('[data-preview-category="earrings"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="earrings"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="earrings"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="earrings"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '6' },
+    });
+    expect(document.querySelector('[data-preview-category="maang-tikka"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="maang-tikka"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="maang-tikka"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="maang-tikka"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '1' },
+    });
+    expect(document.querySelector('[data-corner-emblem="necklace"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="necklace"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="necklace"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="necklace"][data-preview-slot="Back"]')).toBeInTheDocument();
+    // Switch to Male -> Gents Stud and verify dedicated Gents Stud preview & corner emblem
+    fireEvent.change(screen.getByLabelText('Product Gender'), {
+      target: { value: '1' },
+    });
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '12' },
+    });
+    expect(document.querySelector('[data-preview-category="gents-stud"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="gents-stud"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="gents-stud"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="gents-stud"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '11' },
+    });
+    expect(document.querySelector('[data-preview-category="chain"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="chain"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="chain"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="chain"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Product Category'), {
+      target: { value: '13' },
+    });
+    expect(document.querySelector('[data-preview-category="gents-bracelet"][data-preview-slot="Front"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="gents-bracelet"][data-preview-slot="Side"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-category="gents-bracelet"][data-preview-slot="Back"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-corner-emblem="gents-bracelet"]')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Product Gender'), {
       target: { value: '2' },
     });
@@ -1888,12 +2013,47 @@ test('opening a product card displays its full list and count of uploaded images
   // 2) CatalogAdmin card open -> Inline Full Image List
   render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
   await waitFor(() => {
-    expect(screen.getByRole('button', { name: /Images \(2\)/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Open full image list for Traditional Gold Necklace/i })
+    ).toBeInTheDocument();
   });
-  fireEvent.click(screen.getByRole('button', { name: /Images \(2\)/i }));
+  fireEvent.click(
+    screen.getByRole('button', { name: /Open full image list for Traditional Gold Necklace/i })
+  );
   await waitFor(() => {
     expect(screen.getByText(/Total Images: 2/i)).toBeInTheDocument();
   });
   expect(screen.getByText('WNE001.png')).toBeInTheDocument();
   expect(screen.getByText('WNE001_2.png')).toBeInTheDocument();
+});
+
+test('renders editorial opening showcase stages on homepage and steps through Cut to be Seen -> Made to Wear without From Stone to Signature text', async () => {
+  mockBackendFetch();
+  render(<App />);
+
+  const hero = screen.getByLabelText('DIKSHI Editorial Opening Showcase');
+  expect(hero).toBeInTheDocument();
+  expect(within(hero).getByText('CUT TO BE SEEN.')).toBeInTheDocument();
+
+  fireEvent.click(within(hero).getByRole('tab', { name: 'Set in Gold' }));
+  expect(within(hero).getByText('SET IN GOLD.')).toBeInTheDocument();
+
+  fireEvent.click(within(hero).getByRole('tab', { name: 'Made to Wear' }));
+  expect(within(hero).getByText('MADE TO WEAR.')).toBeInTheDocument();
+  expect(within(hero).queryByText(/FROM STONE TO SIGNATURE/i)).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('button', { name: 'Next showcase slide' })).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('button', { name: /Explore Collection/i })).not.toBeInTheDocument();
+  expect(within(hero).queryByRole('button', { name: 'Open Live Mirror' })).not.toBeInTheDocument();
+
+  // Clicking DIKSHI Studio slides the opening showcase upward so Signature Jewellery Collection becomes main screen
+  fireEvent.click(within(hero).getByRole('button', { name: 'DIKSHI Studio' }));
+  const curtain = screen.getByTestId('opening-showcase-curtain');
+  expect(curtain).toHaveAttribute('data-intro-state', 'sliding-up');
+  await waitFor(
+    () => {
+      expect(screen.queryByTestId('opening-showcase-curtain')).not.toBeInTheDocument();
+    },
+    { timeout: 1500 }
+  );
+  expect(screen.getByText(/Signature Jewellery/i)).toBeInTheDocument();
 });

@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
+import OpeningShowcase from './OpeningShowcase';
 import { resolveImageUrl } from '../services/api';
 
 export default function JewelleryCollectionHome({
@@ -23,9 +24,56 @@ export default function JewelleryCollectionHome({
   selectedPiece,
   onTryProduct,
   onOpenLiveStudio,
+  onOpenTryOnMirror,
 }) {
   const [detailPiece, setDetailPiece] = useState(null);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [introState, setIntroState] = useState('visible'); // 'visible' | 'sliding-up' | 'dismissed'
+  const catalogueRef = useRef(null);
+  const dismissTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (dismissTimerRef.current) {
+        window.clearTimeout(dismissTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerIntroSlideUp = useCallback(() => {
+    setIntroState((prev) => {
+      if (prev !== 'visible') return prev;
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        try {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } catch {
+          // ignore jsdom scroll limitation
+        }
+      }
+      if (dismissTimerRef.current) {
+        window.clearTimeout(dismissTimerRef.current);
+      }
+      dismissTimerRef.current = window.setTimeout(() => {
+        setIntroState('dismissed');
+      }, 860);
+      return 'sliding-up';
+    });
+  }, []);
+
+  const replayOpeningShowcase = useCallback(() => {
+    if (dismissTimerRef.current) {
+      window.clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
+    setIntroState('visible');
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
 
   const detailImages = useMemo(() => {
     if (!detailPiece) return [];
@@ -58,8 +106,41 @@ export default function JewelleryCollectionHome({
   return (
     <section
       aria-label="Jewellery Collection Catalogue"
-      className="max-w-[1440px] mx-auto px-5 sm:px-10 pt-7 sm:pt-9 pb-14"
+      className="w-full"
     >
+      {!hasActiveFilter && introState !== 'dismissed' && (
+        <div
+          data-testid="opening-showcase-curtain"
+          data-intro-state={introState}
+          className="w-full overflow-hidden transition-all duration-[850ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={
+            introState === 'sliding-up'
+              ? {
+                  maxHeight: '0px',
+                  opacity: 0,
+                  transform: 'translateY(-48px)',
+                  pointerEvents: 'none',
+                }
+              : {
+                  maxHeight: '1400px',
+                  opacity: 1,
+                  transform: 'translateY(0px)',
+                }
+          }
+        >
+          <OpeningShowcase
+            onTryOnClick={onOpenTryOnMirror || onOpenLiveStudio}
+            onExploreClick={triggerIntroSlideUp}
+            onComplete={triggerIntroSlideUp}
+          />
+        </div>
+      )}
+
+      <div
+        ref={catalogueRef}
+        id="collection-catalogue"
+        className="max-w-[1440px] mx-auto px-5 sm:px-10 pt-7 sm:pt-9 pb-14"
+      >
       {/* Collection Header Bar */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
         <div>
@@ -81,6 +162,15 @@ export default function JewelleryCollectionHome({
               ? 'Loading...'
               : `${pieces.length} ${pieces.length === 1 ? 'Piece' : 'Pieces'}`}
           </span>
+          {!hasActiveFilter && introState === 'dismissed' && (
+            <button
+              type="button"
+              onClick={replayOpeningShowcase}
+              className="rounded-full bg-white hover:bg-slate-100 text-[#091933] px-3.5 py-1.5 text-xs font-semibold border border-[#091933]/20 transition"
+            >
+              Replay Opening ↺
+            </button>
+          )}
           {onOpenLiveStudio && (
             <button
               type="button"
@@ -386,6 +476,7 @@ export default function JewelleryCollectionHome({
           </div>
         </div>
       )}
+      </div>
     </section>
   );
 }
