@@ -4,12 +4,13 @@ using Microsoft.EntityFrameworkCore;
 using TryonBackend.Data;
 using TryonBackend.DTOs;
 using TryonBackend.Models;
+using TryonBackend.Services;
 
 namespace TryonBackend.Controllers;
 
 [ApiController]
 [Route("api/products")]
-public class ProductsController(ApplicationDbContext db) : ControllerBase
+public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env) : ControllerBase
 {
     private IQueryable<Product> Query() =>
         db.Products
@@ -284,12 +285,20 @@ public class ProductsController(ApplicationDbContext db) : ControllerBase
             });
         }
 
+        var oldItemCode = product.ItemCode;
+        var newItemCode = r.ItemCode.Trim();
+
         product.GenderCategoryId = r.GenderCategoryId;
         product.ProductName = r.ProductName.Trim();
-        product.ItemCode = r.ItemCode.Trim();
+        product.ItemCode = newItemCode;
         product.MetalType = r.MetalType.Trim();
         product.Description = r.Description;
         product.UpdatedAt = DateTime.UtcNow;
+
+        if (!string.Equals(oldItemCode, newItemCode, StringComparison.Ordinal))
+        {
+            await RenameProductImagesForItemCodeAsync(id, newItemCode);
+        }
 
         await db.SaveChangesAsync();
 
@@ -320,5 +329,55 @@ public class ProductsController(ApplicationDbContext db) : ControllerBase
         await db.SaveChangesAsync();
 
         return NoContent();
+    }
+
+    private async Task RenameProductImagesForItemCodeAsync(int productId, string itemCode)
+    {
+        var images = await db.ProductImages
+            .Where(x => x.ProductId == productId)
+            .OrderByDescending(x => x.IsPrimary)
+            .ThenBy(x => x.DisplayOrder)
+            .ThenBy(x => x.ImageId)
+            .ToListAsync();
+        if (images.Count == 0) return;
+
+        var web = env.WebRootPath ?? Path.Combine(env.ContentRootPath, "wwwroot");
+        var productDir = Path.Combine(web, "uploads", productId.ToString());
+        if (!Directory.Exists(productDir)) return;
+
+        var safeCode = ProductImageNamingHelper.SanitizeItemCode(itemCode, productId);
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var moves = new List<(ProductImage Entity, string TempPath, string FinalPath, string FinalFileName)>();
+
+        foreach (var img in images)
+        {
+            var rel = (img.ImagePath ?? string.Empty).TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+            var fullPath = Path.Combine(web, rel);
+            if (!System.IO.File.Exists(fullPath)) continue;
+
+            var ext = Path.GetExtension(fullPath);
+            if (string.IsNullOrEmpty(ext)) ext = ".png";
+
+            var index = 1;
+            string nextName;
+            do
+            {
+                nextName = index == 1 ? $"{safeCode}{ext.ToLowerInvariant()}" : $"{safeCode}_{index}{ext.ToLowerInvariant()}";
+                index++;
+            } while (!reserved.Add(nextName));
+
+            var finalPath = Path.Combine(productDir, nextName);
+            if (string.Equals(fullPath, finalPath, StringComparison.Ordinal)) continue;
+
+            var tempPath = Path.Combine(productDir, $".tmp_{Guid.NewGuid():N}{ext}");
+            System.IO.File.Move(fullPath, tempPath);
+            moves.Add((img, tempPath, finalPath, nextName));
+        }
+
+        foreach (var (entity, tempPath, finalPath, finalFileName) in moves)
+        {
+            System.IO.File.Move(tempPath, finalPath, overwrite: true);
+            entity.ImagePath = $"/uploads/{productId}/{finalFileName}";
+        }
     }
 }

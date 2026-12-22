@@ -34,7 +34,10 @@ public class ProductImagesController(
         [FromQuery] bool removeBg = true,
         CancellationToken cancellationToken = default)
     {
-        if (!await db.Products.AnyAsync(x => x.ProductId == productId && x.IsActive, cancellationToken))
+        var product = await db.Products
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.ProductId == productId && x.IsActive, cancellationToken);
+        if (product == null)
             return NotFound();
 
         if (files == null || files.Count == 0)
@@ -50,7 +53,16 @@ public class ProductImagesController(
         var dir = Path.Combine(web, "uploads", productId.ToString());
         Directory.CreateDirectory(dir);
 
-        var count = await db.ProductImages.CountAsync(x => x.ProductId == productId, cancellationToken);
+        var existingImages = await db.ProductImages
+            .Where(x => x.ProductId == productId)
+            .ToListAsync(cancellationToken);
+        var count = existingImages.Count;
+        var safeItemCode = ProductImageNamingHelper.SanitizeItemCode(product.ItemCode, productId);
+        var reservedNames = new HashSet<string>(
+            existingImages
+                .Select(x => Path.GetFileName(x.ImagePath))
+                .Where(x => !string.IsNullOrWhiteSpace(x))!,
+            StringComparer.OrdinalIgnoreCase);
         var added = new List<ProductImage>();
         var writtenPaths = new List<string>();
 
@@ -68,14 +80,14 @@ public class ProductImagesController(
                         inputStream,
                         cancellationToken);
 
-                    name = $"{Guid.NewGuid():N}.png";
+                    name = ProductImageNamingHelper.GetNextImageFileName(dir, safeItemCode, ".png", reservedNames);
                     fullPath = Path.Combine(dir, name);
                     await System.IO.File.WriteAllBytesAsync(fullPath, processedPngBytes, cancellationToken);
                 }
                 else
                 {
                     var ext = Path.GetExtension(f.FileName).ToLowerInvariant();
-                    name = $"{Guid.NewGuid():N}{ext}";
+                    name = ProductImageNamingHelper.GetNextImageFileName(dir, safeItemCode, ext, reservedNames);
                     fullPath = Path.Combine(dir, name);
                     await using var outStream = System.IO.File.Create(fullPath);
                     await f.CopyToAsync(outStream, cancellationToken);
