@@ -272,7 +272,7 @@ export default function App() {
       : null;
 
   return (
-    <div className="min-h-screen bg-[#F6F2EA] text-[#091933]">
+    <div className="min-h-screen bg-white text-[#091933]">
       <Header
         activeTab={activeHeaderTab}
         onSelectTab={handleHeaderTabSelect}
@@ -308,6 +308,10 @@ export default function App() {
             onOpenLiveStudio={() => {
               setSelectedPiece(null);
               setActivePage('live-studio');
+            }}
+            onOpenTryOnMirror={() => {
+              setSelectedPiece(null);
+              handleOpenMirror('camera');
             }}
           />
         )}
