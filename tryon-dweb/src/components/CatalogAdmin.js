@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { isExcludedCategoryName, normalizeBackendProduct } from '../data/jewellery';
+import {
+  isCategoryAllowedForAudience,
+  isExcludedCategoryName,
+  normalizeBackendProduct,
+} from '../data/jewellery';
 import {
   categoriesApi,
   genderCategoriesApi,
@@ -1555,7 +1559,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         }
         const imgs = await productImagesApi.getByProduct(savedProductId);
         setImageManagerProduct(savedSummary);
-        setProductImages(imgs || []);
+        setProductImages(Array.isArray(imgs) ? imgs : []);
       }
 
       showFormFeedback(
@@ -1582,6 +1586,14 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
           'error',
           `Product "${savedSummary.productName}" (${savedSummary.itemCode}) was created, but image upload failed: ${errText}. Adjust the image(s) and click Update Product.`
         );
+      } else if (editingProductId && err?.status === 404) {
+        setEditingProductId(null);
+        setImageManagerProduct(null);
+        await refreshAll();
+        showFormFeedback(
+          'error',
+          `This product is no longer active or could not be found. Switched to Add New Product—click Create Product to save it.`
+        );
       } else {
         showFormFeedback('error', errText);
       }
@@ -1595,6 +1607,10 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     try {
       await productsApi.remove(productId);
       showSuccess('Product deactivated.');
+      if (editingProductId === productId) {
+        resetProductForm();
+        setFormNotice(null);
+      }
       if (imageManagerProduct?.productId === productId) {
         setImageManagerProduct(null);
       }
@@ -1622,7 +1638,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     }
     try {
       const imgs = await productImagesApi.getByProduct(product.productId);
-      setProductImages(imgs || []);
+      setProductImages(Array.isArray(imgs) ? imgs : []);
     } catch (err) {
       showError(err);
     }
@@ -1642,7 +1658,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         uploadInputRef.current.value = '';
       }
       const imgs = await productImagesApi.getByProduct(imageManagerProduct.productId);
-      setProductImages(imgs || []);
+      setProductImages(Array.isArray(imgs) ? imgs : []);
       showSuccess(
         removeBg
           ? 'Background removed automatically & transparent PNG uploaded.'
@@ -1664,7 +1680,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     try {
       await productImagesApi.setPrimary(targetProductId, imageId);
       const imgs = await productImagesApi.getByProduct(targetProductId);
-      setProductImages(imgs || []);
+      setProductImages(Array.isArray(imgs) ? imgs : []);
       showSuccess('Primary product image updated.');
       await refreshAll();
     } catch (err) {
@@ -1681,7 +1697,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     try {
       await productImagesApi.remove(targetProductId, imageId);
       const imgs = await productImagesApi.getByProduct(targetProductId);
-      setProductImages(imgs || []);
+      setProductImages(Array.isArray(imgs) ? imgs : []);
       showSuccess('Product image removed.');
       await refreshAll();
     } catch (err) {
@@ -1798,13 +1814,29 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     (gc) =>
       gc.isActive &&
       activeCategoryIds.has(gc.categoryId) &&
-      !isExcludedCategoryName(gc.categoryName)
+      !isExcludedCategoryName(gc.categoryName) &&
+      isCategoryAllowedForAudience(gc.genderName, gc.categoryName)
   );
   const formCategoriesForGender = productForm.genderId
     ? activeGenderCategories.filter(
         (gc) => String(gc.genderId) === String(productForm.genderId)
       )
     : [];
+  const filterCategoryIds =
+    activeGenderCategories.length > 0
+      ? new Set(
+          activeGenderCategories
+            .filter(
+              (gc) =>
+                !productFilters.genderId ||
+                String(gc.genderId) === String(productFilters.genderId)
+            )
+            .map((gc) => gc.categoryId)
+        )
+      : null;
+  const filterCategories = filterCategoryIds
+    ? activeCategories.filter((c) => filterCategoryIds.has(c.categoryId))
+    : activeCategories;
   const selectedFormCategoryName =
     formCategoriesForGender.find(
       (gc) => String(gc.categoryId) === String(productForm.categoryId)
@@ -3261,11 +3293,13 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                   className="flex-1 min-w-[200px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
                 <select
+                  aria-label="Filter by Gender"
                   value={productFilters.genderId}
                   onChange={(e) =>
                     setProductFilters((prev) => ({
                       ...prev,
                       genderId: e.target.value,
+                      categoryId: '',
                       pageNumber: 1,
                     }))
                   }
@@ -3279,6 +3313,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                   ))}
                 </select>
                 <select
+                  aria-label="Filter by Category"
                   value={productFilters.categoryId}
                   onChange={(e) =>
                     setProductFilters((prev) => ({
@@ -3290,7 +3325,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                   className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 >
                   <option value="">All Categories</option>
-                  {activeCategories.map((c) => (
+                  {filterCategories.map((c) => (
                     <option key={c.categoryId} value={c.categoryId}>
                       {c.categoryName}
                     </option>
@@ -3698,7 +3733,17 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
       )}
 
       {/* 4. GENDER-CATEGORIES MAPPINGS */}
-      {activeTab === 'mappings' && (
+      {activeTab === 'mappings' && (() => {
+        const selectedMappingGender = activeGenders.find(
+          (g) => String(g.genderId) === String(mappingForm.genderId)
+        );
+        const mappingCategoryOptions = selectedMappingGender
+          ? activeCategories.filter((c) =>
+              isCategoryAllowedForAudience(selectedMappingGender.genderName, c.categoryName)
+            )
+          : activeCategories;
+
+        return (
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
           <form
             onSubmit={handleMappingSubmit}
@@ -3707,9 +3752,10 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
             <h2 className="text-lg font-bold">Map Gender &amp; Category</h2>
             <select
               required
+              aria-label="Mapping Gender"
               value={mappingForm.genderId}
               onChange={(e) =>
-                setMappingForm((prev) => ({ ...prev, genderId: e.target.value }))
+                setMappingForm({ genderId: e.target.value, categoryId: '' })
               }
               className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
             >
@@ -3722,6 +3768,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
             </select>
             <select
               required
+              aria-label="Mapping Category"
               value={mappingForm.categoryId}
               onChange={(e) =>
                 setMappingForm((prev) => ({ ...prev, categoryId: e.target.value }))
@@ -3729,7 +3776,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
               className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
             >
               <option value="">Select Active Category</option>
-              {activeCategories.map((c) => (
+              {mappingCategoryOptions.map((c) => (
                 <option key={c.categoryId} value={c.categoryId}>
                   {c.categoryName}
                 </option>
@@ -3745,37 +3792,42 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
           </form>
 
           <div className="md:col-span-8 rounded-2xl bg-white p-5 border border-[#E2D6BE] divide-y divide-slate-200">
-            {genderCategories.map((gc) => (
-              <div
-                key={gc.genderCategoryId}
-                className="py-3 flex items-center justify-between gap-3"
-              >
-                <div>
-                  <p className="font-semibold text-sm text-[#091933]">
-                    {gc.genderName} → {gc.categoryName}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Mapping #{gc.genderCategoryId} · {gc.isActive ? 'Active' : 'Inactive'}
-                  </p>
+            {activeGenderCategories.length === 0 ? (
+              <p className="py-4 text-sm text-slate-500">No active gender-category mappings.</p>
+            ) : (
+              activeGenderCategories.map((gc) => (
+                <div
+                  key={gc.genderCategoryId}
+                  className="py-3 flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <p className="font-semibold text-sm text-[#091933]">
+                      {gc.genderName} → {gc.categoryName}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Mapping #{gc.genderCategoryId} · {gc.isActive ? 'Active' : 'Inactive'}
+                    </p>
+                  </div>
+                  {gc.isActive && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await genderCategoriesApi.remove(gc.genderCategoryId);
+                        showSuccess('Mapping deactivated.');
+                        await refreshAll();
+                      }}
+                      className="rounded-full px-3 py-1 text-xs text-rose-700 border border-rose-200"
+                    >
+                      Deactivate
+                    </button>
+                  )}
                 </div>
-                {gc.isActive && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await genderCategoriesApi.remove(gc.genderCategoryId);
-                      showSuccess('Mapping deactivated.');
-                      await refreshAll();
-                    }}
-                    className="rounded-full px-3 py-1 text-xs text-rose-700 border border-rose-200"
-                  >
-                    Deactivate
-                  </button>
-                )}
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* 5. METAL TYPES */}
       {activeTab === 'metals' && (

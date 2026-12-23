@@ -6,10 +6,33 @@ export const EXCLUDED_CATEGORY_NAMES = new Set([
   'anklets',
   'waist chain',
   'waist chains',
+  'bangle',
+  'bangles',
 ]);
 
 export function isExcludedCategoryName(categoryName = '') {
   return EXCLUDED_CATEGORY_NAMES.has(categoryName.trim().toLowerCase());
+}
+
+export function isCategoryAllowedForAudience(audienceOrGenderName = '', categoryName = '') {
+  const name = (categoryName || '').trim();
+  if (!name || isExcludedCategoryName(name)) {
+    return false;
+  }
+  const aud = normalizeAudienceKey(audienceOrGenderName);
+  const lower = name.toLowerCase();
+  if (aud === 'womens') {
+    return !/^(gents?|men'?s)\b/i.test(lower);
+  }
+  if (aud === 'mens') {
+    return !(
+      lower.includes('nose') ||
+      lower.includes('maang') ||
+      lower.includes('tikka') ||
+      lower.includes('haram')
+    );
+  }
+  return true;
 }
 
 export const AUDIENCE_CATEGORIES = [
@@ -24,7 +47,6 @@ export const AUDIENCE_CATEGORIES = [
       'Bracelet',
       'Chain',
       'Maang Tikka',
-      'Gents Bracelet',
     ],
   },
   {

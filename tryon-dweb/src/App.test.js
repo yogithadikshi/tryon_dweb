@@ -12,6 +12,7 @@ import {
   createCurvedRingWrapGeometry,
 } from './components/RingTryOnCanvas';
 import TryOnStudio from './components/TryOnStudio';
+import { productsApi } from './services/api';
 import * as earringImageService from './services/earringImageService';
 import * as maangTikkaService from './services/maangTikkaService';
 import * as mediapipeTryOn from './services/mediapipeTryOn';
@@ -2052,4 +2053,414 @@ test('renders text-free editorial opening showcase on homepage and transitions s
   if ('scrollRestoration' in window.history) {
     expect(window.history.scrollRestoration).toBe('manual');
   }
+});
+
+test('never shows Gents Bracelet under Women\'s collection even if mapped in backend gender-categories, while keeping it in Men\'s', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+  baseFetch.mockImplementation((url, options) => {
+    if (String(url).endsWith('/api/gender-categories')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          {
+            genderCategoryId: 1,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 1,
+            categoryName: 'Necklace',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 9,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 5,
+            categoryName: 'Bracelet',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 18,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 13,
+            categoryName: 'Gents Bracelet',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 14,
+            genderId: 1,
+            genderName: 'Male',
+            categoryId: 11,
+            categoryName: 'Gents Chain',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 17,
+            genderId: 1,
+            genderName: 'Male',
+            categoryId: 13,
+            categoryName: 'Gents Bracelet',
+            isActive: true,
+          },
+        ],
+      });
+    }
+    return baseImpl(url, options);
+  });
+
+  render(<App />);
+  await waitFor(() => {
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  });
+
+  const headerNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
+
+  expect(screen.getByRole('button', { name: 'Bracelet' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Gents Bracelet' })).not.toBeInTheDocument();
+
+  fireEvent.click(within(headerNav).getByRole('button', { name: "Men's" }));
+  expect(screen.getByRole('button', { name: 'Gents Bracelet' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Gents Chain' })).toBeInTheDocument();
+});
+
+test('excludes Bangles from Catalog Admin filter dropdown and Homepage even if returned by API', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+  baseFetch.mockImplementation((url, options) => {
+    const u = String(url);
+    if (u.endsWith('/api/categories')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          { categoryId: 1, categoryName: 'Necklace', isActive: true },
+          { categoryId: 5, categoryName: 'Bracelet', isActive: true },
+          { categoryId: 9, categoryName: 'Bangles', isActive: true },
+        ],
+      });
+    }
+    if (u.endsWith('/api/gender-categories')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          {
+            genderCategoryId: 1,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 1,
+            categoryName: 'Necklace',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 9,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 5,
+            categoryName: 'Bracelet',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 19,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 9,
+            categoryName: 'Bangles',
+            isActive: true,
+          },
+        ],
+      });
+    }
+    return baseImpl(url, options);
+  });
+
+  render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
+  const catFilter = await screen.findByLabelText('Filter by Category');
+  await waitFor(() => {
+    expect(within(catFilter).getByRole('option', { name: 'Necklace' })).toBeInTheDocument();
+  });
+  expect(within(catFilter).getByRole('option', { name: 'Bracelet' })).toBeInTheDocument();
+  expect(within(catFilter).queryByRole('option', { name: /Bangles/i })).not.toBeInTheDocument();
+});
+
+test('Gender-Category Mappings hides inactive, excluded, and cross-gender mappings and filters Mapping Category dropdown', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+  baseFetch.mockImplementation((url, options) => {
+    const u = String(url);
+    if (u.endsWith('/api/categories')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          { categoryId: 1, categoryName: 'Necklace', isActive: true },
+          { categoryId: 9, categoryName: 'Bangles', isActive: true },
+          { categoryId: 11, categoryName: 'Gents Chain', isActive: true },
+          { categoryId: 13, categoryName: 'Gents Bracelet', isActive: true },
+        ],
+      });
+    }
+    if (u.endsWith('/api/gender-categories')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          {
+            genderCategoryId: 1,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 1,
+            categoryName: 'Necklace',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 5,
+            genderId: 1,
+            genderName: 'Male',
+            categoryId: 1,
+            categoryName: 'Necklace',
+            isActive: false,
+          },
+          {
+            genderCategoryId: 14,
+            genderId: 1,
+            genderName: 'Male',
+            categoryId: 11,
+            categoryName: 'Gents Chain',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 18,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 13,
+            categoryName: 'Gents Bracelet',
+            isActive: false,
+          },
+          {
+            genderCategoryId: 19,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 9,
+            categoryName: 'Bangles',
+            isActive: true,
+          },
+        ],
+      });
+    }
+    return baseImpl(url, options);
+  });
+
+  render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
+  const mappingsTab = await screen.findByRole('button', { name: 'Gender-Category Mappings' });
+  fireEvent.click(mappingsTab);
+
+  await waitFor(() => {
+    expect(screen.getByText('Female → Necklace')).toBeInTheDocument();
+  });
+  expect(screen.getByText('Male → Gents Chain')).toBeInTheDocument();
+  expect(screen.queryByText('Male → Necklace')).not.toBeInTheDocument();
+  expect(screen.queryByText('Female → Gents Bracelet')).not.toBeInTheDocument();
+  expect(screen.queryByText('Female → Bangles')).not.toBeInTheDocument();
+  expect(screen.queryByText(/Inactive/i)).not.toBeInTheDocument();
+
+  const genderSelect = screen.getByLabelText('Mapping Gender');
+  const categorySelect = screen.getByLabelText('Mapping Category');
+  fireEvent.change(genderSelect, { target: { value: '2' } });
+  expect(within(categorySelect).getByRole('option', { name: 'Necklace' })).toBeInTheDocument();
+  expect(within(categorySelect).queryByRole('option', { name: 'Gents Bracelet' })).not.toBeInTheDocument();
+  expect(within(categorySelect).queryByRole('option', { name: 'Bangles' })).not.toBeInTheDocument();
+});
+
+test('CatalogAdmin exits edit mode when deleting the edited product and handles ProblemDetails 404 without raw JSON', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+  baseFetch.mockImplementation((url, options = {}) => {
+    const u = String(url);
+    const method = (options.method || 'GET').toUpperCase();
+    if (u.endsWith('/api/products/1/images') && method === 'GET') {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [],
+      });
+    }
+    if (u.endsWith('/api/products/1') && method === 'PUT') {
+      return Promise.resolve({
+        ok: false,
+        status: 404,
+        headers: { get: () => 'application/problem+json; charset=utf-8' },
+        json: async () => ({
+          type: 'https://tools.ietf.org/html/rfc9110#section-15.5.5',
+          title: 'Not Found',
+          status: 404,
+          traceId: '00-fe51269a51337fd3ff3bc946beab72a1-149df7acb9f85ccb-00',
+        }),
+        text: async () =>
+          '{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.5","title":"Not Found","status":404}',
+      });
+    }
+    if (u.endsWith('/api/products/1') && method === 'DELETE') {
+      return Promise.resolve({ ok: true, status: 204, headers: { get: () => '' } });
+    }
+    return baseImpl(url, options);
+  });
+
+  render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
+  const editButtons = await screen.findAllByRole('button', { name: 'Edit' });
+  fireEvent.click(editButtons[0]);
+
+  expect(screen.getByRole('button', { name: 'Update Product' })).toBeInTheDocument();
+
+  // Clicking Update when backend returns application/problem+json 404 recovers cleanly with no raw JSON
+  fireEvent.click(screen.getByRole('button', { name: 'Update Product' }));
+  await waitFor(() => {
+    const notice = screen.getByRole('status');
+    expect(notice).toHaveTextContent(
+      /no longer active or could not be found\. Switched to Add New Product/i
+    );
+  });
+  expect(screen.queryByText(/tools\.ietf\.org/i)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Create Product' })).toBeInTheDocument();
+
+  // Verify api.js extracts title ('Not Found') instead of dumping raw ProblemDetails JSON
+  await expect(productsApi.update(1, {})).rejects.toThrow('Not Found');
+
+  // Editing and then deleting the same product also resets the form out of Edit mode
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0]);
+  expect(screen.getByRole('button', { name: 'Update Product' })).toBeInTheDocument();
+  await waitFor(() => {
+    expect(screen.getByText(/Existing Product Images \(0\)/i)).toBeInTheDocument();
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Delete' }))[0]);
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Create Product' })).toBeInTheDocument();
+  });
+});
+
+test('detectStudFrontBounds extracts only front jewel portion from side-view stud images', () => {
+  // 1) Open horizontal pin stem + gold barrel on left, sparkling diamond face on right (DGS001 profile)
+  const dgsCols = new Array(100).fill(0);
+  const dgsWhite = new Array(100).fill(0);
+  for (let x = 0; x < 30; x++) {
+    dgsCols[x] = 10; // thin pin stem
+    dgsWhite[x] = 0;
+  }
+  for (let x = 30; x < 50; x++) {
+    dgsCols[x] = 56; // gold cylinder wall
+    dgsWhite[x] = 0.01;
+  }
+  for (let x = 50; x < 100; x++) {
+    dgsCols[x] = 66; // diamond front face
+    dgsWhite[x] = 0.68;
+  }
+  const dgsBounds = earringImageService.detectStudFrontBounds(dgsCols, 100, 66, {
+    colWhiteRatios: dgsWhite,
+  });
+  expect(dgsBounds.hasSideProfile).toBe(true);
+  expect(dgsBounds.frontSide).toBe('right');
+  expect(dgsBounds.cutStartX).toBeGreaterThanOrEqual(45);
+  expect(dgsBounds.cutEndX).toBe(99);
+
+  // 2) Front head + pin stem + back clutch/screw
+  const backCols = [
+    ...new Array(30).fill(58),
+    ...new Array(40).fill(10),
+    ...new Array(20).fill(36),
+  ];
+  const backBounds = earringImageService.detectStudFrontBounds(backCols, backCols.length, 60, {
+    leftDetailScore: 0.7,
+    rightDetailScore: 0.1,
+  });
+  expect(backBounds.hasSideProfile).toBe(true);
+  expect(backBounds.frontSide).toBe('left');
+  expect(backBounds.cutStartX).toBe(0);
+  expect(backBounds.cutEndX).toBeLessThanOrEqual(32);
+
+  // 3) Symmetric front-facing stud (GGS001/RGS001) stays full
+  const frontCols = new Array(50).fill(52);
+  const frontBounds = earringImageService.detectStudFrontBounds(frontCols, 50, 56);
+  expect(frontBounds.hasSideProfile).toBe(false);
+  expect(frontBounds.frontSide).toBe('full');
+});
+
+test('Gents Stud shows single ear only: default left ear when front-facing, switching side when turned', () => {
+  const face = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.45, z: 0 }));
+  face[10] = { x: 0.5, y: 0.2 };
+  face[152] = { x: 0.5, y: 0.68 };
+  face[33] = { x: 0.4, y: 0.35 };
+  face[263] = { x: 0.6, y: 0.35 };
+  face[234] = { x: 0.32, y: 0.42 };
+  face[454] = { x: 0.68, y: 0.42 };
+  face[177] = { x: 0.34, y: 0.49 };
+  face[401] = { x: 0.66, y: 0.49 };
+  face[1] = { x: 0.5, y: 0.45 };
+
+  // Front-facing in mirrored webcam: shows ONLY default left ear (454 = ear-right on screen-left)
+  const frontMirrored = computeFaceAnchors(face, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Gents Stud',
+    audience: 'Male',
+  });
+  expect(frontMirrored.anchors[0].opacity).toBe(0);
+  expect(frontMirrored.anchors[1].opacity).toBe(1);
+  expect(frontMirrored.anchors[1].x).toBeLessThan(50);
+
+  // Turned to show right ear (nose toward 454 so 234 is exposed)
+  const turnedRight = face.map((pt) => ({ ...pt }));
+  turnedRight[234] = { x: 0.38, y: 0.42 };
+  turnedRight[454] = { x: 0.62, y: 0.42 };
+  turnedRight[1] = { x: 0.60, y: 0.45 };
+  const rightSideRes = computeFaceAnchors(turnedRight, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Gents Stud',
+  });
+  expect(rightSideRes.anchors[0].opacity).toBe(1);
+  expect(rightSideRes.anchors[1].opacity).toBe(0);
+
+  // Turned to show left ear (nose toward 234 so 454 is exposed)
+  const turnedLeft = face.map((pt) => ({ ...pt }));
+  turnedLeft[234] = { x: 0.38, y: 0.42 };
+  turnedLeft[454] = { x: 0.62, y: 0.42 };
+  turnedLeft[1] = { x: 0.40, y: 0.45 };
+  const leftSideRes = computeFaceAnchors(turnedLeft, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Gents Stud',
+  });
+  expect(leftSideRes.anchors[0].opacity).toBe(0);
+  expect(leftSideRes.anchors[1].opacity).toBe(1);
+
+  // Women's Earrings still show both ears when front-facing
+  const womensFront = computeFaceAnchors(face, 'earrings', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Earrings',
+    audience: 'Female',
+  });
+  expect(womensFront.anchors[0].opacity).toBe(1);
+  expect(womensFront.anchors[1].opacity).toBe(1);
 });

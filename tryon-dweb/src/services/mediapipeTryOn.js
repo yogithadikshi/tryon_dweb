@@ -1031,6 +1031,7 @@ export function computeFaceAnchors(
     boxH,
     mirrored = false,
     category = '',
+    audience = '',
     poseLandmarks = null,
     noseSide = 'auto',
   } = {}
@@ -1129,6 +1130,38 @@ export function computeFaceAnchors(
       return basePx + pinnaProjectionPx;
     };
 
+    const isGentsSingleStud =
+      /\b(gents?|men'?s?|male|boy'?s?)\b.*\b(stud|ear)\b|\b(stud|ear)\b.*\b(gents?|men'?s?|male|boy'?s?)\b/i.test(
+        category
+      ) ||
+      (/\b(men|male|gents|boy)\b/i.test(`${category} ${audience}`) &&
+        /\b(stud|ear)\b/i.test(category));
+
+    let showLeftAnchor = !leftEarHidden;
+    let showRightAnchor = !rightEarHidden;
+
+    if (isGentsSingleStud) {
+      // Never wear both side studs at once for gents:
+      // - When turned to expose one ear, show only that ear's stud
+      // - When front-facing (default), show only on the user's left ear (454 = rightAnchor)
+      if (!leftEarHidden && rightEarHidden) {
+        showLeftAnchor = true;
+        showRightAnchor = false;
+      } else if (!rightEarHidden && leftEarHidden) {
+        showLeftAnchor = false;
+        showRightAnchor = true;
+      } else if (leftEarHidden && rightEarHidden) {
+        showLeftAnchor = false;
+        showRightAnchor = false;
+      } else if (Math.abs(yawOffset) >= 0.09 && leftSideSpan > rightSideSpan * 1.25) {
+        showLeftAnchor = true;
+        showRightAnchor = false;
+      } else {
+        showLeftAnchor = false;
+        showRightAnchor = true;
+      }
+    }
+
     const leftFacing = leftOutward * yawOffset < 0;
     const rightFacing = rightOutward * yawOffset < 0;
 
@@ -1148,7 +1181,7 @@ export function computeFaceAnchors(
       rotation: roll * 0.14,
       rotateX: clamp(pitchDeg * 0.35, -5, 5),
       rotateY: yawDeg,
-      opacity: leftEarHidden ? 0 : 1,
+      opacity: showLeftAnchor ? 1 : 0,
     };
     const rightAnchor = {
       key: 'ear-right',
@@ -1166,7 +1199,7 @@ export function computeFaceAnchors(
       rotation: roll * 0.14,
       rotateX: clamp(pitchDeg * 0.35, -5, 5),
       rotateY: yawDeg,
-      opacity: rightEarHidden ? 0 : 1,
+      opacity: showRightAnchor ? 1 : 0,
     };
     return {
       trackedLabel: 'Face & Ear Landmarks Active',

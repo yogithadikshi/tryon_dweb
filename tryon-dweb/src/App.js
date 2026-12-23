@@ -8,6 +8,7 @@ import CatalogAdmin from './components/CatalogAdmin';
 import {
   AUDIENCE_CATEGORIES,
   filterJewelleryPieces,
+  isCategoryAllowedForAudience,
   isExcludedCategoryName,
   normalizeAudienceKey,
   normalizeBackendProduct,
@@ -72,7 +73,8 @@ export default function App() {
         (gc) =>
           gc.isActive &&
           activeCategoryIds.has(gc.categoryId) &&
-          !isExcludedCategoryName(gc.categoryName)
+          !isExcludedCategoryName(gc.categoryName) &&
+          isCategoryAllowedForAudience(gc.genderName, gc.categoryName)
       );
       setRawGenderCategories(activeGc);
 

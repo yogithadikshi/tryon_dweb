@@ -523,6 +523,7 @@ export default function TryOnStudio({
                     boxH: box.height,
                     mirrored: true,
                     category: zonePiece?.category || '',
+                    audience: zonePiece?.audience || '',
                     poseLandmarks: poseLm,
                     noseSide: selectedNoseSide,
                   });
@@ -699,6 +700,7 @@ export default function TryOnStudio({
                 boxH: box.height,
                 mirrored: false,
                 category: zonePiece?.category || '',
+                audience: zonePiece?.audience || '',
                 poseLandmarks: poseLm,
                 noseSide: selectedNoseSide,
               });
