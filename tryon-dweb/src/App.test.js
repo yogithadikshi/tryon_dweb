@@ -25,6 +25,7 @@ import {
   detectBackArcCutY,
   generateRingBackViewTexture,
   getRingMetalBackPalette,
+  levelBraceletArcStrip,
   polarUnwrapBraceletData,
   stripRingInnerArchWall,
 } from './services/ringAssetAnalyzer';
@@ -2750,4 +2751,76 @@ test('stabilizes necklace anchors against shoulder micro-jitter and noisy pose d
   expect(locked[0].y).toBe(65);
   expect(locked[0].scale).toBe(1.0);
   expect(locked[0].rotation).toBe(0);
+});
+
+test('levelBraceletArcStrip orients vertical bracelets horizontally and preserves full center motif height', () => {
+  const buildCanvas = (w, h, isOpaque) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (isOpaque(x, y)) {
+          const off = (y * w + x) * 4;
+          data[off] = 210;
+          data[off + 1] = 175;
+          data[off + 2] = 135;
+          data[off + 3] = 255;
+        }
+      }
+    }
+    return {
+      width: w,
+      height: h,
+      getContext: () => ({
+        getImageData: () => ({ data }),
+      }),
+    };
+  };
+
+  const origCreate = document.createElement.bind(document);
+  const spy = jest.spyOn(document, 'createElement').mockImplementation((tag) => {
+    if (tag === 'canvas') {
+      return {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          translate: () => {},
+          rotate: () => {},
+          drawImage: () => {},
+          imageSmoothingEnabled: true,
+          imageSmoothingQuality: 'high',
+          getImageData: (_x, _y, cw, ch) => {
+            // Return rotated landscape data matching rotated dimensions
+            const rotW = cw;
+            const rotH = ch;
+            const data = new Uint8ClampedArray(rotW * rotH * 4);
+            for (let y = 0; y < rotH; y++) {
+              for (let x = 0; x < rotW; x++) {
+                const inBand = y >= 22 && y <= 38;
+                const inMotif = x >= 60 && x <= 140 && y >= 5 && y <= 55;
+                if (inBand || inMotif) {
+                  const off = (y * rotW + x) * 4;
+                  data[off] = 220;
+                  data[off + 1] = 180;
+                  data[off + 2] = 140;
+                  data[off + 3] = 255;
+                }
+              }
+            }
+            return { data };
+          },
+        }),
+      };
+    }
+    return origCreate(tag);
+  });
+
+  // Portrait diamond leaf bracelet (60x200) -> oriented horizontal (200x~55), center motif not sliced
+  const verticalBracelet = buildCanvas(60, 200, (x, y) => x >= 22 && x <= 38 && y >= 4 && y <= 195);
+  const leveled = levelBraceletArcStrip(verticalBracelet);
+  expect(leveled).toBeTruthy();
+  expect(leveled.width).toBeGreaterThan(150);
+  // Center motif is 51px tall; old refSpan*1.04 would have sliced it down to ~18px
+  expect(leveled.height).toBeGreaterThanOrEqual(52);
+
+  spy.mockRestore();
 });

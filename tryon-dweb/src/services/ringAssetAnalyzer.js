@@ -1727,18 +1727,39 @@ function extractBackArcFromCanvas(srcCanvas) {
  * flat straight horizontal strip so side edges wrap flush around the wrist with zero
  * upturned horns, while preserving any real transparent open gap in the middle.
  */
-function levelBraceletArcStrip(srcCanvas, { isOpenBack = false } = {}) {
+export function levelBraceletArcStrip(srcCanvas, { isOpenBack = false } = {}) {
   if (!srcCanvas || typeof document === 'undefined') return null;
-  const w = srcCanvas.width || 0;
-  const h = srcCanvas.height || 0;
+  let workingCanvas = srcCanvas;
+  let w = workingCanvas.width || 0;
+  let h = workingCanvas.height || 0;
   if (w < 16 || h < 16) return null;
 
-  const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  // Orient portrait bracelet strips (e.g. vertical leaf strands / oval leaf cuffs) horizontally
+  // so the bracelet wraps left-to-right across the wrist cleanly instead of standing sideways.
+  if (h > w * 1.15) {
+    const rot = document.createElement('canvas');
+    rot.width = h;
+    rot.height = w;
+    const rctx = rot.getContext('2d', { willReadFrequently: true });
+    if (rctx) {
+      rctx.translate(rot.width * 0.5, rot.height * 0.5);
+      rctx.rotate(-Math.PI * 0.5);
+      rctx.drawImage(workingCanvas, -w * 0.5, -h * 0.5);
+      workingCanvas = rot;
+      w = workingCanvas.width;
+      h = workingCanvas.height;
+    }
+  }
+
+  const sctx = workingCanvas.getContext('2d', { willReadFrequently: true });
   if (!sctx) return null;
   const { data } = sctx.getImageData(0, 0, w, h);
 
   const bounds = new Array(w).fill(null);
   const allSpans = [];
+  const centerSpans = [];
+  let objMinX = w;
+  let objMaxX = -1;
   for (let x = 0; x < w; x++) {
     let topY = h;
     let botY = -1;
@@ -1749,22 +1770,33 @@ function levelBraceletArcStrip(srcCanvas, { isOpenBack = false } = {}) {
       }
     }
     if (botY >= topY) {
+      if (x < objMinX) objMinX = x;
+      if (x > objMaxX) objMaxX = x;
       const span = botY - topY + 1;
       bounds[x] = [topY, botY, span];
       allSpans.push(span);
+      if (x >= w * 0.14 && x <= w * 0.86) {
+        centerSpans.push(span);
+      }
     }
   }
-  if (allSpans.length === 0) return null;
+  if (allSpans.length === 0 || objMaxX <= objMinX) return null;
   allSpans.sort((a, b) => a - b);
+  centerSpans.sort((a, b) => a - b);
 
-  // Keep outer 14% edges strictly clamped to band height, while preserving exact pixel aspect of
-  // the real woven gold mesh / end-caps without blurring or stretching vertically.
+  // Preserve full decorative center motifs (floral leaves, infinity hearts, diamond clusters)
+  // while only gently clamping outer shoulder corners so nothing on the design gets chopped off.
   const refSpan = allSpans[Math.floor(allSpans.length * (isOpenBack ? 0.52 : 0.45))];
-  const maxColH = Math.max(16, Math.round(refSpan * (isOpenBack ? 1.32 : 1.04)));
-  const edgeMaxColH = Math.max(14, Math.round(refSpan * 0.98));
+  const centerPeak = centerSpans.length
+    ? centerSpans[Math.min(centerSpans.length - 1, Math.floor(centerSpans.length * 0.96))]
+    : allSpans[allSpans.length - 1];
+  const maxColH = Math.max(18, Math.round(Math.max(refSpan * (isOpenBack ? 1.32 : 1.04), centerPeak)));
+  const edgeMaxColH = Math.max(14, Math.round(refSpan * 1.15));
 
-  const trimX0 = Math.floor(w * (isOpenBack ? 0.08 : 0.10));
-  const trimX1 = Math.ceil(w * (isOpenBack ? 0.92 : 0.90));
+  const objAspect = (objMaxX - objMinX + 1) / Math.max(1, maxColH);
+  const trimPct = isOpenBack ? 0.06 : objAspect < 2.4 ? 0.04 : 0.0;
+  const trimX0 = Math.max(0, Math.floor(objMinX + (objMaxX - objMinX + 1) * trimPct));
+  const trimX1 = Math.min(w, Math.ceil(objMaxX + 1 - (objMaxX - objMinX + 1) * trimPct));
   const outW = Math.max(16, trimX1 - trimX0);
   const outH = maxColH + 4;
 
@@ -1782,12 +1814,12 @@ function levelBraceletArcStrip(srcCanvas, { isOpenBack = false } = {}) {
     if (!b) continue; // Keep real open cuff gap 100% transparent!
     const [topY, botY, span] = b;
     const u = ox / Math.max(1, outW - 1);
-    const isOuterEdge = u < 0.14 || u > 0.86;
+    const isOuterEdge = u < 0.12 || u > 0.88;
     const allowedH = isOuterEdge ? edgeMaxColH : maxColH;
     const copyH = Math.min(span, allowedH);
-    const srcStartY = Math.max(topY, botY - copyH + 1);
+    const srcStartY = span <= allowedH ? topY : Math.max(topY, botY - copyH + 1);
     const dstY = Math.round((outH - copyH) * 0.5);
-    octx.drawImage(srcCanvas, sx, srcStartY, 1, copyH, ox, dstY, 1, copyH);
+    octx.drawImage(workingCanvas, sx, srcStartY, 1, copyH, ox, dstY, 1, copyH);
   }
 
   return {
@@ -1819,7 +1851,7 @@ export async function prepareBraceletTextureStrip(
       ? piece.images[piece.images.length - 1]?.url || null
       : null;
 
-  const cacheKey = `bracelet-v4|${imageUrl}|${backAngleUrl || ''}|${rawImage ? 'raw' : ringView}`;
+  const cacheKey = `bracelet-v5|${imageUrl}|${backAngleUrl || ''}|${rawImage ? 'raw' : ringView}`;
   if (textureCache.has(cacheKey)) {
     return textureCache.get(cacheKey);
   }
