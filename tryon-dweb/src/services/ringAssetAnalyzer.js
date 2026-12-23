@@ -927,7 +927,7 @@ export async function prepareRingTextureSet(
     const natH = img.naturalHeight || img.height;
     if (!natW || !natH) return null;
 
-    const maxDim = 512;
+    const maxDim = 768;
     const ratio = Math.min(1, maxDim / Math.max(natW, natH));
     const w = Math.max(32, Math.round(natW * ratio));
     const h = Math.max(32, Math.round(natH * ratio));
