@@ -1154,11 +1154,22 @@ function buildTexturedRingMeshes(
   const halfCirc = Math.PI * (outerRx + outerRz) * 0.5;
   const bandH = Math.min(1.80, Math.max(0.36, halfCirc / Math.max(0.65, textureSet.front.aspect)));
 
+  const isHorizontalBand = hasFullHeightBandRim(textureSet.front?.canvas);
+  const shoulderSpan = measureBandShoulderSpan(textureSet.front?.canvas);
+
   const layers = 5;
   const baseMetalColor = metalMat.color.clone();
 
   // Build one arc half (front or back) with 5 depth layers, same as bracelet
-  const buildArcVolume = (entry, startA, endA, isFront) => {
+  const buildArcVolume = (
+    entry,
+    startA,
+    endA,
+    isFront,
+    arcHeight = bandH,
+    yOffset = 0,
+    radiusScale = 1.0
+  ) => {
     const tex = new THREE.CanvasTexture(entry.canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 16;
@@ -1171,12 +1182,12 @@ function buildTexturedRingMeshes(
     let outerMat = null;
     for (let l = 0; l < layers; l++) {
       const depthFrac = l / (layers - 1);
-      const rx = innerRx + (outerRx - innerRx) * depthFrac;
-      const rz = innerRz + (outerRz - innerRz) * depthFrac;
+      const rx = (innerRx + (outerRx - innerRx) * depthFrac) * radiusScale;
+      const rz = (innerRz + (outerRz - innerRz) * depthFrac) * radiusScale;
 
       // Reuse bracelet arc geometry (domeDepth=0 for flat finger band)
       const geo = createDomedBraceletArcGeometry(
-        rx, rz, bandH, startA, endA, isFront, 52, 6, 0.008
+        rx, rz, arcHeight, startA, endA, isFront, 52, 6, 0.008
       );
       const isOuter = l === layers - 1;
       const mat = isOuter
@@ -1184,13 +1195,13 @@ function buildTexturedRingMeshes(
             map: tex,
             emissive: new THREE.Color('#ffffff'),
             emissiveMap: tex,
-            emissiveIntensity: 1.10,
-            metalness: 0.14,
-            roughness: 0.44,
-            envMapIntensity: 0.75,
+            emissiveIntensity: 0.34,
+            metalness: 0.20,
+            roughness: 0.38,
+            envMapIntensity: 0.60,
             vertexColors: true,
             transparent: true,
-            alphaTest: 0.04,
+            alphaTest: 0.14,
             side: THREE.DoubleSide,
             depthTest: true,
             depthWrite: true,
@@ -1200,10 +1211,10 @@ function buildTexturedRingMeshes(
             map: tex,
             metalness: 0.30,
             roughness: 0.46,
-            envMapIntensity: 0.75,
+            envMapIntensity: 0.70,
             vertexColors: true,
             transparent: true,
-            alphaTest: 0.22,
+            alphaTest: 0.24,
             side: THREE.DoubleSide,
             depthTest: true,
             depthWrite: true,
@@ -1212,6 +1223,7 @@ function buildTexturedRingMeshes(
       if (isOuter) outerMat = mat;
       disposables.push(geo, mat);
       const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.y = yOffset;
       mesh.renderOrder = isOuter ? 4 : 3;
       targetGroup.add(mesh);
     }
@@ -1221,52 +1233,175 @@ function buildTexturedRingMeshes(
   // Front arc: π → 0  (top/dorsal of finger, faces camera)
   const frontMat = buildArcVolume(textureSet.front, Math.PI, 0, true);
 
-  // Back arc: 2π → π  (palm/bottom of finger)
+  // Back arc overlaps slightly past ±π/0 into the front arc (2π+0.18 → π-0.18)
+  // while sitting tucked just inside the front wall (radiusScale=0.985) and scaled
+  // to the front shoulder shanks so every ring closes seamlessly on both sides with
+  // zero side gap and no dark vertical lines protruding above/below slim shanks.
   let backMat = null;
   const backEntry = textureSet.back?.canvas ? textureSet.back : textureSet.front;
-  backMat = buildArcVolume(backEntry, Math.PI * 2, Math.PI, false);
+  const backBandH = Math.max(0.18, bandH * shoulderSpan.heightFrac * 0.90);
+  const backYOffset = shoulderSpan.yOffset * bandH;
+  backMat = buildArcVolume(
+    backEntry,
+    Math.PI * 2 + 0.18,
+    Math.PI - 0.18,
+    false,
+    backBandH,
+    backYOffset,
+    0.985
+  );
 
-  // Metallic rim caps — top and bottom edges connecting inner/outer walls
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: baseMetalColor.clone().multiplyScalar(0.90),
-    metalness: 0.72,
-    roughness: 0.28,
-    envMapIntensity: 0.95,
-    side: THREE.DoubleSide,
-  });
-  disposables.push(rimMat);
+  // Metallic rim caps — only draw when front band fills top & bottom shoulder edges cleanly
+  if (isHorizontalBand) {
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: baseMetalColor.clone().multiplyScalar(0.90),
+      metalness: 0.72,
+      roughness: 0.28,
+      envMapIntensity: 0.95,
+      side: THREE.DoubleSide,
+    });
+    disposables.push(rimMat);
 
-  const buildRimCap = (yPos, startA, endA, segs = 52) => {
-    const positions = [];
-    const indices = [];
-    for (let i = 0; i <= segs; i++) {
-      const a = startA + (endA - startA) * (i / segs);
-      const cosA = Math.cos(a);
-      const sinA = Math.sin(a);
-      positions.push(
-        innerRx * cosA, yPos, innerRz * sinA,
-        outerRx * cosA, yPos, outerRz * sinA
-      );
-    }
-    for (let i = 0; i < segs; i++) {
-      const b0 = i * 2, t0 = i * 2 + 1;
-      const b1 = (i + 1) * 2, t1 = (i + 1) * 2 + 1;
-      indices.push(b0, t0, b1, t0, t1, b1);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setIndex(indices);
-    geo.computeVertexNormals();
-    disposables.push(geo);
-    const mesh = new THREE.Mesh(geo, rimMat);
-    mesh.renderOrder = 3;
-    targetGroup.add(mesh);
-  };
+    const buildRimCap = (yPos, startA, endA, segs = 52) => {
+      const positions = [];
+      const indices = [];
+      for (let i = 0; i <= segs; i++) {
+        const a = startA + (endA - startA) * (i / segs);
+        const cosA = Math.cos(a);
+        const sinA = Math.sin(a);
+        positions.push(
+          innerRx * cosA, yPos, innerRz * sinA,
+          outerRx * cosA, yPos, outerRz * sinA
+        );
+      }
+      for (let i = 0; i < segs; i++) {
+        const b0 = i * 2, t0 = i * 2 + 1;
+        const b1 = (i + 1) * 2, t1 = (i + 1) * 2 + 1;
+        indices.push(b0, t0, b1, t0, t1, b1);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      disposables.push(geo);
+      const mesh = new THREE.Mesh(geo, rimMat);
+      mesh.renderOrder = 3;
+      targetGroup.add(mesh);
+    };
 
-  buildRimCap( bandH * 0.5, Math.PI, 0, 52);
-  buildRimCap(-bandH * 0.5, Math.PI, 0, 52);
+    buildRimCap( bandH * 0.5, Math.PI, 0, 52);
+    buildRimCap(-bandH * 0.5, Math.PI, 0, 52);
+  }
 
   return { frontMat, backMat };
+}
+
+/**
+ * Returns true only when a textured ring fills both top and bottom rows across
+ * its shoulder width so top/bottom rim caps sit flush instead of floating above
+ * or below slimmer side shanks on raised center-stone rings.
+ */
+export function hasFullHeightBandRim(canvas) {
+  if (!canvas || typeof canvas.getContext !== 'function') return false;
+  const w = canvas.width || 0;
+  const h = canvas.height || 0;
+  if (w < 16 || h < 16) return false;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return false;
+  const { data } = ctx.getImageData(0, 0, w, h);
+
+  const edgeRows = Math.max(2, Math.floor(h * 0.08));
+  const xStart = Math.floor(w * 0.14);
+  const xEnd = Math.ceil(w * 0.86);
+  let totalCols = 0;
+  let fullCols = 0;
+
+  for (let x = xStart; x < xEnd; x++) {
+    totalCols++;
+    let hasTop = false;
+    let hasBot = false;
+    for (let y = 0; y < edgeRows; y++) {
+      if (data[(y * w + x) * 4 + 3] > 60) {
+        hasTop = true;
+        break;
+      }
+    }
+    for (let y = h - edgeRows; y < h; y++) {
+      if (data[(y * w + x) * 4 + 3] > 60) {
+        hasBot = true;
+        break;
+      }
+    }
+    if (hasTop && hasBot) fullCols++;
+  }
+
+  return totalCols > 0 && fullCols / totalCols >= 0.72;
+}
+
+/**
+ * Measures the vertical fraction and center offset of the ring's outer left/right
+ * shanks so the rear/back cylinder arc matches the actual shank thickness instead
+ * of protruding at the full center-gemstone crown height along the finger edges.
+ */
+export function measureBandShoulderSpan(canvas) {
+  const fallback = { heightFrac: 1, yOffset: 0 };
+  if (!canvas || typeof canvas.getContext !== 'function') return fallback;
+  const w = canvas.width || 0;
+  const h = canvas.height || 0;
+  if (w < 16 || h < 16) return fallback;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return fallback;
+  const { data } = ctx.getImageData(0, 0, w, h);
+
+  let objMinX = w;
+  let objMaxX = -1;
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      if (data[(y * w + x) * 4 + 3] > 60) {
+        if (x < objMinX) objMinX = x;
+        if (x > objMaxX) objMaxX = x;
+        break;
+      }
+    }
+  }
+  const objW = objMaxX - objMinX + 1;
+  if (objMaxX <= objMinX || objW < 12) return fallback;
+
+  const sampleCol = (x) => {
+    let minY = h;
+    let maxY = -1;
+    for (let y = 0; y < h; y++) {
+      if (data[(y * w + x) * 4 + 3] > 60) {
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    return maxY >= minY ? { minY, maxY } : null;
+  };
+
+  const leftStart = objMinX + Math.max(1, Math.floor(objW * 0.05));
+  const leftEnd = objMinX + Math.max(2, Math.floor(objW * 0.17));
+  const rightStart = objMaxX - Math.max(2, Math.floor(objW * 0.17));
+  const rightEnd = objMaxX - Math.max(1, Math.floor(objW * 0.05));
+
+  const spans = [];
+  for (let x = leftStart; x <= leftEnd; x++) {
+    const s = sampleCol(x);
+    if (s) spans.push(s);
+  }
+  for (let x = rightStart; x <= rightEnd; x++) {
+    const s = sampleCol(x);
+    if (s) spans.push(s);
+  }
+  if (!spans.length) return fallback;
+
+  const heights = spans.map((s) => (s.maxY - s.minY + 1) / h).sort((a, b) => a - b);
+  const centers = spans.map((s) => (s.minY + s.maxY) * 0.5 / h).sort((a, b) => a - b);
+  const mid = Math.floor(heights.length * 0.5);
+  const heightFrac = Math.min(1, Math.max(0.22, heights[mid]));
+  // Canvas y increases downward while Three.js y increases upward
+  const yOffset = Math.max(-0.35, Math.min(0.35, 0.5 - centers[mid]));
+  return { heightFrac, yOffset };
 }
 
 export default function RingTryOnCanvas({
@@ -1646,11 +1781,11 @@ export default function RingTryOnCanvas({
           : targetFlipRad;
         st.ringGroup.rotation.y = st.currentViewRotY;
 
-        // Match scene brightness gently while keeping the exact original gold texture crisp
+        // Match scene brightness gently while keeping rich metal/gem detail without overexposure
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
         const lumGain = isBracelet
           ? Math.min(1.06, Math.max(0.78, 0.74 + amb.luminance * 0.34))
-          : Math.min(1.12, Math.max(0.76, 0.72 + amb.luminance * 0.42));
+          : Math.min(0.98, Math.max(0.72, 0.68 + amb.luminance * 0.32));
         const lr = lumGain * (0.94 + amb.r * 0.06);
         const lg = lumGain * (0.94 + amb.g * 0.06);
         const lb = lumGain * (0.94 + amb.b * 0.06);
@@ -1658,16 +1793,18 @@ export default function RingTryOnCanvas({
           st.productRingMat.color.setRGB(lr, lg, lb);
           if (st.productRingMat.emissive?.setRGB) {
             st.productRingMat.emissive.setRGB(lr, lg, lb);
-            if (isBracelet) {
-              st.productRingMat.emissiveIntensity = 1.00 + amb.luminance * 0.20;
-            }
+            st.productRingMat.emissiveIntensity = isBracelet
+              ? 1.00 + amb.luminance * 0.20
+              : 0.28 + amb.luminance * 0.14;
           }
         }
         if (st.productBackMat?.color) {
           st.productBackMat.color.setRGB(lr, lg, lb);
           if (st.productBackMat.emissive?.setRGB) {
             st.productBackMat.emissive.setRGB(lr, lg, lb);
-            st.productBackMat.emissiveIntensity = 1.00 + amb.luminance * 0.20;
+            st.productBackMat.emissiveIntensity = isBracelet
+              ? 1.00 + amb.luminance * 0.20
+              : 0.28 + amb.luminance * 0.14;
           }
         }
         if (st.hemiLight?.color) {
@@ -1677,14 +1814,23 @@ export default function RingTryOnCanvas({
             0.72 + amb.b * 0.28
           );
         }
-        st.hemiLight.intensity = 1.40 + amb.luminance * 0.70;
-        st.keyLight.intensity = 2.20 + amb.luminance * 0.90;
-        st.renderer.toneMappingExposure = 1.55 + amb.luminance * 0.30;
+        st.hemiLight.intensity = isBracelet
+          ? 1.40 + amb.luminance * 0.70
+          : 1.05 + amb.luminance * 0.45;
+        st.keyLight.intensity = isBracelet
+          ? 2.20 + amb.luminance * 0.90
+          : 1.65 + amb.luminance * 0.55;
+        st.renderer.toneMappingExposure = isBracelet
+          ? 1.55 + amb.luminance * 0.30
+          : 1.10 + amb.luminance * 0.16;
       } else if (hideUntracked) {
         // Never leave the ring floating in mid-air when no hand/finger is tracked
         st.fingerAnchor.visible = false;
       } else {
         // Studio showcase preview or explicit manual positioning mode
+        st.hemiLight.intensity = isBracelet ? 1.65 : 1.25;
+        st.keyLight.intensity = isBracelet ? 2.80 : 1.95;
+        st.renderer.toneMappingExposure = isBracelet ? 1.72 : 1.22;
         st.fingerAnchor.visible = true;
         const px = ((fbPos.x - 50) / 100) * boxW;
         const py = -((fbPos.y - 50) / 100) * boxH;

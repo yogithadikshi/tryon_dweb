@@ -914,14 +914,16 @@ export function computeNecklaceBodyAnchor(
   const shoulderMidPx = (sLeft.px + sRight.px) * 0.5;
   const shoulderMidPy = (sLeft.py + sRight.py) * 0.5;
 
-  // Body roll & yaw follow shoulders/torso only, never head motion
+  // Body roll follows torso shoulders cleanly with a small deadband so micro-jitter stays rock-still;
+  // disable monocular Pose-Z yaw wobble so the necklace never floats off the chest plane.
   let bodyRoll = (Math.atan2(sRight.py - sLeft.py, sRight.px - sLeft.px) * 180) / Math.PI;
   if (bodyRoll > 90) bodyRoll -= 180;
   if (bodyRoll < -90) bodyRoll += 180;
   bodyRoll = clamp(bodyRoll, -34, 34);
+  if (Math.abs(bodyRoll) < 2.8) bodyRoll = 0;
+  else bodyRoll -= Math.sign(bodyRoll) * 2.8;
 
-  const torsoDz = (p12.z || 0) - (p11.z || 0);
-  const bodyYaw = clamp((mirrored ? torsoDz : -torsoDz) * 70, -20, 20);
+  const bodyYaw = 0;
 
   // Unit vector perpendicular to shoulder line pointing down the chest (pixel space)
   const sdx = (sRight.px - sLeft.px) / shoulderWidthPx;
@@ -956,7 +958,7 @@ export function computeNecklaceBodyAnchor(
   // Keep necklace position/rotation strictly anchored to shoulders/torso (11/12) so head tilts,
   // nods, and turns never move the necklace. Upper collar anchor lifts tips cleanly onto the
   // left and right curves of the neck while allowing longer drops to hang smoothly onto the chest.
-  const chestDropRatio = isLong ? 0.11 : isChoker ? -0.01 : 0.01;
+  const chestDropRatio = isLong ? 0.08 : isChoker ? -0.015 : -0.008;
   anchorPx = shoulderMidPx + chestDownX * shoulderWidthPx * chestDropRatio;
   anchorPy = shoulderMidPy + chestDownY * shoulderWidthPx * chestDropRatio;
 
@@ -972,7 +974,7 @@ export function computeNecklaceBodyAnchor(
         scale: clamp(neckRefUnit / 20.0, 0.3, 2.25),
         neckWidthPct: clamp((neckWidthPx / safeBoxW) * 100, 10, 64),
         rotation: bodyRoll,
-        rotateX: 8,
+        rotateX: 6,
         rotateY: bodyYaw,
       },
     ],
@@ -1461,7 +1463,7 @@ export function computeFaceAnchors(
   const catLower = category.toLowerCase();
   const isLong = catLower.includes('haram') || catLower.includes('dollar');
   const isChoker = catLower.includes('choker');
-  const neckDrop = isLong ? 0.44 : isChoker ? 0.24 : 0.32;
+  const neckDrop = isLong ? 0.40 : isChoker ? 0.22 : 0.29;
   const neckCenterPx = (leftCheek.px + rightCheek.px) * 0.5;
   return {
     trackedLabel: 'Neckline Landmark Active',
@@ -1473,8 +1475,8 @@ export function computeFaceAnchors(
         scale: clamp(faceScaleUnit / 19.0, 0.3, 2.25),
         neckWidthPct: clamp(toPctX(neutralWidthPx * 0.98), 10, 64),
         rotation: 0,
-        rotateX: 8,
-        rotateY: clamp(yawDeg * 0.55, -18, 18),
+        rotateX: 6,
+        rotateY: clamp(yawDeg * 0.25, -10, 10),
       },
     ],
   };
@@ -2139,38 +2141,11 @@ export function smoothAnchors(prevAnchors, nextAnchors) {
     const dx = next.x - prev.x;
     const dy = next.y - prev.y;
     const movePct = Math.hypot(dx, dy);
-    // Deadband + velocity-adaptive EMA: locks rock-steady against webcam micro-jitter while
-    // catching up smoothly on deliberate head movement and snapping instantly for new faces.
-    const alpha =
-      movePct > 8.0
-        ? 1
-        : movePct > 2.2
-        ? 0.72
-        : movePct > 0.65
-        ? 0.36
-        : movePct > 0.18
-        ? 0.14
-        : 0.04;
-    const scaleAlpha = movePct > 8.0 ? 1 : Math.min(0.24, alpha * 0.75);
+    const isNecklace = next.key === 'necklace';
+    const scaleDelta = Math.abs((next.scale ?? 1) - (prev.scale ?? 1));
     const prevBaseRot = prev.baseRotation ?? prev.rotation ?? 0;
     const nextBaseRot = next.rotation ?? 0;
     const rotDelta = Math.abs(nextBaseRot - prevBaseRot);
-    const rotAlpha =
-      movePct > 8.0 ? 1 : rotDelta < 0.8 ? 0.08 : Math.min(0.28, alpha);
-    const baseRotation = prevBaseRot + (nextBaseRot - prevBaseRot) * rotAlpha;
-
-    // Damped pendulum swing for hanging earrings responding naturally to real head motion
-    const isEar = next.key === 'ear-left' || next.key === 'ear-right';
-    let swingAngle = 0;
-    if (isEar) {
-      const targetSwing = Math.abs(dx) > 0.35 ? clamp(-dx * 3.4, -15, 15) : 0;
-      swingAngle = (prev.swingAngle || 0) * 0.74 + targetSwing * 0.26;
-    }
-
-    const prevRx = prev.rotateX ?? 0;
-    const nextRx = next.rotateX ?? 0;
-    const prevRy = prev.rotateY ?? 0;
-    const nextRy = next.rotateY ?? 0;
 
     let smoothedAmbient = next.ambientLight || null;
     if (prev.ambientLight && next.ambientLight) {
@@ -2187,6 +2162,79 @@ export function smoothAnchors(prevAnchors, nextAnchors) {
           (next.ambientLight.shadowOffsetX - prev.ambientLight.shadowOffsetX) * 0.1,
       };
     }
+
+    // Necklaces sit on collarbone/torso landmarks that naturally have more noise than face mesh:
+    // lock pixel-steady within deadband when stationary, and glide smoothly when moving or shifting modes.
+    if (isNecklace) {
+      if (movePct < 0.55 && rotDelta < 2.0 && scaleDelta < 0.035) {
+        return {
+          ...prev,
+          opacity: next.opacity ?? prev.opacity ?? 1,
+          ambientLight: smoothedAmbient,
+        };
+      }
+      const nAlpha =
+        movePct > 18.0
+          ? 1
+          : movePct > 8.0
+          ? 0.45
+          : movePct > 2.8
+          ? 0.24
+          : movePct > 1.2
+          ? 0.14
+          : 0.08;
+      const nScaleAlpha =
+        movePct > 18.0 ? 1 : scaleDelta < 0.028 ? 0 : Math.min(0.16, nAlpha * 0.7);
+      const nRotAlpha =
+        movePct > 18.0 ? 1 : rotDelta < 1.8 ? 0 : Math.min(0.14, nAlpha);
+      const nBaseRot = prevBaseRot + (nextBaseRot - prevBaseRot) * nRotAlpha;
+      const prevRx = prev.rotateX ?? 0;
+      const nextRx = next.rotateX ?? 0;
+      const prevRy = prev.rotateY ?? 0;
+      const nextRy = next.rotateY ?? 0;
+      return {
+        ...next,
+        x: prev.x + dx * nAlpha,
+        y: prev.y + dy * nAlpha,
+        scale: prev.scale + (next.scale - prev.scale) * nScaleAlpha,
+        baseRotation: nBaseRot,
+        swingAngle: 0,
+        rotation: nBaseRot,
+        rotateX: prevRx + (nextRx - prevRx) * 0.1,
+        rotateY: prevRy + (nextRy - prevRy) * 0.1,
+        ambientLight: smoothedAmbient,
+      };
+    }
+
+    // Deadband + velocity-adaptive EMA: locks rock-steady against webcam micro-jitter while
+    // catching up smoothly on deliberate head movement and snapping instantly for new faces.
+    const alpha =
+      movePct > 8.0
+        ? 1
+        : movePct > 2.2
+        ? 0.72
+        : movePct > 0.65
+        ? 0.36
+        : movePct > 0.18
+        ? 0.14
+        : 0.04;
+    const scaleAlpha = movePct > 8.0 ? 1 : Math.min(0.24, alpha * 0.75);
+    const rotAlpha =
+      movePct > 8.0 ? 1 : rotDelta < 0.8 ? 0.08 : Math.min(0.28, alpha);
+    const baseRotation = prevBaseRot + (nextBaseRot - prevBaseRot) * rotAlpha;
+
+    // Damped pendulum swing for hanging earrings responding naturally to real head motion
+    const isEar = next.key === 'ear-left' || next.key === 'ear-right';
+    let swingAngle = 0;
+    if (isEar) {
+      const targetSwing = Math.abs(dx) > 0.35 ? clamp(-dx * 3.4, -15, 15) : 0;
+      swingAngle = (prev.swingAngle || 0) * 0.74 + targetSwing * 0.26;
+    }
+
+    const prevRx = prev.rotateX ?? 0;
+    const nextRx = next.rotateX ?? 0;
+    const prevRy = prev.rotateY ?? 0;
+    const nextRy = next.rotateY ?? 0;
 
     return {
       ...next,

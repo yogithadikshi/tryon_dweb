@@ -477,15 +477,17 @@ function trimAndLevelRingCanvas(srcCanvas) {
 
   const tightW = maxX - minX + 1;
   const tightH = maxY - minY + 1;
-  const pad = 4;
-  const cropW = tightW + pad * 2;
-  const cropH = tightH + pad * 2;
+  // Keep horizontal edges flush (padX=0) so front band spans full 180° edge-to-edge without leaving side gaps
+  const padX = 0;
+  const padY = 2;
+  const cropW = tightW + padX * 2;
+  const cropH = tightH + padY * 2;
 
   const tight = document.createElement('canvas');
   tight.width = cropW;
   tight.height = cropH;
   const tctx = tight.getContext('2d', { willReadFrequently: true });
-  tctx.drawImage(srcCanvas, minX, minY, tightW, tightH, pad, pad, tightW, tightH);
+  tctx.drawImage(srcCanvas, minX, minY, tightW, tightH, padX, padY, tightW, tightH);
 
   const cx = sumX / area;
   const cy = sumY / area;
@@ -531,10 +533,178 @@ function trimAndLevelRingCanvas(srcCanvas) {
     rctx.translate(rotW / 2, rotH / 2);
     rctx.rotate(rad);
     rctx.drawImage(tight, -cropW / 2, -cropH / 2);
-    return rot;
+
+    // Re-trim rotation bounding slack horizontally so tilted rings still reach u=0 and u=1
+    const rData = rctx.getImageData(0, 0, rotW, rotH).data;
+    let rMinX = rotW;
+    let rMaxX = -1;
+    let rMinY = rotH;
+    let rMaxY = -1;
+    for (let y = 0; y < rotH; y++) {
+      for (let x = 0; x < rotW; x++) {
+        if (rData[(y * rotW + x) * 4 + 3] > 32) {
+          if (x < rMinX) rMinX = x;
+          if (x > rMaxX) rMaxX = x;
+          if (y < rMinY) rMinY = y;
+          if (y > rMaxY) rMaxY = y;
+        }
+      }
+    }
+    if (rMaxX > rMinX && rMaxY > rMinY) {
+      const tw = rMaxX - rMinX + 1;
+      const th = rMaxY - rMinY + 1;
+      const trimmedRot = document.createElement('canvas');
+      trimmedRot.width = tw;
+      trimmedRot.height = th + 4;
+      trimmedRot
+        .getContext('2d', { willReadFrequently: true })
+        .drawImage(rot, rMinX, rMinY, tw, th, 0, 2, tw, th);
+      return stripRingInnerArchWall(trimmedRot);
+    }
+    return stripRingInnerArchWall(rot);
   }
 
-  return tight;
+  return stripRingInnerArchWall(tight);
+}
+
+/**
+ * Removes an arched opaque interior back-of-ring wall on angled-down straight band
+ * photographs (e.g. RGR001) so only the straight eye-level front band wraps onto
+ * the finger, matching eye-level bands such as GRM001 without leaving a dark cavity
+ * or curved inner loop above the diamond face. Raised-crown or eye-level rings pass untouched.
+ */
+export function stripRingInnerArchWall(srcCanvas) {
+  if (!srcCanvas || typeof srcCanvas.getContext !== 'function') return srcCanvas;
+  const w = srcCanvas.width || 0;
+  const h = srcCanvas.height || 0;
+  if (w < 32 || h < 24) return srcCanvas;
+  const ctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return srcCanvas;
+  const { data } = ctx.getImageData(0, 0, w, h);
+
+  let minX = w;
+  let maxX = -1;
+  let minY = h;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (data[row + x * 4 + 3] > 60) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  const objW = maxX - minX + 1;
+  const objH = maxY - minY + 1;
+  if (maxX <= minX || objW < 24 || objH < 18) return srcCanvas;
+
+  // Measure outer shoulder silhouette so raised-gemstone rings and eye-level flat bands are left untouched
+  const shoulderSamples = [];
+  for (const fx of [0.06, 0.08, 0.10, 0.90, 0.92, 0.94]) {
+    const x = Math.min(maxX, Math.max(minX, Math.round(minX + objW * fx)));
+    let fy = -1;
+    let ly = -1;
+    for (let y = minY; y <= maxY; y++) {
+      if (data[(y * w + x) * 4 + 3] > 60) {
+        if (fy === -1) fy = y;
+        ly = y;
+      }
+    }
+    if (fy !== -1 && ly >= fy) {
+      shoulderSamples.push({
+        topRel: (fy - minY) / objH,
+        heightFrac: (ly - fy + 1) / objH,
+      });
+    }
+  }
+  if (shoulderSamples.length < 4) return srcCanvas;
+
+  const sortedTop = shoulderSamples.map((s) => s.topRel).sort((a, b) => a - b);
+  const sortedH = shoulderSamples.map((s) => s.heightFrac).sort((a, b) => a - b);
+  const mid = Math.floor(shoulderSamples.length * 0.5);
+  const outerTopRel = sortedTop[mid];
+  const outerHeightFrac = sortedH[mid];
+
+  // Must be a full band whose top slopes noticeably down on shoulders (inner hoop dome >= 8.5%)
+  if (outerHeightFrac < 0.56 || outerTopRel < 0.085 || outerTopRel > 0.28) {
+    return srcCanvas;
+  }
+
+  // Profile horizontal row luminance across middle 60% of ring width
+  const xStart = Math.floor(minX + objW * 0.18);
+  const xEnd = Math.ceil(maxX - objW * 0.18);
+  const spanW = Math.max(1, xEnd - xStart + 1);
+  const scanLimitY = Math.min(maxY, minY + Math.floor(objH * 0.40));
+  const rowLum = [];
+  for (let y = minY; y <= scanLimitY; y++) {
+    let sum = 0;
+    let cnt = 0;
+    for (let x = xStart; x <= xEnd; x++) {
+      const off = (y * w + x) * 4;
+      if (data[off + 3] > 100) {
+        sum += 0.299 * data[off] + 0.587 * data[off + 1] + 0.114 * data[off + 2];
+        cnt++;
+      }
+    }
+    rowLum.push({
+      y,
+      relY: (y - minY) / objH,
+      fill: cnt / spanW,
+      lum: cnt > 0 ? sum / cnt : -1,
+    });
+  }
+
+  const minCandRel = Math.max(0.11, outerTopRel * 0.85);
+  const maxCandRel = Math.min(0.36, outerTopRel * 2.2 + 0.06);
+  const jumpWin = Math.max(6, Math.round(objH * 0.055));
+
+  let bestCutY = -1;
+  let bestScore = -1;
+  for (let i = 1; i < rowLum.length - 2; i++) {
+    const cur = rowLum[i];
+    if (cur.fill < 0.85 || cur.lum < 0) continue;
+    if (cur.relY < minCandRel || cur.relY > maxCandRel) continue;
+
+    let maxAbove = -1;
+    for (let a = 0; a <= i - 2; a++) {
+      if (rowLum[a].lum > maxAbove) maxAbove = rowLum[a].lum;
+    }
+    let peakBelow = -1;
+    for (let b = i + 2; b < rowLum.length && rowLum[b].y <= cur.y + jumpWin; b++) {
+      if (rowLum[b].fill >= 0.85 && rowLum[b].lum > peakBelow) {
+        peakBelow = rowLum[b].lum;
+      }
+    }
+    if (peakBelow < 135) continue;
+
+    const jumpBelow = peakBelow - cur.lum;
+    const dropAbove = maxAbove - cur.lum;
+    if (jumpBelow < 35) continue;
+    if (dropAbove < 28 && cur.relY < 0.15) continue;
+
+    // Prefer the deepest groove immediately preceding the bright horizontal front top bevel
+    const score = jumpBelow + Math.min(60, Math.max(0, dropAbove)) * 0.4;
+    if (score > bestScore) {
+      bestScore = score;
+      bestCutY = cur.y;
+    }
+  }
+
+  if (bestCutY <= minY + 4 || bestCutY >= maxY - 12) return srcCanvas;
+
+  const cropH = maxY - bestCutY + 1;
+  const cropW = maxX - minX + 1;
+  const pad = 2;
+  const out = document.createElement('canvas');
+  out.width = cropW + pad * 2;
+  out.height = cropH + pad * 2;
+  const octx = out.getContext('2d', { willReadFrequently: true });
+  if (!octx) return srcCanvas;
+  octx.drawImage(srcCanvas, minX, bestCutY, cropW, cropH, pad, pad, cropW, cropH);
+  return out;
 }
 
 function splitRingFrontAndBackCanvas(canvas) {
@@ -897,6 +1067,187 @@ function splitRingFrontAndBackCanvas(canvas) {
   };
 }
 
+function hexToRgb(hex) {
+  const clean = String(hex || '#ECC163').replace('#', '');
+  const num = parseInt(clean, 16);
+  if (Number.isNaN(num)) return [236, 193, 99];
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+/**
+ * Returns authentic metallic shading stops strictly according to product metal type
+ * (Gold, Silver, Rose Gold, Diamond / Platinum White Gold).
+ */
+export function getRingMetalBackPalette(metalType = '') {
+  const m = String(metalType || '').toLowerCase();
+  if (m.includes('rose')) {
+    return {
+      key: 'rose-gold',
+      deepShadow: '#6F3B2E',
+      midShadow: '#AD6958',
+      base: '#E2A291',
+      highlight: '#FDE0D6',
+      specular: '#FFF6F2',
+    };
+  }
+  if (m.includes('silver')) {
+    return {
+      key: 'silver',
+      deepShadow: '#5C6573',
+      midShadow: '#98A2B2',
+      base: '#D6DEE8',
+      highlight: '#F4F7FB',
+      specular: '#FFFFFF',
+    };
+  }
+  if (m.includes('diamond') || m.includes('platinum') || m.includes('white')) {
+    return {
+      key: 'diamond',
+      deepShadow: '#667285',
+      midShadow: '#A6B2C6',
+      base: '#E0E7F2',
+      highlight: '#F8FAFF',
+      specular: '#FFFFFF',
+    };
+  }
+  return {
+    key: 'gold',
+    deepShadow: '#6E4B0C',
+    midShadow: '#AF7C1E',
+    base: '#E5B84B',
+    highlight: '#FCE79D',
+    specular: '#FFF9DE',
+  };
+}
+
+/**
+ * Generates a photorealistic 3D metallic ring back-band texture matching the
+ * ring's metal type (Gold, Silver, Rose Gold, Diamond) and category style
+ * (wider brushed comfort-fit shank for Gents Rings vs sleek domed shank for Rings).
+ */
+export function generateRingBackViewTexture(piece = {}, frontCanvas = null) {
+  const metalLabel = piece?.metalType || piece?.metal || piece?.name || 'Gold';
+  const palette = getRingMetalBackPalette(metalLabel);
+  const metaText = `${piece?.category || ''} ${piece?.name || ''} ${piece?.gender || ''} ${
+    piece?.audience || ''
+  }`.toLowerCase();
+  const isGentsRing =
+    /\bgents?\b|\bmen'?s?\b|\bmale\b|\bsignet\b/.test(metaText);
+
+  const outW = 256;
+  const outH = isGentsRing ? 108 : 84;
+  const aspect = outW / outH;
+
+  if (typeof document === 'undefined') {
+    return {
+      canvas: null,
+      width: outW,
+      height: outH,
+      aspect,
+      metalKey: palette.key,
+      isGentsRing,
+    };
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return {
+      canvas: null,
+      width: outW,
+      height: outH,
+      aspect,
+      metalKey: palette.key,
+      isGentsRing,
+    };
+  }
+
+  const deep = hexToRgb(palette.deepShadow);
+  const mid = hexToRgb(palette.midShadow);
+  const base = hexToRgb(palette.base);
+  const hi = hexToRgb(palette.highlight);
+  const spec = hexToRgb(palette.specular);
+
+  const lerp3 = (a, b, t) => [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ];
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+  const img = ctx.createImageData(outW, outH);
+  const data = img.data;
+
+  for (let y = 0; y < outH; y++) {
+    const v = y / (outH - 1);
+    // Comfort-fit vertical profile: tucked edge bevel + crisp polished rim + bright skin bounce
+    const edgeDist = Math.min(v, 1 - v);
+    const rimShadow = edgeDist < 0.08 ? 0.55 + (edgeDist / 0.08) * 0.45 : 1.0;
+    const topBevelHighlight = Math.exp(-Math.pow((v - 0.19) / 0.065, 2));
+    const lowerSkinBounce = Math.exp(-Math.pow((v - 0.78) / 0.12, 2)) * 0.42;
+
+    // Gents bands feature twin recessed satin channels framing polished beveled edges
+    let channelShade = 1.0;
+    if (isGentsRing) {
+      const grooveTop = Math.exp(-Math.pow((v - 0.15) / 0.016, 2)) * 0.24;
+      const grooveBot = Math.exp(-Math.pow((v - 0.85) / 0.016, 2)) * 0.24;
+      channelShade = 1.0 - grooveTop - grooveBot;
+    }
+
+    for (let x = 0; x < outW; x++) {
+      const u = x / (outW - 1);
+      // Cylindrical wrap + twin studio softbox specular bands matching curved gold/silver rings
+      const cylWrap = 0.52 + 0.48 * Math.sin(u * Math.PI);
+      const studioLeft = Math.exp(-Math.pow((u - 0.3) / 0.095, 2));
+      const studioRight = Math.exp(-Math.pow((u - 0.69) / 0.085, 2)) * 0.92;
+      const centerTrough = Math.exp(-Math.pow((u - 0.5) / 0.08, 2)) * 0.22;
+      const microGrain = isGentsRing ? Math.sin(y * 1.9 + u * 31) * 0.018 : 0;
+
+      const lightLevel = clamp01(
+        cylWrap * 0.64 +
+          topBevelHighlight * 0.24 +
+          lowerSkinBounce * 0.22 +
+          studioLeft * 0.46 +
+          studioRight * 0.42 -
+          centerTrough +
+          microGrain
+      );
+
+      let col;
+      if (lightLevel < 0.28) {
+        col = lerp3(deep, mid, lightLevel / 0.28);
+      } else if (lightLevel < 0.62) {
+        col = lerp3(mid, base, (lightLevel - 0.28) / 0.34);
+      } else if (lightLevel < 0.86) {
+        col = lerp3(base, hi, (lightLevel - 0.62) / 0.24);
+      } else {
+        col = lerp3(hi, spec, (lightLevel - 0.86) / 0.14);
+      }
+
+      const mult = rimShadow * channelShade;
+      const off = (y * outW + x) * 4;
+      data[off] = Math.min(255, Math.max(0, Math.round(col[0] * mult)));
+      data[off + 1] = Math.min(255, Math.max(0, Math.round(col[1] * mult)));
+      data[off + 2] = Math.min(255, Math.max(0, Math.round(col[2] * mult)));
+      data[off + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+
+  return {
+    canvas,
+    width: outW,
+    height: outH,
+    aspect,
+    metalKey: palette.key,
+    isGentsRing,
+    hasFrontReference: Boolean(frontCanvas),
+  };
+}
+
 /**
  * Prepares both front and back texture canvases from the user's actual SQL Server
  * ring image so the ring covers the full 360° finger circumference cleanly.
@@ -906,7 +1257,22 @@ export async function prepareRingTextureSet(
   { ringView = 'front', rawImage = false } = {}
 ) {
   const imageUrl = piece?.primaryImageUrl || piece?.images?.[0]?.url || null;
+  const isBraceletPiece =
+    piece?.tryOnZone === 'bracelet' || /bracelet|bangle/i.test(piece?.category || '');
+  const metalKey = getRingMetalBackPalette(
+    piece?.metalType || piece?.metal || piece?.name || 'Gold'
+  ).key;
+  const isGentsRing =
+    !isBraceletPiece &&
+    /\bgents?\b|\bmen'?s?\b|\bmale\b|\bsignet\b/.test(
+      `${piece?.category || ''} ${piece?.name || ''} ${piece?.gender || ''} ${piece?.audience || ''}`.toLowerCase()
+    );
+
   if (!imageUrl || typeof document === 'undefined') {
+    if (ringView === 'back' && !isBraceletPiece) {
+      const genBack = generateRingBackViewTexture(piece, null);
+      if (genBack) return { front: genBack, back: genBack };
+    }
     return null;
   }
 
@@ -915,7 +1281,9 @@ export async function prepareRingTextureSet(
       ? piece.images[piece.images.length - 1]?.url || null
       : null;
 
-  const cacheKey = `set|${imageUrl}|${backAngleUrl || ''}|${rawImage ? 'raw' : ringView}`;
+  const cacheKey = `set-v4|${imageUrl}|${backAngleUrl || ''}|${metalKey}|${
+    isGentsRing ? 'g' : 'f'
+  }|${rawImage ? 'raw' : 'split'}|${ringView}`;
   if (textureCache.has(cacheKey)) {
     return textureCache.get(cacheKey);
   }
@@ -980,14 +1348,23 @@ export async function prepareRingTextureSet(
       }
 
       if (rawImage) {
+        if (!isBraceletPiece) {
+          const generatedBack = generateRingBackViewTexture(piece, primary.canvas);
+          if (ringView === 'back' && generatedBack?.canvas) {
+            return { front: generatedBack, back: primary };
+          }
+          return { front: primary, back: generatedBack || primary };
+        }
         return { front: primary, back: primary };
       }
 
       let frontEntry = primary.front;
-      let backEntry = primary.back;
+      let backEntry = isBraceletPiece
+        ? primary.back
+        : generateRingBackViewTexture(piece, primary.front?.canvas) || primary.back;
 
-      // If admin uploaded a dedicated Back/Side image, load it for the back 180° wrap too
-      if (backAngleUrl && backAngleUrl !== imageUrl) {
+      // For bracelets with an uploaded Back/Side image, load it for the back 180° wrap
+      if (isBraceletPiece && backAngleUrl && backAngleUrl !== imageUrl) {
         const dedicatedBack = await loadProcessed(backAngleUrl, 'raw').catch(() => null);
         if (dedicatedBack?.canvas) {
           backEntry = dedicatedBack;

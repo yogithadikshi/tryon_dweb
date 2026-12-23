@@ -60,6 +60,8 @@ export default function TryOnStudio({
   const smoothedBraceletPoseRef = useRef(null);
   const missedHandFramesRef = useRef(0);
   const missedBraceletFramesRef = useRef(0);
+  const lastNecklacePoseRef = useRef(null);
+  const missedNecklacePoseFramesRef = useRef(0);
   const missedFramesByZoneRef = useRef({});
 
   const [cameraError, setCameraError] = useState('');
@@ -513,7 +515,41 @@ export default function TryOnStudio({
               .filter((z) => z !== 'ring' && z !== 'bracelet' && z !== 'manual')
               .forEach((zone) => {
                 let computed = null;
-                if (faceLm || (zone === 'necklace' && poseLm)) {
+                let effectivePoseLm = poseLm;
+                if (zone === 'necklace') {
+                  const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
+                  const liveBody = poseLm
+                    ? computeFaceAnchors(faceLm, zone, {
+                        mediaEl: video,
+                        mediaW: video.videoWidth,
+                        mediaH: video.videoHeight,
+                        boxW: box.width,
+                        boxH: box.height,
+                        mirrored: true,
+                        category: zonePiece?.category || '',
+                        audience: zonePiece?.audience || '',
+                        poseLandmarks: poseLm,
+                        noseSide: selectedNoseSide,
+                      })
+                    : null;
+                  if (
+                    liveBody &&
+                    liveBody.trackedLabel === 'Body & Collarbone Active'
+                  ) {
+                    lastNecklacePoseRef.current = poseLm;
+                    missedNecklacePoseFramesRef.current = 0;
+                    computed = liveBody;
+                  } else if (
+                    lastNecklacePoseRef.current &&
+                    missedNecklacePoseFramesRef.current < 16
+                  ) {
+                    missedNecklacePoseFramesRef.current += 1;
+                    effectivePoseLm = lastNecklacePoseRef.current;
+                  } else {
+                    lastNecklacePoseRef.current = null;
+                  }
+                }
+                if (!computed && (faceLm || (zone === 'necklace' && effectivePoseLm))) {
                   const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
                   computed = computeFaceAnchors(faceLm, zone, {
                     mediaEl: video,
@@ -524,7 +560,7 @@ export default function TryOnStudio({
                     mirrored: true,
                     category: zonePiece?.category || '',
                     audience: zonePiece?.audience || '',
-                    poseLandmarks: poseLm,
+                    poseLandmarks: effectivePoseLm,
                     noseSide: selectedNoseSide,
                   });
                 }
@@ -1226,7 +1262,7 @@ export default function TryOnStudio({
                 : ov.foldMaangTikka
                 ? ov.scale * 0.72
                 : ov.drapeNecklace
-                ? ov.scale * 0.82
+                ? ov.scale * 0.72
                 : ov.fitNosePin
                 ? ov.scale
                 : ov.scale * 0.85;
@@ -1260,7 +1296,7 @@ export default function TryOnStudio({
                           return `50% ${chainPct.toFixed(1)}%`;
                         })()
                       : ov.drapeNecklace
-                      ? '50% 42%'
+                      ? '50% 62%'
                       : 'center center',
                     transform: `perspective(560px) ${
                       ov.singleEarring
@@ -1272,12 +1308,14 @@ export default function TryOnStudio({
                             return `translate(-50%, -${chainPct.toFixed(1)}%)`;
                           })()
                         : ov.drapeNecklace
-                        ? 'translate(-50%, -42%)'
+                        ? 'translate(-50%, -62%)'
                         : 'translate(-50%, -50%)'
                     } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
                   }}
                   className={`absolute cursor-grab active:cursor-grabbing ${
-                    ov.drapeNecklace || ov.fitNosePin || ov.foldMaangTikka
+                    ov.drapeNecklace
+                      ? 'drop-shadow-[0_2px_3px_rgba(24,12,2,0.45)]'
+                      : ov.fitNosePin || ov.foldMaangTikka
                       ? ''
                       : 'drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]'
                   } touch-none`}
@@ -1541,17 +1579,9 @@ export default function TryOnStudio({
                         onClick={() => {
                           setRingView(v.id);
                           onSelectPiece?.(wornRingPiece);
-                          if (v.id === 'front') {
-                            updatePieceAdj(wornRingPiece.id, {
-                              activeImageUrl: wornRingPiece.primaryImageUrl || null,
-                            });
-                          } else if (wornRingPiece.images?.length > 1) {
-                            const backImg =
-                              wornRingPiece.images[wornRingPiece.images.length - 1];
-                            updatePieceAdj(wornRingPiece.id, {
-                              activeImageUrl: backImg?.url || wornRingPiece.primaryImageUrl,
-                            });
-                          }
+                          updatePieceAdj(wornRingPiece.id, {
+                            activeImageUrl: wornRingPiece.primaryImageUrl || null,
+                          });
                         }}
                         className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
                           active

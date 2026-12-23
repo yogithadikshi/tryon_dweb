@@ -10,6 +10,8 @@ import {
   computeDomedBraceletArcVertices,
   computeFullWrapStripVertices,
   createCurvedRingWrapGeometry,
+  hasFullHeightBandRim,
+  measureBandShoulderSpan,
 } from './components/RingTryOnCanvas';
 import TryOnStudio from './components/TryOnStudio';
 import { productsApi } from './services/api';
@@ -21,7 +23,10 @@ import { classifyNosePinShape, detectNoseStudFrontBounds } from './services/nose
 import {
   analyzeRingProductAsset,
   detectBackArcCutY,
+  generateRingBackViewTexture,
+  getRingMetalBackPalette,
   polarUnwrapBraceletData,
+  stripRingInnerArchWall,
 } from './services/ringAssetAnalyzer';
 
 const {
@@ -37,6 +42,7 @@ const {
   sampleForeheadHairline,
   selectPrimaryFaceLandmarks,
   selectPrimaryPoseLandmarks,
+  smoothAnchors,
   smoothBraceletPose,
   smoothRingPose,
 } = mediapipeTryOn;
@@ -2537,4 +2543,211 @@ test('necklace anchor scales cleanly across close-up and full-torso frames to co
   expect(bodyNecklace.anchors[0].scale).toBeGreaterThan(1.8);
   expect(bodyNecklace.anchors[0].neckWidthPct).toBeGreaterThanOrEqual(35);
   expect(bodyNecklace.anchors[0].neckWidthPct).toBeLessThanOrEqual(46);
+});
+
+test('generates metal-matched back view textures for Ring and Gents Rings across Gold, Silver, Rose Gold, and Diamond', () => {
+  expect(getRingMetalBackPalette('Gold').key).toBe('gold');
+  expect(getRingMetalBackPalette('Silver').key).toBe('silver');
+  expect(getRingMetalBackPalette('Rose Gold').key).toBe('rose-gold');
+  expect(getRingMetalBackPalette('Diamond').key).toBe('diamond');
+
+  const ladiesGoldBack = generateRingBackViewTexture({
+    category: 'Ring',
+    metalType: 'Gold',
+    gender: 'Female',
+  });
+  const gentsGoldBack = generateRingBackViewTexture({
+    category: 'Gents Rings',
+    metalType: 'Gold',
+    gender: 'Male',
+  });
+  const silverBack = generateRingBackViewTexture({
+    category: 'Ring',
+    metalType: 'Silver',
+  });
+  const roseBack = generateRingBackViewTexture({
+    category: 'Gents Rings',
+    metalType: 'Rose Gold',
+  });
+  const diamondBack = generateRingBackViewTexture({
+    category: 'Gents Rings',
+    metalType: 'Diamond',
+  });
+
+  expect(ladiesGoldBack.metalKey).toBe('gold');
+  expect(ladiesGoldBack.isGentsRing).toBe(false);
+  expect(gentsGoldBack.isGentsRing).toBe(true);
+  // Gents ring back bands are wider/taller along the finger than ladies rings
+  expect(gentsGoldBack.height).toBeGreaterThan(ladiesGoldBack.height);
+  expect(silverBack.metalKey).toBe('silver');
+  expect(roseBack.metalKey).toBe('rose-gold');
+  expect(diamondBack.metalKey).toBe('diamond');
+  expect(silverBack.aspect).toBeCloseTo(256 / 84, 2);
+  expect(diamondBack.aspect).toBeCloseTo(256 / 108, 2);
+});
+
+test('hasFullHeightBandRim enables rim caps on flat bands and suppresses them on raised gemstone rings', () => {
+  const makeFakeCanvas = (w, h, isOpaqueAt) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (isOpaqueAt(x, y)) {
+          data[(y * w + x) * 4 + 3] = 255;
+        }
+      }
+    }
+    return {
+      width: w,
+      height: h,
+      getContext: () => ({
+        getImageData: () => ({ data }),
+      }),
+    };
+  };
+
+  // Flat uniform horizontal band (like GRM001): fills top and bottom edges across shanks
+  const flatBandCanvas = makeFakeCanvas(200, 80, (_x, y) => y >= 3 && y <= 76);
+  expect(hasFullHeightBandRim(flatBandCanvas)).toBe(true);
+
+  // Raised center-stone ring (like GRD001): tall center halo, slimmer side shanks
+  const raisedGemCanvas = makeFakeCanvas(200, 100, (x, y) => {
+    const inCenterHalo = x >= 72 && x <= 128 && y >= 2 && y <= 97;
+    const inSlimShank = y >= 28 && y <= 72;
+    return inCenterHalo || inSlimShank;
+  });
+  expect(hasFullHeightBandRim(raisedGemCanvas)).toBe(false);
+
+  const flatSpan = measureBandShoulderSpan(flatBandCanvas);
+  expect(flatSpan.heightFrac).toBeGreaterThan(0.85);
+  expect(Math.abs(flatSpan.yOffset)).toBeLessThan(0.05);
+
+  const raisedSpan = measureBandShoulderSpan(raisedGemCanvas);
+  expect(raisedSpan.heightFrac).toBeLessThan(0.5);
+  expect(raisedSpan.heightFrac).toBeGreaterThan(0.4);
+});
+
+test('stripRingInnerArchWall removes angled interior back-wall arch while keeping flat bands and raised gemstone rings', () => {
+  const buildCanvas = (w, h, paintFn) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const px = paintFn(x, y);
+        if (px) {
+          const off = (y * w + x) * 4;
+          data[off] = px[0];
+          data[off + 1] = px[1];
+          data[off + 2] = px[2];
+          data[off + 3] = 255;
+        }
+      }
+    }
+    const c = {
+      width: w,
+      height: h,
+      _data: data,
+      getContext: () => ({
+        getImageData: () => ({ data }),
+      }),
+    };
+    return c;
+  };
+
+  const origCreate = document.createElement.bind(document);
+  const spy = jest.spyOn(document, 'createElement').mockImplementation((tag) => {
+    if (tag === 'canvas') {
+      const fakeOut = {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          drawImage: () => {},
+        }),
+      };
+      return fakeOut;
+    }
+    return origCreate(tag);
+  });
+
+  // Angled band (like RGR001): dome arch on top, dark groove at y=26, bright front bevel at y=30
+  const angledBand = buildCanvas(200, 120, (x, y) => {
+    const relX = (x - 100) / 90;
+    if (Math.abs(relX) > 1) return null;
+    const archTop = Math.round(4 + 14 * relX * relX);
+    const bot = Math.round(115 - 18 * relX * relX);
+    if (y < archTop || y > bot) return null;
+    if (y < 24) return [165, 115, 85];
+    if (y <= 26) return [85, 50, 35];
+    if (y <= 32) return [245, 225, 200];
+    return [195, 145, 115];
+  });
+  const cropped = stripRingInnerArchWall(angledBand);
+  expect(cropped.height).toBeLessThan(100);
+  expect(cropped.height).toBeGreaterThan(80);
+
+  // Eye-level flat band (like GRM001): minimal shoulder dome -> untouched
+  const flatEyeLevel = buildCanvas(200, 80, (x, y) => {
+    const relX = (x - 100) / 90;
+    if (Math.abs(relX) > 1) return null;
+    const top = Math.round(2 + 2 * relX * relX);
+    const bot = Math.round(76 - 10 * relX * relX);
+    if (y < top || y > bot) return null;
+    return [175, 135, 65];
+  });
+  expect(stripRingInnerArchWall(flatEyeLevel)).toBe(flatEyeLevel);
+
+  // Raised gemstone ring (like GRD001): slim outer shanks -> untouched
+  const raisedGem = buildCanvas(200, 100, (x, y) => {
+    if (x >= 72 && x <= 128 && y >= 2 && y <= 97) return [60, 80, 220];
+    if (x >= 10 && x <= 190 && y >= 32 && y <= 68) return [210, 210, 210];
+    return null;
+  });
+  expect(stripRingInnerArchWall(raisedGem)).toBe(raisedGem);
+
+  spy.mockRestore();
+});
+
+test('stabilizes necklace anchors against shoulder micro-jitter and noisy pose depth wobble', () => {
+  const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.95, presence: 0.95 }));
+  pose[11] = { x: 0.25, y: 0.65, z: -0.25, visibility: 0.95, presence: 0.95 };
+  pose[12] = { x: 0.75, y: 0.658, z: 0.25, visibility: 0.95, presence: 0.95 };
+
+  const body = computeNecklaceBodyAnchor(pose, {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: true,
+    category: 'Necklace',
+  });
+  expect(body).toBeTruthy();
+  expect(body.anchors[0].rotateY).toBe(0);
+  expect(body.anchors[0].rotation).toBe(0);
+
+  const prev = [
+    {
+      key: 'necklace',
+      x: 50,
+      y: 65,
+      scale: 1.0,
+      rotation: 0,
+      baseRotation: 0,
+      rotateX: 6,
+      rotateY: 0,
+    },
+  ];
+  const jittered = [
+    {
+      key: 'necklace',
+      x: 50.32,
+      y: 65.28,
+      scale: 1.02,
+      rotation: 1.4,
+      rotateX: 6,
+      rotateY: 0,
+    },
+  ];
+  const locked = smoothAnchors(prev, jittered);
+  expect(locked[0].x).toBe(50);
+  expect(locked[0].y).toBe(65);
+  expect(locked[0].scale).toBe(1.0);
+  expect(locked[0].rotation).toBe(0);
 });
