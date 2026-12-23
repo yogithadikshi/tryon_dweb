@@ -935,7 +935,7 @@ export function computeNecklaceBodyAnchor(
 
   let anchorPx = shoulderMidPx;
   let anchorPy = shoulderMidPy;
-  let neckWidthPx = shoulderWidthPx * 0.34;
+  let neckWidthPx = shoulderWidthPx * 0.38;
 
   // Cross-validate that pose shoulders belong horizontally to the primary foreground face
   if (faceLandmarks && faceLandmarks.length >= 455) {
@@ -946,11 +946,16 @@ export function computeNecklaceBodyAnchor(
     if (Math.abs(shoulderMidPx - neckCenterPx) > fWidthPx * 1.45) {
       return null;
     }
+    neckWidthPx = clamp(
+      Math.max(neckWidthPx, fWidthPx * 0.98),
+      fWidthPx * 0.9,
+      fWidthPx * 1.08
+    );
   }
 
   // Keep necklace position/rotation strictly anchored to shoulders/torso (11/12) so head tilts,
-  // nods, and turns never move the necklace. Vertical CSS centering (-68%) lifts the curve cleanly
-  // onto the collarbone notch right above the shoulder line.
+  // nods, and turns never move the necklace. Upper collar anchor lifts tips cleanly onto the
+  // left and right curves of the neck while allowing longer drops to hang smoothly onto the chest.
   const chestDropRatio = isLong ? 0.11 : isChoker ? -0.01 : 0.01;
   anchorPx = shoulderMidPx + chestDownX * shoulderWidthPx * chestDropRatio;
   anchorPy = shoulderMidPy + chestDownY * shoulderWidthPx * chestDropRatio;
@@ -964,10 +969,10 @@ export function computeNecklaceBodyAnchor(
         key: 'necklace',
         x: clamp((anchorPx / safeBoxW) * 100, 6, 94),
         y: clamp((anchorPy / safeBoxH) * 100, 10, 92),
-        scale: clamp(neckRefUnit / 20.0, 0.28, 1.75),
-        neckWidthPct: clamp((neckWidthPx / safeBoxW) * 100, 8, 54),
+        scale: clamp(neckRefUnit / 20.0, 0.3, 2.25),
+        neckWidthPct: clamp((neckWidthPx / safeBoxW) * 100, 10, 64),
         rotation: bodyRoll,
-        rotateX: 18,
+        rotateX: 8,
         rotateY: bodyYaw,
       },
     ],
@@ -1456,7 +1461,7 @@ export function computeFaceAnchors(
   const catLower = category.toLowerCase();
   const isLong = catLower.includes('haram') || catLower.includes('dollar');
   const isChoker = catLower.includes('choker');
-  const neckDrop = isLong ? 0.56 : isChoker ? 0.34 : 0.44;
+  const neckDrop = isLong ? 0.44 : isChoker ? 0.24 : 0.32;
   const neckCenterPx = (leftCheek.px + rightCheek.px) * 0.5;
   return {
     trackedLabel: 'Neckline Landmark Active',
@@ -1465,10 +1470,10 @@ export function computeFaceAnchors(
         key: 'necklace',
         x: clamp(toPctX(neckCenterPx), 6, 94),
         y: clamp(toPctY(chin.py + faceHeightPx * neckDrop), 8, 92),
-        scale: clamp(faceScaleUnit / 22.5, 0.28, 1.75),
-        neckWidthPct: clamp(toPctX(neutralWidthPx * 0.78), 8, 54),
+        scale: clamp(faceScaleUnit / 19.0, 0.3, 2.25),
+        neckWidthPct: clamp(toPctX(neutralWidthPx * 0.98), 10, 64),
         rotation: 0,
-        rotateX: 18,
+        rotateX: 8,
         rotateY: clamp(yawDeg * 0.55, -18, 18),
       },
     ],

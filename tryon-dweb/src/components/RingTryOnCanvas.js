@@ -1654,27 +1654,29 @@ export default function RingTryOnCanvas({
         const lr = lumGain * (0.94 + amb.r * 0.06);
         const lg = lumGain * (0.94 + amb.g * 0.06);
         const lb = lumGain * (0.94 + amb.b * 0.06);
-        if (st.productRingMat) {
+        if (st.productRingMat?.color) {
           st.productRingMat.color.setRGB(lr, lg, lb);
-          if (st.productRingMat.emissive) {
+          if (st.productRingMat.emissive?.setRGB) {
             st.productRingMat.emissive.setRGB(lr, lg, lb);
             if (isBracelet) {
               st.productRingMat.emissiveIntensity = 1.00 + amb.luminance * 0.20;
             }
           }
         }
-        if (st.productBackMat) {
+        if (st.productBackMat?.color) {
           st.productBackMat.color.setRGB(lr, lg, lb);
-          if (st.productBackMat.emissive) {
+          if (st.productBackMat.emissive?.setRGB) {
             st.productBackMat.emissive.setRGB(lr, lg, lb);
             st.productBackMat.emissiveIntensity = 1.00 + amb.luminance * 0.20;
           }
         }
-        st.hemiLight.color.setRGB(
-          0.72 + amb.r * 0.28,
-          0.72 + amb.g * 0.28,
-          0.72 + amb.b * 0.28
-        );
+        if (st.hemiLight?.color) {
+          st.hemiLight.color.setRGB(
+            0.72 + amb.r * 0.28,
+            0.72 + amb.g * 0.28,
+            0.72 + amb.b * 0.28
+          );
+        }
         st.hemiLight.intensity = 1.40 + amb.luminance * 0.70;
         st.keyLight.intensity = 2.20 + amb.luminance * 0.90;
         st.renderer.toneMappingExposure = 1.55 + amb.luminance * 0.30;
@@ -1823,6 +1825,7 @@ export default function RingTryOnCanvas({
       ringDisposablesRef.current.forEach((d) => d?.dispose?.());
       ringDisposablesRef.current = [];
       st.productRingMat = null;
+      st.productBackMat = null;
 
       if (textureSet?.front?.canvas) {
         const usableBack =
@@ -1830,7 +1833,7 @@ export default function RingTryOnCanvas({
             ? textureSet.back
             : null;
         st.gemShadowMesh.visible = false;
-        const builtMat = buildTexturedRingMeshes(
+        const mats = buildTexturedRingMeshes(
           st.ringGroup,
           { front: textureSet.front, back: usableBack },
           st.metalMat,
@@ -1840,15 +1843,8 @@ export default function RingTryOnCanvas({
             showBackTex: Boolean(usableBack),
           }
         );
-        // For front view builtMat is the front texture material.
-        // For back view (usePlainBackLoop) builtMat is the metal back-arc material.
-        if (ringView === 'back') {
-          st.productRingMat = null;
-          st.productBackMat = builtMat;
-        } else {
-          st.productRingMat = builtMat;
-          st.productBackMat = null;
-        }
+        st.productRingMat = mats?.frontMat || null;
+        st.productBackMat = mats?.backMat || null;
       } else {
         st.gemShadowMesh.visible = appearance.style !== 'band';
         buildRingStyleMeshes(

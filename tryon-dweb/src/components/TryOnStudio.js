@@ -1260,7 +1260,7 @@ export default function TryOnStudio({
                           return `50% ${chainPct.toFixed(1)}%`;
                         })()
                       : ov.drapeNecklace
-                      ? '50% 54%'
+                      ? '50% 42%'
                       : 'center center',
                     transform: `perspective(560px) ${
                       ov.singleEarring
@@ -1272,7 +1272,7 @@ export default function TryOnStudio({
                             return `translate(-50%, -${chainPct.toFixed(1)}%)`;
                           })()
                         : ov.drapeNecklace
-                        ? 'translate(-50%, -54%)'
+                        ? 'translate(-50%, -42%)'
                         : 'translate(-50%, -50%)'
                     } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
                   }}

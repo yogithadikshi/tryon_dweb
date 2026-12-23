@@ -1449,6 +1449,41 @@ test('analyzeNecklaceGeometry measures inner collar U-opening and collar level a
   }));
   const solidGeo = analyzeNecklaceGeometry(solidRows, width, height);
   expect(solidGeo.innerOpeningRatio).toBeCloseTo(0.56, 2);
+
+  // Rear wire + extender rings above ornate front crescent are cropped off
+  const extenderRows = Array.from({ length: height }, (_, y) => {
+    if (y < 52) {
+      return { rMin: 18, rMax: 82, gapWidth: y < 20 ? 18 : 76 };
+    }
+    return { rMin: 6, rMax: 94, gapWidth: y < 82 ? 78 : 0 };
+  });
+  const extenderFg = Array.from({ length: height }, (_, y) => (y < 52 ? 5 : 28));
+  const extGeo = analyzeNecklaceGeometry(extenderRows, width, height, 0, extenderFg);
+  expect(extGeo.hasRearWireExtender).toBe(true);
+  expect(extGeo.frontCropStartY).toBeGreaterThanOrEqual(42);
+
+  // Closed-loop chain removes upper rear-of-neck loop and keeps front U crescent
+  const loopRows = Array.from({ length: height }, (_, y) => {
+    if (y < 14) return { rMin: 35, rMax: 65, gapWidth: 6 };
+    if (y < 85) return { rMin: 22, rMax: 78, gapWidth: 52 };
+    return { rMin: 28, rMax: 72, gapWidth: 0 };
+  });
+  const loopFg = Array.from({ length: height }, () => 18);
+  const loopGeo = analyzeNecklaceGeometry(loopRows, width, height, 20, loopFg);
+  expect(loopGeo.hasTopCenterClasp).toBe(true);
+  expect(loopGeo.frontCropStartY).toBeGreaterThanOrEqual(38);
+
+  // Asymmetric single-tip open U-collar (one end slightly taller at left corner) must NOT crop
+  const asymRows = Array.from({ length: height }, (_, y) => {
+    if (y < 12) return { rMin: 6, rMax: 18, gapWidth: 0 };
+    if (y < 52) return { rMin: 8, rMax: 92, gapWidth: 74 - y * 0.4 };
+    return { rMin: 20, rMax: 80, gapWidth: 0 };
+  });
+  const asymFg = Array.from({ length: height }, (_, y) => (y < 12 ? 3 : y < 52 ? 18 : 60));
+  const asymGeo = analyzeNecklaceGeometry(asymRows, width, height, 0, asymFg);
+  expect(asymGeo.hasTopCenterClasp).toBe(false);
+  expect(asymGeo.hasRearWireExtender).toBe(false);
+  expect(asymGeo.frontCropStartY).toBe(0);
 });
 
 test('classifyNosePinShape separates horizontal nose hoops from solid studs', () => {
@@ -2463,4 +2498,43 @@ test('Gents Stud shows single ear only: default left ear when front-facing, swit
   });
   expect(womensFront.anchors[0].opacity).toBe(1);
   expect(womensFront.anchors[1].opacity).toBe(1);
+});
+
+test('necklace anchor scales cleanly across close-up and full-torso frames to cover full neck width', () => {
+  const closeFace = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.25, z: 0 }));
+  closeFace[10] = { x: 0.5, y: 0.02 };
+  closeFace[152] = { x: 0.5, y: 0.42 };
+  closeFace[33] = { x: 0.37, y: 0.14 };
+  closeFace[263] = { x: 0.63, y: 0.14 };
+  closeFace[234] = { x: 0.30, y: 0.24 };
+  closeFace[454] = { x: 0.70, y: 0.24 }; // 40% face width in close-up webcam
+  closeFace[1] = { x: 0.5, y: 0.26 };
+
+  const faceOnlyNecklace = computeFaceAnchors(closeFace, 'necklace', {
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: true,
+    category: 'Necklace',
+  });
+  expect(faceOnlyNecklace.anchors[0].scale).toBeGreaterThan(1.8);
+  expect(faceOnlyNecklace.anchors[0].neckWidthPct).toBeGreaterThanOrEqual(35);
+  expect(faceOnlyNecklace.anchors[0].neckWidthPct).toBeLessThanOrEqual(46);
+
+  const closePose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.75, visibility: 0.95, presence: 0.95 }));
+  closePose[11] = { x: 0.12, y: 0.72, visibility: 0.95, presence: 0.95 };
+  closePose[12] = { x: 0.88, y: 0.72, visibility: 0.95, presence: 0.95 };
+  const bodyNecklace = computeNecklaceBodyAnchor(closePose, {
+    faceLandmarks: closeFace,
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 845,
+    boxH: 528,
+    mirrored: true,
+    category: 'Necklace',
+  });
+  expect(bodyNecklace.anchors[0].scale).toBeGreaterThan(1.8);
+  expect(bodyNecklace.anchors[0].neckWidthPct).toBeGreaterThanOrEqual(35);
+  expect(bodyNecklace.anchors[0].neckWidthPct).toBeLessThanOrEqual(46);
 });

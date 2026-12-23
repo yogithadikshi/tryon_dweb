@@ -290,11 +290,17 @@ export default function JewelleryVisual({
 
   if (drapeNecklace && drapeParts?.url) {
     const openingFitScale = Math.min(
-      1.18,
-      Math.max(0.84, 0.6 / Math.max(0.42, drapeParts.innerOpeningRatio || 0.62))
+      1.12,
+      Math.max(0.95, 0.74 / Math.max(0.42, drapeParts.innerOpeningRatio || 0.62))
     );
     const widthPct = Math.round(openingFitScale * 100);
-    const collarShiftPct = -(drapeParts.collarYRatio - 0.3) * 45;
+    const aspect =
+      drapeParts.aspect ||
+      drapeParts.width / Math.max(1, drapeParts.height) ||
+      1;
+    // Keep upper collar tips anchored uniformly onto left/right neck curves regardless of pendant drop height
+    const targetTopAnchor = Math.min(0.54, Math.max(0.22, 0.42 * aspect));
+    const verticalLiftPct = (0.42 - targetTopAnchor) * 100;
     return (
       <div className={`${className} flex items-start justify-center overflow-visible select-none`}>
         <img
@@ -310,7 +316,7 @@ export default function JewelleryVisual({
             width: `${widthPct}%`,
             height: 'auto',
             maxWidth: 'none',
-            transform: `translateY(${collarShiftPct.toFixed(1)}%)`,
+            transform: `translateY(${verticalLiftPct.toFixed(1)}%)`,
           }}
           className="shrink-0 object-contain select-none pointer-events-none"
         />
