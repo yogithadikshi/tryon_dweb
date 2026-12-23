@@ -25,14 +25,40 @@ async function request(path, options = {}) {
     return null;
   }
 
-  const contentType = response.headers.get('content-type') || '';
-  const payload = contentType.includes('application/json')
-    ? await response.json()
-    : await response.text();
+  const contentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+  let payload;
+  if (contentType.includes('json')) {
+    try {
+      payload = await response.json();
+    } catch {
+      payload = typeof response.text === 'function' ? await response.text() : null;
+    }
+  } else {
+    const rawText = typeof response.text === 'function' ? await response.text() : '';
+    const trimmed = typeof rawText === 'string' ? rawText.trim() : '';
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        payload = JSON.parse(trimmed);
+      } catch {
+        payload = rawText;
+      }
+    } else {
+      payload = rawText;
+    }
+  }
 
   if (!response.ok) {
+    let validationMessage = '';
+    if (payload && typeof payload === 'object' && payload.errors && typeof payload.errors === 'object') {
+      const firstErrors = Object.values(payload.errors).flat().filter(Boolean);
+      if (firstErrors.length > 0) {
+        validationMessage = String(firstErrors[0]);
+      }
+    }
     const errorMessage =
-      (payload && typeof payload === 'object' && (payload.message || payload.title)) ||
+      (payload &&
+        typeof payload === 'object' &&
+        (payload.message || payload.detail || validationMessage || payload.title)) ||
       (typeof payload === 'string' && payload) ||
       `Request failed (${response.status})`;
     const error = new Error(errorMessage);

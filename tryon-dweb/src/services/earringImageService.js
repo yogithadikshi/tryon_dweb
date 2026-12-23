@@ -600,7 +600,398 @@ function straightenCanvasIfTilted(srcCanvas, clusterStats) {
   return rotCanvas;
 }
 
-function finalizeStudCenteredEarring(canvas) {
+/**
+ * Detects whether a side-view stud image shows a pin stem (with or without a back
+ * screw/clutch or cylindrical gold barrel) extending horizontally from the front
+ * jewel face, and returns the horizontal crop columns containing ONLY the front portion.
+ */
+export function detectStudFrontBounds(
+  colHeights,
+  width,
+  maxColH,
+  { colWhiteRatios = null, leftDetailScore = 0, rightDetailScore = 0 } = {}
+) {
+  const full = {
+    hasSideProfile: false,
+    frontSide: 'full',
+    cutStartX: 0,
+    cutEndX: Math.max(0, width - 1),
+  };
+
+  if (!colHeights || width < 12 || maxColH < 8) return full;
+
+  // Front-facing symmetric studs are square-ish (~0.85..1.10); drops are tall (<0.85).
+  // Side-view studs with a protruding pin stem / barrel / back clutch are wider than tall.
+  if (width / maxColH < 1.12) return full;
+
+  // 1) Dumbbell / stem + back clutch (thin interior valley between front head and back piece)
+  const scanStart = Math.floor(width * 0.2);
+  const scanEnd = Math.ceil(width * 0.8);
+  const stemThresh = maxColH * 0.45;
+  const minValleyLen = Math.max(2, Math.floor(width * 0.04));
+
+  let bestValley = null;
+  let curStart = -1;
+  for (let x = scanStart; x <= scanEnd; x++) {
+    const h = colHeights[x] || 0;
+    if (h > 0 && h <= stemThresh) {
+      if (curStart === -1) curStart = x;
+    } else if (curStart !== -1) {
+      const len = x - curStart;
+      if (len >= minValleyLen && (!bestValley || len > bestValley.len)) {
+        bestValley = { start: curStart, end: x - 1, len };
+      }
+      curStart = -1;
+    }
+  }
+  if (curStart !== -1) {
+    const len = scanEnd + 1 - curStart;
+    if (len >= minValleyLen && (!bestValley || len > bestValley.len)) {
+      bestValley = { start: curStart, end: scanEnd, len };
+    }
+  }
+
+  if (bestValley) {
+    let leftPeak = 0;
+    let leftArea = 0;
+    for (let x = 0; x < bestValley.start; x++) {
+      const h = colHeights[x] || 0;
+      if (h > leftPeak) leftPeak = h;
+      leftArea += h;
+    }
+    let rightPeak = 0;
+    let rightArea = 0;
+    for (let x = bestValley.end + 1; x < width; x++) {
+      const h = colHeights[x] || 0;
+      if (h > rightPeak) rightPeak = h;
+      rightArea += h;
+    }
+
+    if (leftPeak >= maxColH * 0.45 && rightPeak >= maxColH * 0.45) {
+      const totalArea = Math.max(1, leftArea + rightArea);
+      const leftTotal =
+        (leftPeak / maxColH) * 0.45 + (leftArea / totalArea) * 0.35 + leftDetailScore * 0.5;
+      const rightTotal =
+        (rightPeak / maxColH) * 0.45 + (rightArea / totalArea) * 0.35 + rightDetailScore * 0.5;
+
+      if (leftTotal >= rightTotal) {
+        return {
+          hasSideProfile: true,
+          frontSide: 'left',
+          cutStartX: 0,
+          cutEndX: Math.min(width - 1, bestValley.start + 1),
+        };
+      }
+      return {
+        hasSideProfile: true,
+        frontSide: 'right',
+        cutStartX: Math.max(0, bestValley.end - 1),
+        cutEndX: width - 1,
+      };
+    }
+  }
+
+  // 2) Open horizontal pin stem on one edge (e.g., side-angled stud with stem + side barrel)
+  const edgeStemThresh = maxColH * 0.44;
+  let leftStemLen = 0;
+  while (leftStemLen < Math.floor(width * 0.55) && (colHeights[leftStemLen] || 0) <= edgeStemThresh) {
+    leftStemLen++;
+  }
+  let rightStemLen = 0;
+  while (
+    rightStemLen < Math.floor(width * 0.55) &&
+    (colHeights[width - 1 - rightStemLen] || 0) <= edgeStemThresh
+  ) {
+    rightStemLen++;
+  }
+
+  const minEdgeStemLen = Math.max(4, Math.floor(width * 0.1));
+  let stemSide = null;
+  if (leftStemLen >= minEdgeStemLen && leftStemLen >= rightStemLen * 1.4) {
+    let headPeak = 0;
+    for (let x = leftStemLen; x < width; x++) {
+      if ((colHeights[x] || 0) > headPeak) headPeak = colHeights[x] || 0;
+    }
+    if (headPeak >= maxColH * 0.72) stemSide = 'left';
+  } else if (rightStemLen >= minEdgeStemLen && rightStemLen >= leftStemLen * 1.4) {
+    let headPeak = 0;
+    for (let x = 0; x < width - rightStemLen; x++) {
+      if ((colHeights[x] || 0) > headPeak) headPeak = colHeights[x] || 0;
+    }
+    if (headPeak >= maxColH * 0.72) stemSide = 'right';
+  }
+
+  if (!stemSide) return full;
+
+  const frontSide = stemSide === 'left' ? 'right' : 'left';
+  let cutStartX = stemSide === 'left' ? Math.max(0, leftStemLen - 1) : 0;
+  let cutEndX =
+    stemSide === 'right' ? Math.min(width - 1, width - rightStemLen) : width - 1;
+  let trimmedBarrel = false;
+
+  // Trim solid metallic barrel/casing behind a bright/silver/diamond front face when contrast exists
+  if (colWhiteRatios && colWhiteRatios.length >= width) {
+    const headSpan = Math.max(1, cutEndX - cutStartX + 1);
+    const frontProbeStart =
+      frontSide === 'right' ? Math.max(cutStartX, cutEndX - Math.floor(headSpan * 0.55)) : cutStartX;
+    const frontProbeEnd =
+      frontSide === 'right' ? cutEndX : Math.min(cutEndX, cutStartX + Math.floor(headSpan * 0.55));
+    let frontMaxWhite = 0;
+    for (let x = frontProbeStart; x <= frontProbeEnd; x++) {
+      if (colWhiteRatios[x] > frontMaxWhite) frontMaxWhite = colWhiteRatios[x];
+    }
+
+    if (frontMaxWhite >= 0.32) {
+      const margin = Math.max(2, Math.round(maxColH * 0.02));
+      if (frontSide === 'right') {
+        let lowBarrelCols = 0;
+        for (let x = cutStartX; x <= cutEndX - 2; x++) {
+          const avg3 =
+            ((colWhiteRatios[x] || 0) +
+              (colWhiteRatios[x + 1] || 0) +
+              (colWhiteRatios[x + 2] || 0)) /
+            3;
+          if (colWhiteRatios[x] < 0.12) lowBarrelCols++;
+          if (avg3 >= 0.2 && lowBarrelCols >= 2) {
+            const candidate = Math.max(cutStartX, x - margin);
+            if (cutEndX - candidate + 1 >= maxColH * 0.54) {
+              cutStartX = candidate;
+              trimmedBarrel = true;
+            }
+            break;
+          }
+        }
+      } else {
+        let lowBarrelCols = 0;
+        for (let x = cutEndX; x >= cutStartX + 2; x--) {
+          const avg3 =
+            ((colWhiteRatios[x] || 0) +
+              (colWhiteRatios[x - 1] || 0) +
+              (colWhiteRatios[x - 2] || 0)) /
+            3;
+          if (colWhiteRatios[x] < 0.12) lowBarrelCols++;
+          if (avg3 >= 0.2 && lowBarrelCols >= 2) {
+            const candidate = Math.min(cutEndX, x + margin);
+            if (candidate - cutStartX + 1 >= maxColH * 0.54) {
+              cutEndX = candidate;
+              trimmedBarrel = true;
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    hasSideProfile: true,
+    frontSide,
+    trimmedBarrel,
+    cutStartX,
+    cutEndX,
+  };
+}
+
+function cropStudFrontCanvas(srcCanvas) {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  const ctx = srcCanvas.getContext('2d');
+  if (!ctx || w < 12 || h < 12) return { canvas: srcCanvas, forceIsStud: false };
+
+  const { data } = ctx.getImageData(0, 0, w, h);
+  let minX = w;
+  let maxX = -1;
+  let minY = h;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    const off = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (data[off + x * 4 + 3] > 22) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX <= minX || maxY <= minY) return { canvas: srcCanvas, forceIsStud: false };
+
+  const trimW = maxX - minX + 1;
+  const trimH = maxY - minY + 1;
+  if (trimW / trimH < 1.12) return { canvas: srcCanvas, forceIsStud: false };
+
+  const colHeights = new Int32Array(trimW);
+  const colWhiteRatios = new Float32Array(trimW);
+  let maxColH = 0;
+  let leftDiamonds = 0;
+  let leftPx = 0;
+  let rightDiamonds = 0;
+  let rightPx = 0;
+  const midTx = Math.floor(trimW * 0.5);
+
+  for (let tx = 0; tx < trimW; tx++) {
+    const x = minX + tx;
+    let cMin = maxY + 1;
+    let cMax = -1;
+    let colCount = 0;
+    let colWhite = 0;
+    for (let y = minY; y <= maxY; y++) {
+      const off = y * w * 4 + x * 4;
+      if (data[off + 3] > 22) {
+        if (y < cMin) cMin = y;
+        if (y > cMax) cMax = y;
+        colCount++;
+        const r = data[off];
+        const g = data[off + 1];
+        const b = data[off + 2];
+        const mx = Math.max(r, g, b);
+        const mn = Math.min(r, g, b);
+        const isWhiteOrDiamond = mx > 165 && mx - mn < 44;
+        if (isWhiteOrDiamond) colWhite++;
+        if (tx < midTx) {
+          leftPx++;
+          if (isWhiteOrDiamond) leftDiamonds++;
+        } else {
+          rightPx++;
+          if (isWhiteOrDiamond) rightDiamonds++;
+        }
+      }
+    }
+    if (cMax >= cMin) {
+      const ch = cMax - cMin + 1;
+      colHeights[tx] = ch;
+      if (ch > maxColH) maxColH = ch;
+    }
+    colWhiteRatios[tx] = colCount > 0 ? colWhite / colCount : 0;
+  }
+
+  const bounds = detectStudFrontBounds(colHeights, trimW, maxColH, {
+    colWhiteRatios,
+    leftDetailScore: leftPx > 0 ? leftDiamonds / leftPx : 0,
+    rightDetailScore: rightPx > 0 ? rightDiamonds / rightPx : 0,
+  });
+
+  if (!bounds.hasSideProfile) {
+    return { canvas: srcCanvas, forceIsStud: false };
+  }
+
+  const cropX0 = minX + bounds.cutStartX;
+  const cropX1 = minX + bounds.cutEndX;
+  let cropY0 = h;
+  let cropY1 = -1;
+  for (let y = minY; y <= maxY; y++) {
+    const off = y * w * 4;
+    for (let x = cropX0; x <= cropX1; x++) {
+      if (data[off + x * 4 + 3] > 22) {
+        if (y < cropY0) cropY0 = y;
+        if (y > cropY1) cropY1 = y;
+      }
+    }
+  }
+  if (cropX1 <= cropX0 || cropY1 <= cropY0) {
+    return { canvas: srcCanvas, forceIsStud: false };
+  }
+
+  const cw = cropX1 - cropX0 + 1;
+  const ch = cropY1 - cropY0 + 1;
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = cw;
+  outCanvas.height = ch;
+  const octx = outCanvas.getContext('2d');
+  if (!octx) return { canvas: srcCanvas, forceIsStud: false };
+
+  octx.drawImage(srcCanvas, cropX0, cropY0, cw, ch, 0, 0, cw, ch);
+
+  const outImg = octx.getImageData(0, 0, cw, ch);
+  const oData = outImg.data;
+
+  // When a protruding metallic side barrel was trimmed, follow the curved front bezel rim row-by-row
+  // so no straight vertical cut corner remains behind the curved jewel face.
+  if (bounds.trimmedBarrel) {
+    const rowBoundary = new Int32Array(ch).fill(-1);
+    for (let y = 0; y < ch; y++) {
+      const rowOff = y * cw * 4;
+      if (bounds.frontSide === 'right') {
+        for (let x = 0; x <= cw - 3; x++) {
+          let neutralRun = 0;
+          for (let k = 0; k < 3; k++) {
+            const idx = rowOff + (x + k) * 4;
+            if (oData[idx + 3] > 22) {
+              const mx = Math.max(oData[idx], oData[idx + 1], oData[idx + 2]);
+              const mn = Math.min(oData[idx], oData[idx + 1], oData[idx + 2]);
+              if (mx > 140 && mx - mn < 34) neutralRun++;
+            }
+          }
+          if (neutralRun >= 3) {
+            rowBoundary[y] = x;
+            break;
+          }
+        }
+      } else {
+        for (let x = cw - 1; x >= 2; x--) {
+          let neutralRun = 0;
+          for (let k = 0; k < 3; k++) {
+            const idx = rowOff + (x - k) * 4;
+            if (oData[idx + 3] > 22) {
+              const mx = Math.max(oData[idx], oData[idx + 1], oData[idx + 2]);
+              const mn = Math.min(oData[idx], oData[idx + 1], oData[idx + 2]);
+              if (mx > 140 && mx - mn < 34) neutralRun++;
+            }
+          }
+          if (neutralRun >= 3) {
+            rowBoundary[y] = x;
+            break;
+          }
+        }
+      }
+    }
+
+    for (let y = 0; y < ch; y++) {
+      const rowOff = y * cw * 4;
+      const boundX = rowBoundary[y];
+      if (boundX === -1) {
+        // Row has no neutral front bezel pixels at all -> clear protruding back barrel pixels
+        for (let x = 0; x < cw; x++) {
+          oData[rowOff + x * 4 + 3] = 0;
+        }
+        continue;
+      }
+      if (bounds.frontSide === 'right') {
+        for (let x = 0; x < boundX; x++) {
+          const dist = boundX - x;
+          oData[rowOff + x * 4 + 3] =
+            dist <= 2 ? Math.round(oData[rowOff + x * 4 + 3] * (1 - dist / 3)) : 0;
+        }
+      } else {
+        for (let x = cw - 1; x > boundX; x--) {
+          const dist = x - boundX;
+          oData[rowOff + x * 4 + 3] =
+            dist <= 2 ? Math.round(oData[rowOff + x * 4 + 3] * (1 - dist / 3)) : 0;
+        }
+      }
+    }
+    octx.putImageData(outImg, 0, 0);
+  } else {
+    // Soft 3px feather along the stem-facing trim edge for clean skin blending
+    const featherWidth = Math.min(3, Math.floor(cw * 0.1));
+    if (featherWidth > 0) {
+      for (let y = 0; y < ch; y++) {
+        const rowOff = y * cw * 4;
+        for (let i = 0; i < featherWidth; i++) {
+          const fx = bounds.frontSide === 'right' ? i : cw - 1 - i;
+          const alphaIdx = rowOff + fx * 4 + 3;
+          const factor = (i + 1) / (featherWidth + 1);
+          oData[alphaIdx] = Math.round(oData[alphaIdx] * factor);
+        }
+      }
+      octx.putImageData(outImg, 0, 0);
+    }
+  }
+
+  return { canvas: outCanvas, forceIsStud: true };
+}
+
+function finalizeStudCenteredEarring(canvas, forceIsStud = false) {
   const w = canvas.width;
   const h = canvas.height;
   const ctx = canvas.getContext('2d');
@@ -628,7 +1019,7 @@ function finalizeStudCenteredEarring(canvas) {
 
   const fgW = maxX - minX + 1;
   const fgH = maxY - minY + 1;
-  const isCompactStud = fgH <= fgW * 1.28;
+  const isCompactStud = forceIsStud || fgH <= fgW * 1.28;
 
   // Compact studs attach at their center post; drop/jhumka earrings attach at the top stud/hook (~16%)
   const bandStartY = isCompactStud ? minY + Math.floor(fgH * 0.18) : minY;
@@ -741,8 +1132,11 @@ function renderClusterToDataUrl(
     wctx.putImageData(imgData, 0, 0);
   }
 
-  const straightened = straightenCanvasIfTilted(workCanvas, cluster);
-  return finalizeStudCenteredEarring(straightened);
+  const { canvas: frontCanvas, forceIsStud } = cropStudFrontCanvas(workCanvas);
+  const straightened = forceIsStud
+    ? frontCanvas
+    : straightenCanvasIfTilted(frontCanvas, cluster);
+  return finalizeStudCenteredEarring(straightened, forceIsStud);
 }
 
 /**
