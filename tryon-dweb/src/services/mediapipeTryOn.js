@@ -1313,37 +1313,88 @@ export function computeFaceAnchors(
         upFromBrowX,
         upFromBrowY,
         estimatedHairline,
-        foreheadCenter,
+        eyebrowPosition,
       } = metrics;
 
-      // Seat top bail flush below estimated hairline, aligned horizontally with forehead centre
-      const bailDropPx = foreheadSpanPx * 0.08;
-      tikkaPx =
-        foreheadCenter.px * 0.45 +
-        (estimatedHairline.px - upFromBrowX * bailDropPx) * 0.55;
-      tikkaPy = estimatedHairline.py - upFromBrowY * bailDropPx;
+      // ── Establish coordinate landmarks ────────────────────────────────────
+      const glabellaBox = landmarks[9]
+        ? mapPointToBox(landmarks[9], mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+        : null;
+      const eyebrowPy = eyebrowPosition.py;         // Y of highest eyebrow point (larger = lower on screen)
+      const lm10py = forehead.py;                   // Y of landmark 10 — top of forehead mesh
+      const browTo10Px = Math.max(14, foreheadSpanPx);
 
+      // ── X: midline ────────────────────────────────────────────────────────
+      // Glabella (lm9) + landmark 10 blend keeps pendant on the hair parting for
+      // any head tilt.
+      tikkaPx = glabellaBox
+        ? glabellaBox.px * 0.4 + forehead.px * 0.6
+        : forehead.px;
+
+      // ── Y: hairline placement ─────────────────────────────────────────────
+      // faceHeightPx = landmark10 → chin distance (full face including hair).
+      // eyebrowPy = Y of the eyebrow ridge (larger = lower on screen).
+      // lm10py    = Y of landmark 10, top of forehead mesh (smaller = higher).
+      //
+      // The forehead span in pixels = eyebrowPy - lm10py.
+      // The hairline sits at the TOP of the forehead — close to lm10py.
+      // We want the pendant join at 85-90% of the way from eyebrow UP to lm10.
+      // That places it right where hair starts growing, for every face shape.
+      const foreheadSpanActualPx = Math.max(10, eyebrowPy - lm10py);
+
+      // Primary: 88% of the way from eyebrow to landmark 10 = hairline
+      const anatomicalHairlinePy = eyebrowPy - foreheadSpanActualPx * 0.88;
+
+      const hairlineMult = estimatedHairline.hairlineMult ?? 1.02;
+      const scanConfident = hairlineMult > 1.08;
+      const scanHairlinePy = estimatedHairline.py;
+
+      // Pixel scan gives a value above/at lm10 (smaller py).
+      // Only use it if it falls between lm10 and the anatomical hairline
+      // — i.e., it found the edge inside the expected forehead band.
+      let hairlinePy = anatomicalHairlinePy;
+      if (scanConfident && scanHairlinePy >= lm10py && scanHairlinePy <= eyebrowPy) {
+        // Blend 50/50 — scan refines anatomy, anatomy keeps scan honest
+        hairlinePy = scanHairlinePy * 0.5 + anatomicalHairlinePy * 0.5;
+      }
+
+      // Hard clamps: must stay inside the forehead band
+      hairlinePy = Math.max(hairlinePy, lm10py);                        // not above lm10
+      hairlinePy = Math.min(hairlinePy, eyebrowPy - foreheadSpanActualPx * 0.15); // not on eyebrows
+
+      tikkaPy = hairlinePy;
+
+      // X: blend midline with hairline X for parting alignment
+      if (scanConfident) {
+        tikkaPx = tikkaPx * 0.5 + estimatedHairline.px * 0.5;
+      }
+
+      // ── Scale ─────────────────────────────────────────────────────────────
+      // Pendant width proportionate to forehead width.
       const foreheadWidthUnit = (foreheadWidthPx / REF_STAGE_W) * 100;
-      const widthBasedScale = foreheadWidthUnit / 29.5;
-      const foreheadFitScale = foreheadSpanPx / 88;
-      tikkaScale = clamp(
-        widthBasedScale * 0.36 + foreheadFitScale * 0.64,
-        0.22,
-        1.45
-      );
+      tikkaScale = clamp(foreheadWidthUnit / 32, 0.22, 1.45);
 
-      // Compute flexible head chain length proportional to customer crown depth & head pitch
+      // ── Chain length ──────────────────────────────────────────────────────
+      // Chain runs from tikkaPy upward to the crown.
+      // The chain covers: (tikkaPy - lm10py) below lm10 + browTo10Px above lm10.
       const pendantH = Math.max(14, 52 * tikkaScale);
-      const crownReachPx =
-        metrics.chainLengthPx * (1 - clamp(pitchOffset * 0.85, -0.32, 0.32));
-      const targetChainPx = bailDropPx + crownReachPx * 0.82;
-      chainLengthPx = targetChainPx;
+      const belowLm10Px = Math.max(0, tikkaPy - lm10py);
+      const chainReachPx =
+        (browTo10Px + belowLm10Px) *
+        (1 - clamp(pitchOffset * 0.85, -0.32, 0.32));
+      chainLengthPx = chainReachPx * 0.88;
       chainFlexPct = Math.round(
-        clamp((targetChainPx / pendantH) * 100, 88, 170)
+        clamp((chainLengthPx / pendantH) * 100, 88, 200)
       );
     } else {
-      tikkaPx = forehead.px + uxPx * faceHeightPx * 0.03;
-      tikkaPy = forehead.py + uyPx * faceHeightPx * 0.03;
+      // No forehead mesh fallback — place tikka 30% of face height above glabella.
+      const glabellaFallback = landmarks[9]
+        ? mapPointToBox(landmarks[9], mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+        : null;
+      tikkaPx = forehead.px;
+      tikkaPy = glabellaFallback
+        ? glabellaFallback.py - faceHeightPx * 0.30
+        : forehead.py + uyPx * faceHeightPx * 0.04;
     }
 
     return {

@@ -27,6 +27,7 @@ export default function JewelleryVisual({
   noseSide = 'right',
   enhanceClarity = false,
   tightCrop = false,
+  chainFlexPct = 104,
 }) {
   const candidateUrls = useMemo(() => {
     const raw = [
@@ -222,8 +223,29 @@ export default function JewelleryVisual({
 
   if (foldMaangTikka && resolvedImgUrl) {
     if (tikkaParts) {
+      // chainFlexPct is the chain height as a percentage of the pendant height (e.g. 104 = chain is 104% of pendant height).
+      // The container is split: chain on top (overflows upward into hair), pendant on bottom (at the hairline).
+      const pendantHeightPct = 100 / (1 + chainFlexPct / 100); // pendant's share of total height
+      const chainHeightPct = 100 - pendantHeightPct;           // chain's share of total height
       return (
-        <div className={`${className} relative select-none`}>
+        <div className={`${className} relative select-none flex flex-col`}>
+          {/* Chain — sits above the hairline, running up into the hair parting */}
+          <img
+            src={tikkaParts.chainUrl}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            style={{
+              ...clarityStyle,
+              height: `${chainHeightPct.toFixed(1)}%`,
+              width: '100%',
+              objectFit: 'contain',
+              objectPosition: 'bottom center',
+              flexShrink: 0,
+            }}
+            className="select-none pointer-events-none"
+          />
+          {/* Pendant — hangs below the hairline on the forehead */}
           <img
             src={tikkaParts.pendantUrl}
             alt={piece?.name || 'Maang Tikka'}
@@ -232,14 +254,21 @@ export default function JewelleryVisual({
               setFailedCount((prev) => prev + 1);
             }}
             draggable={false}
-            style={clarityStyle}
-            className="w-full h-full object-contain object-top select-none"
+            style={{
+              ...clarityStyle,
+              height: `${pendantHeightPct.toFixed(1)}%`,
+              width: '100%',
+              objectFit: 'contain',
+              objectPosition: 'top center',
+              flexShrink: 0,
+            }}
+            className="select-none pointer-events-none"
           />
         </div>
       );
     }
 
-    // Fallback when canvas split is unavailable: show only lower forehead pendant and hide upper chain
+    // Fallback when canvas split is unavailable: show full image, clip the upper chain portion
     return (
       <div className={`${className} relative select-none`}>
         <img
@@ -252,7 +281,6 @@ export default function JewelleryVisual({
           draggable={false}
           style={{
             ...clarityStyle,
-            clipPath: 'inset(52% 0 0 0)',
           }}
           className="w-full h-full object-contain object-top select-none"
         />
