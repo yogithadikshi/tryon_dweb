@@ -4,6 +4,19 @@
 // learn more: https://github.com/testing-library/jest-dom
 import '@testing-library/jest-dom';
 
+if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
+  window.matchMedia = (query) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  });
+}
+
 // JSDOM has no WebGL context and CRA 5 Jest does not transform ESM three.module.js.
 // Use plain functions/classes (not jest.fn) so jest.restoreAllMocks() does not clear them.
 jest.mock('three', () => {

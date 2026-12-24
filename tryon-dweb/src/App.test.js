@@ -3145,3 +3145,52 @@ test('Gents chain supports left/right head turn jaw occlusion and darker per-met
     drapeSpy.mockRestore();
   }
 });
+
+test('Collection cards wrap with ReflectiveCard 3D tilt shell and preserve button actions', async () => {
+  mockBackendFetch();
+  render(<App />);
+  const cards = await screen.findAllByRole('article');
+  expect(cards.length).toBeGreaterThan(0);
+
+  const firstCard = cards[0];
+  expect(firstCard.querySelector('canvas')).toBeTruthy();
+  expect(firstCard.style.perspective).toBe('900px');
+
+  firstCard.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width: 300,
+    height: 400,
+    right: 300,
+    bottom: 400,
+  });
+
+  fireEvent.pointerMove(firstCard, {
+    clientX: 240,
+    clientY: 80,
+    pointerType: 'mouse',
+  });
+
+  const allImagesBtn = firstCard.querySelector('button[aria-label^="View all images for"]')
+    || [...firstCard.querySelectorAll('button')].find((b) => b.textContent.includes('All Images'));
+  const tryOnBtn = [...firstCard.querySelectorAll('button')].find((b) => b.textContent.includes('Try On'));
+  expect(allImagesBtn).toBeTruthy();
+  expect(tryOnBtn).toBeTruthy();
+});
+
+test('AnimatedContent enables scroll-based vertical reveal across collection header and cards while preserving scrolling', async () => {
+  mockBackendFetch();
+  render(<App />);
+
+  expect(screen.getByTestId('opening-showcase-curtain')).toBeInTheDocument();
+  const catalogue = document.getElementById('collection-catalogue');
+  expect(catalogue).toBeInTheDocument();
+
+  const heading = await screen.findByRole('heading', { name: /Signature Jewellery Collection/i });
+  expect(heading).toBeInTheDocument();
+  expect(heading.closest('div[style], div')).not.toHaveClass('invisible');
+
+  const cards = await screen.findAllByRole('article');
+  expect(cards.length).toBeGreaterThan(0);
+  expect(cards[0].parentElement?.style?.visibility).toBe('visible');
+});

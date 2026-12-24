@@ -1,9 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { gsap } from 'gsap/dist/gsap';
+import { ScrollTrigger } from 'gsap/dist/ScrollTrigger';
+import AnimatedContent from './AnimatedContent';
 import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
 import OpeningShowcase from './OpeningShowcase';
+import ReflectiveCard from './ReflectiveCard';
 import { resolveImageUrl } from '../services/api';
 import filterShowcaseJewels from '../assets/filter-showcase-jewels.png';
+
+if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+  gsap.registerPlugin(ScrollTrigger);
+}
 
 export default function JewelleryCollectionHome({
   pieces = [],
@@ -32,12 +40,30 @@ export default function JewelleryCollectionHome({
   const [introState, setIntroState] = useState('visible'); // 'visible' | 'sliding-up' | 'dismissed'
   const [slideGeometry, setSlideGeometry] = useState({ top: 72, height: 800 });
   const [slideActive, setSlideActive] = useState(false);
+  const [replayKey, setReplayKey] = useState(0);
   const curtainRef = useRef(null);
   const catalogueRef = useRef(null);
+  const scrollTweenRef = useRef(null);
   const dismissTimerRef = useRef(null);
   const rafSlideRef = useRef(null);
 
+  const stopAutoScroll = useCallback(() => {
+    if (scrollTweenRef.current) {
+      scrollTweenRef.current.kill();
+      scrollTweenRef.current = null;
+    }
+  }, []);
+
+  const scrollInstantY = useCallback((y) => {
+    try {
+      window.scrollTo({ top: y, left: 0, behavior: 'instant' });
+    } catch {
+      window.scrollTo(0, y);
+    }
+  }, []);
+
   const safeSmoothScrollTop = useCallback(() => {
+    stopAutoScroll();
     if (
       typeof window === 'undefined' ||
       typeof window.scrollTo !== 'function' ||
@@ -46,11 +72,22 @@ export default function JewelleryCollectionHome({
       return;
     }
     try {
-      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+      const state = { y: window.scrollY || 0 };
+      if (state.y <= 1) return;
+      scrollTweenRef.current = gsap.to(state, {
+        y: 0,
+        duration: 0.65,
+        ease: 'power3.out',
+        onUpdate: () => scrollInstantY(state.y),
+        onComplete: () => {
+          scrollTweenRef.current = null;
+          ScrollTrigger.refresh();
+        },
+      });
     } catch {
       // ignore
     }
-  }, []);
+  }, [stopAutoScroll, scrollInstantY]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && 'scrollRestoration' in window.history) {
@@ -64,12 +101,17 @@ export default function JewelleryCollectionHome({
         safeSmoothScrollTop();
       }
     };
+    const handleUserScrollIntent = () => stopAutoScroll();
     if (typeof window !== 'undefined') {
       window.addEventListener('pageshow', handlePageShow);
+      window.addEventListener('wheel', handleUserScrollIntent, { passive: true });
+      window.addEventListener('touchstart', handleUserScrollIntent, { passive: true });
     }
     return () => {
       if (typeof window !== 'undefined') {
         window.removeEventListener('pageshow', handlePageShow);
+        window.removeEventListener('wheel', handleUserScrollIntent);
+        window.removeEventListener('touchstart', handleUserScrollIntent);
       }
       if (dismissTimerRef.current) {
         window.clearTimeout(dismissTimerRef.current);
@@ -77,13 +119,14 @@ export default function JewelleryCollectionHome({
       if (rafSlideRef.current && typeof window !== 'undefined' && window.cancelAnimationFrame) {
         window.cancelAnimationFrame(rafSlideRef.current);
       }
+      stopAutoScroll();
     };
-  }, [safeSmoothScrollTop]);
+  }, [safeSmoothScrollTop, stopAutoScroll]);
 
   const triggerIntroSlideUp = useCallback(() => {
     setIntroState((prev) => {
       if (prev !== 'visible') return prev;
-      safeSmoothScrollTop();
+      stopAutoScroll();
 
       const rect = curtainRef.current?.getBoundingClientRect?.();
       const topPx = rect && rect.height > 0 ? Math.max(0, rect.top) : 72;
@@ -94,6 +137,10 @@ export default function JewelleryCollectionHome({
           ? window.innerHeight - 72
           : 760;
 
+      if (typeof window !== 'undefined' && !/jsdom/i.test(window.navigator?.userAgent || '')) {
+        scrollInstantY(0);
+      }
+
       setSlideGeometry({ top: topPx, height: heightPx });
       setSlideActive(false);
 
@@ -101,7 +148,6 @@ export default function JewelleryCollectionHome({
         window.cancelAnimationFrame(rafSlideRef.current);
       }
       if (typeof window !== 'undefined' && window.requestAnimationFrame) {
-        // Double rAF commits initial translate3d offset cleanly before triggering the GPU transition
         rafSlideRef.current = window.requestAnimationFrame(() => {
           rafSlideRef.current = window.requestAnimationFrame(() => {
             setSlideActive(true);
@@ -117,10 +163,13 @@ export default function JewelleryCollectionHome({
       dismissTimerRef.current = window.setTimeout(() => {
         setIntroState('dismissed');
         setSlideActive(false);
-      }, 1100);
+        if (typeof window !== 'undefined' && !/jsdom/i.test(window.navigator?.userAgent || '')) {
+          ScrollTrigger.refresh();
+        }
+      }, 900);
       return 'sliding-up';
     });
-  }, [safeSmoothScrollTop]);
+  }, [stopAutoScroll, scrollInstantY]);
 
   const replayOpeningShowcase = useCallback(() => {
     if (dismissTimerRef.current) {
@@ -133,6 +182,7 @@ export default function JewelleryCollectionHome({
     }
     setSlideActive(false);
     setIntroState('visible');
+    setReplayKey((prev) => prev + 1);
     safeSmoothScrollTop();
   }, [safeSmoothScrollTop]);
 
@@ -164,8 +214,18 @@ export default function JewelleryCollectionHome({
     selectedMetal !== 'All' ||
     Boolean(searchQuery.trim());
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || /jsdom/i.test(window.navigator?.userAgent || '')) {
+      return undefined;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      ScrollTrigger.refresh();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pieces.length, selectedAudience, selectedSubcategory, selectedMetal, hasActiveFilter]);
+
   const isSlidingUp = !hasActiveFilter && introState === 'sliding-up';
-  const slideTiming = 'transform 1050ms cubic-bezier(0.22, 1, 0.36, 1)';
+  const slideTiming = 'transform 850ms cubic-bezier(0.22, 1, 0.36, 1)';
 
   return (
     <section
@@ -198,7 +258,7 @@ export default function JewelleryCollectionHome({
                 }
           }
         >
-          <OpeningShowcase onComplete={triggerIntroSlideUp} />
+          <OpeningShowcase key={replayKey} onComplete={triggerIntroSlideUp} />
         </div>
       )}
 
@@ -217,6 +277,17 @@ export default function JewelleryCollectionHome({
             : undefined
         }
         className="max-w-[1440px] mx-auto px-5 sm:px-10 pt-7 sm:pt-9 pb-14"
+      >
+      <AnimatedContent
+        distance={100}
+        direction="vertical"
+        duration={0.8}
+        ease="power3.out"
+        blur={0}
+        stagger={0.08}
+        threshold={0.1}
+        trigger={hasActiveFilter || introState !== 'visible' ? 'mount' : 'scroll'}
+        once
       >
       {/* Collection Header Bar */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
@@ -320,6 +391,7 @@ export default function JewelleryCollectionHome({
           )}
         </div>
       </div>
+      </AnimatedContent>
 
       {/* Product Grid */}
       {catalogLoading && totalCount === 0 ? (
@@ -366,7 +438,7 @@ export default function JewelleryCollectionHome({
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6">
-          {pieces.map((piece) => {
+          {pieces.map((piece, idx) => {
             const isSelected = selectedPiece?.id === piece.id;
             const metalLabel = piece.metal || piece.metalType || 'Gold';
             const genderLabel =
@@ -380,20 +452,50 @@ export default function JewelleryCollectionHome({
                 : 0;
 
             return (
-              <article
-                key={piece.id}
-                className={`group rounded-2xl bg-[#091933] text-white border transition-all duration-200 flex flex-col overflow-hidden ${
+              <AnimatedContent
+                key={`${selectedAudience}-${selectedSubcategory}-${selectedMetal}-${piece.id}`}
+                distance={100}
+                direction="vertical"
+                duration={0.8}
+                ease="power3.out"
+                blur={0}
+                delay={(idx % 4) * 0.08}
+                threshold={0.1}
+                trigger={idx < 4 && (hasActiveFilter || introState !== 'visible') ? 'mount' : 'scroll'}
+                once
+                className="h-full"
+              >
+              <ReflectiveCard
+                as="article"
+                width="100%"
+                height="100%"
+                theme="dark"
+                tint="#6C98E8"
+                metalness={1}
+                roughness={0.3}
+                blurStrength={6}
+                shine={1}
+                glare={0.5}
+                grayscale={1}
+                warp={0.6}
+                warpScale={1}
+                bevel={3}
+                tiltStrength={12}
+                radius={16}
+                enableTilt
+                intro={false}
+                className={`group rounded-2xl transition-all duration-200 ${
                   isSelected
-                    ? 'border-gold-300 shadow-[0_14px_34px_rgba(212,175,99,0.22)]'
-                    : 'border-[#1E3B6E] hover:border-gold-300/70 hover:-translate-y-0.5 shadow-[0_10px_28px_rgba(9,25,51,0.16)]'
+                    ? 'ring-2 ring-gold-300 shadow-[0_14px_34px_rgba(212,175,99,0.28)]'
+                    : 'hover:ring-1 hover:ring-gold-300/70'
                 }`}
               >
-                {/* Clean Dark Studio Product Image Frame — click to open full image list */}
+                {/* Reflective Metallic Product Image Frame — click to open full image list */}
                 <button
                   type="button"
                   onClick={() => openPieceDetails(piece)}
                   aria-label={`View all images for ${piece.name}`}
-                  className="relative aspect-[4/3] w-full bg-gradient-to-b from-[#0C2144] to-[#050F21] border-b border-white/10 p-4 flex items-center justify-center overflow-hidden text-left"
+                  className="relative aspect-[4/3] w-full bg-[#061229]/45 border-b border-white/10 p-4 flex items-center justify-center overflow-hidden text-left"
                 >
                   <JewelleryVisual
                     piece={piece}
@@ -453,7 +555,8 @@ export default function JewelleryCollectionHome({
                     </button>
                   </div>
                 </div>
-              </article>
+              </ReflectiveCard>
+              </AnimatedContent>
             );
           })}
         </div>

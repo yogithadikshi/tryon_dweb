@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import heroEmeraldGem from '../assets/hero-emerald-gem.png';
 import heroGoldCradle from '../assets/hero-gold-cradle.png';
 
-const TOTAL_TIMELINE_MS = 4150;
+const TOTAL_TIMELINE_MS = 3800;
 
 function clamp01(v) {
   return Math.max(0, Math.min(1, v));
@@ -151,6 +151,7 @@ function GoldChainLink({ link, scale = 1 }) {
 
 export default function OpeningShowcase({ onComplete }) {
   const [elapsedMs, setElapsedMs] = useState(0);
+  const elapsedRef = useRef(0);
   const rafRef = useRef(null);
   const lastTickRef = useRef(null);
   const completedRef = useRef(false);
@@ -161,6 +162,7 @@ export default function OpeningShowcase({ onComplete }) {
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ) {
+      elapsedRef.current = TOTAL_TIMELINE_MS;
       setElapsedMs(TOTAL_TIMELINE_MS);
       if (!completedRef.current && onComplete) {
         completedRef.current = true;
@@ -174,17 +176,18 @@ export default function OpeningShowcase({ onComplete }) {
       if (lastTickRef.current == null) {
         lastTickRef.current = now;
       }
-      const dt = Math.min(64, now - lastTickRef.current);
+      const dt = Math.min(120, now - lastTickRef.current) * 1.15;
       lastTickRef.current = now;
 
-      setElapsedMs((prev) => {
-        if (prev >= TOTAL_TIMELINE_MS) {
-          return TOTAL_TIMELINE_MS;
-        }
-        return Math.min(TOTAL_TIMELINE_MS, prev + dt);
-      });
+      const next = Math.min(TOTAL_TIMELINE_MS, elapsedRef.current + dt);
+      elapsedRef.current = next;
+      setElapsedMs(next);
 
-      rafRef.current = window.requestAnimationFrame(tick);
+      if (next < TOTAL_TIMELINE_MS) {
+        rafRef.current = window.requestAnimationFrame(tick);
+      } else {
+        rafRef.current = null;
+      }
     };
 
     rafRef.current = window.requestAnimationFrame(tick);
@@ -194,7 +197,7 @@ export default function OpeningShowcase({ onComplete }) {
     };
   }, [onComplete]);
 
-  // After the pendant + chains attach, dwell briefly then slide cleanly upward to reveal the collection
+  // After the pendant + chains attach, slide cleanly upward to bring the collection to the top
   useEffect(() => {
     if (completedRef.current || elapsedMs < TOTAL_TIMELINE_MS) {
       return undefined;
@@ -202,7 +205,7 @@ export default function OpeningShowcase({ onComplete }) {
     completedRef.current = true;
     const timer = window.setTimeout(() => {
       onComplete?.();
-    }, 650);
+    }, 120);
     return () => window.clearTimeout(timer);
   }, [elapsedMs, onComplete]);
 

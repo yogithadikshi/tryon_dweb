@@ -304,19 +304,19 @@ export default function App() {
           }}
         >
           <ParticleRays
-            color="#0D2754"
-            particleColor="#DFB339"
+            color="#091933"
+            particleColor="#C88E24"
             angle={0}
             spread={1}
-            particleCount={28000}
-            sparkle={2.8}
+            particleCount={12000}
+            sparkle={2.6}
             rippleStrength={1}
             intro
             intensity={1.25}
             length={1}
             originX={0.72}
             rayCount={12}
-            particleSize={1.15}
+            particleSize={1.25}
             speed={1}
             hoverRadius={0.18}
             rippleSpeed={1.55}

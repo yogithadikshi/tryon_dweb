@@ -103,8 +103,8 @@ void main() {
   rgb = max(vec3(0.), rgb + grain * min(energy, .004));
   float alpha = max(max(rgb.r,rgb.g),rgb.b);
   if (light) {
-    alpha = min(.94, energy * .83);
-    rgb = mix(tint, vec3(.22, .42, .84), hot * .34) * alpha;
+    alpha = min(.94, energy * .85);
+    rgb = mix(tint, vec3(.095, .21, .41), hot * .38) * alpha;
   }
   fragColor = vec4(rgb, alpha);
 }`;
@@ -196,10 +196,10 @@ void main() {
   vec3 color = mix(tint, dustColor, .68 + .32 * seed);
   if (light) {
     float hueSplit = hash(id + 911.);
-    vec3 goldTone = mix(dustColor * .92, min(vec3(.98, .82, .26), dustColor * 1.18), min(1., .55 * glintBurst + .35 * flicker * hover + .25 * smoothstep(.24, .66, beam)));
-    vec3 blueTone = mix(tint, vec3(.14, .42, .92), min(1., .42 + .45 * glintBurst + .35 * flicker * hover));
-    color = hueSplit < .42 ? blueTone : goldTone;
-    power *= 1.55;
+    vec3 goldTone = mix(dustColor * .82, min(vec3(.95, .72, .25), dustColor * 1.16), min(1., .58 * glintBurst + .38 * flicker * hover + .25 * smoothstep(.24, .66, beam)));
+    vec3 blueTone = mix(tint, vec3(.09, .23, .47), min(1., .42 + .42 * glintBurst + .32 * flicker * hover));
+    color = hueSplit < .38 ? blueTone : goldTone;
+    power *= 1.65;
   } else {
     color = mix(color, dustColor * 1.15, .49 * bell(p.x / .067) * smoothstep(.09, .32, p.y));
     color = mix(color, dustColor * 1.22, min(.85, .32 * power + .60 * glintBurst + .35 * hover * flicker));
@@ -229,7 +229,7 @@ void main() {
   float spot = mix(soft, exp(-.78 * d), focus);
   float crossStar = (exp(-5.6 * abs(uv.x) - 0.52 * abs(uv.y)) + exp(-5.6 * abs(uv.y) - 0.52 * abs(uv.x))) * focus * glitter;
   float energy = ink.a * (spot + .16 * exp(-.14 * d) + .62 * crossStar);
-  vec3 baseRgb = light ? min(vec3(.99, .92, .68), ink.rgb * (1. + .24 * min(1., crossStar))) : mix(ink.rgb * ink.rgb, ink.rgb, spot);
+  vec3 baseRgb = light ? min(vec3(.98, .86, .74), ink.rgb * (1. + .22 * min(1., crossStar))) : mix(ink.rgb * ink.rgb, ink.rgb, spot);
   fragColor = vec4(baseRgb * min(1., energy), min(1., energy));
 }`;
 
@@ -357,6 +357,7 @@ export default function ParticleRays({
     let visible = true;
     let contextLost = false;
     let resizePending = true;
+    let cachedRect = null;
     let raf = 0;
     let last = 0;
     let time = 0;
@@ -379,9 +380,10 @@ export default function ParticleRays({
         const w = canvas.clientWidth;
         const h = canvas.clientHeight;
         if (!w || !h) return;
-        const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(3200000 / (w * h)));
+        const ratio = Math.min(window.devicePixelRatio || 1, 1.25, Math.sqrt(1800000 / (w * h)));
         canvas.width = Math.max(1, Math.round(w * ratio));
         canvas.height = Math.max(1, Math.round(h * ratio));
+        cachedRect = canvas.getBoundingClientRect();
         gl.viewport(0, 0, canvas.width, canvas.height);
         resizePending = false;
       }
@@ -476,11 +478,19 @@ export default function ParticleRays({
     };
     const move = (event) => {
       if (!visible || motion.matches) return;
-      const rect = canvas.getBoundingClientRect();
+      const rect = cachedRect || canvas.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
+      if (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      ) {
+        if (pointer.active) leave();
+        return;
+      }
       const x = (event.clientX - rect.left) / rect.width;
       const y = (event.clientY - rect.top) / rect.height;
-      if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return leave();
       if (!pointer.active) {
         pointer.x = x;
         pointer.y = y;
