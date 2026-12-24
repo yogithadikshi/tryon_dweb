@@ -2250,6 +2250,7 @@ test('renders text-free editorial opening showcase on homepage and transitions s
   const headerNav = screen.getByRole('navigation', { name: 'Primary' });
   fireEvent.click(within(headerNav).getByRole('button', { name: "Women's" }));
   expect(screen.queryByTestId('opening-showcase-curtain')).not.toBeInTheDocument();
+  expect(document.getElementById('collection-catalogue').style.opacity).toBe('');
   expect(screen.getByText(/Signature Jewellery/i)).toBeInTheDocument();
   if ('scrollRestoration' in window.history) {
     expect(window.history.scrollRestoration).toBe('manual');
@@ -3185,6 +3186,8 @@ test('AnimatedContent enables scroll-based vertical reveal across collection hea
   expect(screen.getByTestId('opening-showcase-curtain')).toBeInTheDocument();
   const catalogue = document.getElementById('collection-catalogue');
   expect(catalogue).toBeInTheDocument();
+  expect(screen.getByTestId('opening-showcase-curtain').style.position).toBe('fixed');
+  expect(catalogue.style.opacity).toBe('0');
 
   const heading = await screen.findByRole('heading', { name: /Signature Jewellery Collection/i });
   expect(heading).toBeInTheDocument();

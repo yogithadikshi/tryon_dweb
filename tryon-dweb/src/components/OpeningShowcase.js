@@ -176,7 +176,7 @@ export default function OpeningShowcase({ onComplete }) {
       if (lastTickRef.current == null) {
         lastTickRef.current = now;
       }
-      const dt = Math.min(120, now - lastTickRef.current) * 1.15;
+      const dt = Math.min(120, now - lastTickRef.current);
       lastTickRef.current = now;
 
       const next = Math.min(TOTAL_TIMELINE_MS, elapsedRef.current + dt);

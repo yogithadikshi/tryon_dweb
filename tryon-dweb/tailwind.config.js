@@ -9,6 +9,12 @@ module.exports = {
         sans: ['"Inter"', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
         editorial: ['"Cormorant Garamond"', 'Georgia', 'Times New Roman', 'serif'],
       },
+      transitionDuration: {
+        DEFAULT: '220ms',
+      },
+      transitionTimingFunction: {
+        DEFAULT: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      },
       colors: {
         navy: {
           950: '#050F21',

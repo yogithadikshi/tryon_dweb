@@ -44,7 +44,6 @@ export default function JewelleryCollectionHome({
   ); // 'visible' | 'sliding-up' | 'dismissed'
   const [slideGeometry, setSlideGeometry] = useState({ top: 72, height: 800 });
   const [slideActive, setSlideActive] = useState(false);
-  const [replayKey, setReplayKey] = useState(0);
   const curtainRef = useRef(null);
   const catalogueRef = useRef(null);
   const scrollTweenRef = useRef(null);
@@ -100,8 +99,8 @@ export default function JewelleryCollectionHome({
     if (typeof window !== 'undefined' && window.scrollY > 0) {
       safeSmoothScrollTop();
     }
-    const handlePageShow = () => {
-      if (window.scrollY > 0) {
+    const handlePageShow = (event) => {
+      if (event.persisted && window.scrollY > 0) {
         safeSmoothScrollTop();
       }
     };
@@ -176,21 +175,6 @@ export default function JewelleryCollectionHome({
     });
   }, [stopAutoScroll, scrollInstantY, onOpeningShowcaseDismissed]);
 
-  const replayOpeningShowcase = useCallback(() => {
-    if (dismissTimerRef.current) {
-      window.clearTimeout(dismissTimerRef.current);
-      dismissTimerRef.current = null;
-    }
-    if (rafSlideRef.current && typeof window !== 'undefined' && window.cancelAnimationFrame) {
-      window.cancelAnimationFrame(rafSlideRef.current);
-      rafSlideRef.current = null;
-    }
-    setSlideActive(false);
-    setIntroState('visible');
-    setReplayKey((prev) => prev + 1);
-    safeSmoothScrollTop();
-  }, [safeSmoothScrollTop]);
-
   const detailImages = useMemo(() => {
     if (!detailPiece) return [];
     const list = Array.isArray(detailPiece.images) ? detailPiece.images : [];
@@ -236,6 +220,7 @@ export default function JewelleryCollectionHome({
   }, [pieces.length, selectedAudience, selectedSubcategory, selectedMetal, hasActiveFilter, introState]);
 
   const isSlidingUp = !hasActiveFilter && introState === 'sliding-up';
+  const isIntroVisible = !hasActiveFilter && introState === 'visible';
   const slideTiming = 'transform 850ms cubic-bezier(0.22, 1, 0.36, 1)';
 
   return (
@@ -248,28 +233,23 @@ export default function JewelleryCollectionHome({
           ref={curtainRef}
           data-testid="opening-showcase-curtain"
           data-intro-state={introState}
-          style={
-            isSlidingUp
-              ? {
-                  position: 'fixed',
-                  top: `${slideGeometry.top}px`,
-                  left: 0,
-                  right: 0,
-                  height: `${slideGeometry.height}px`,
-                  zIndex: 30,
-                  transform: slideActive
-                    ? `translate3d(0, -${slideGeometry.height}px, 0)`
-                    : 'translate3d(0, 0, 0)',
-                  transition: slideActive ? slideTiming : 'none',
-                  willChange: 'transform',
-                  pointerEvents: 'none',
-                }
-              : {
-                  transform: 'translate3d(0, 0, 0)',
-                }
-          }
+          style={{
+            position: 'fixed',
+            top: isSlidingUp ? `${slideGeometry.top}px` : '72px',
+            left: 0,
+            right: 0,
+            height: isSlidingUp ? `${slideGeometry.height}px` : 'calc(100vh - 72px)',
+            zIndex: 30,
+            transform:
+              isSlidingUp && slideActive
+                ? `translate3d(0, -${slideGeometry.height}px, 0)`
+                : 'translate3d(0, 0, 0)',
+            transition: isSlidingUp && slideActive ? slideTiming : 'none',
+            willChange: isSlidingUp ? 'transform' : undefined,
+            pointerEvents: isSlidingUp ? 'none' : undefined,
+          }}
         >
-          <OpeningShowcase key={replayKey} onComplete={triggerIntroSlideUp} />
+          <OpeningShowcase onComplete={triggerIntroSlideUp} />
         </div>
       )}
 
@@ -284,7 +264,10 @@ export default function JewelleryCollectionHome({
                   : `translate3d(0, ${slideGeometry.height}px, 0)`,
                 transition: slideActive ? slideTiming : 'none',
                 willChange: 'transform',
+                opacity: 1,
               }
+            : isIntroVisible
+            ? { opacity: 0, pointerEvents: 'none' }
             : undefined
         }
         className="max-w-[1440px] mx-auto px-5 sm:px-10 pt-7 sm:pt-9 pb-14"
@@ -319,15 +302,6 @@ export default function JewelleryCollectionHome({
                 ? 'Loading...'
                 : `${pieces.length} ${pieces.length === 1 ? 'Piece' : 'Pieces'}`}
             </span>
-          )}
-          {!hasActiveFilter && introState !== 'visible' && (
-            <button
-              type="button"
-              onClick={replayOpeningShowcase}
-              className="rounded-full bg-white hover:bg-slate-100 text-[#091933] px-3.5 py-1.5 text-xs font-semibold border border-[#091933]/20 transition"
-            >
-              Replay Opening ↺
-            </button>
           )}
           {onOpenLiveStudio && (
             <button
