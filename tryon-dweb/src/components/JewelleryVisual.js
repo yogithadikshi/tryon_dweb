@@ -221,14 +221,15 @@ export default function JewelleryVisual({
       return Object.keys(base).length ? base : undefined;
     }
 
-    // Align the earring's actual piercing post (center for studs, top stud for drops) with TryOnStudio's 9% ear anchor
+    // Align the earring's actual piercing post (center for studs, top stud for drops) with TryOnStudio's ear anchor
     const hFrac = Math.min(1, 1 / (1.5 * Math.max(0.35, activeEarringMeta.aspect)));
     const postYFrac = hFrac * (activeEarringMeta.anchorYRatio ?? 0.11);
-    const shiftPct = (0.09 - postYFrac) * 100;
-    const studScale = activeEarringMeta.isStud ? 'scale(0.58) ' : '';
+    const targetY = activeEarringMeta.isStud ? 0.14 : 0.09;
+    const shiftPct = (targetY - postYFrac) * 100;
+    const studScale = activeEarringMeta.isStud ? 'scale(0.42) ' : '';
     return {
       ...base,
-      transformOrigin: '50% 9%',
+      transformOrigin: `50% ${(targetY * 100).toFixed(0)}%`,
       transform: `${studScale}translateY(${shiftPct.toFixed(1)}%)`,
     };
   }, [enhanceClarity, foldMaangTikka, drapeNecklace, ambientLight, singleEarring, activeEarringMeta]);

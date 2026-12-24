@@ -624,12 +624,12 @@ export function detectStudFrontBounds(
 
   // Front-facing symmetric studs are square-ish (~0.85..1.10); drops are tall (<0.85).
   // Side-view studs with a protruding pin stem / barrel / back clutch are wider than tall.
-  if (width / maxColH < 1.12) return full;
+  if (width / maxColH < 1.06) return full;
 
   // 1) Dumbbell / stem + back clutch (thin interior valley between front head and back piece)
   const scanStart = Math.floor(width * 0.2);
   const scanEnd = Math.ceil(width * 0.8);
-  const stemThresh = maxColH * 0.45;
+  const stemThresh = maxColH * 0.56;
   const minValleyLen = Math.max(2, Math.floor(width * 0.04));
 
   let bestValley = null;
@@ -693,8 +693,8 @@ export function detectStudFrontBounds(
     }
   }
 
-  // 2) Open horizontal pin stem on one edge (e.g., side-angled stud with stem + side barrel)
-  const edgeStemThresh = maxColH * 0.44;
+  // 2) Open horizontal pin stem / back clutch on one edge (e.g., side-angled stud with stem + side barrel/clutch)
+  const edgeStemThresh = maxColH * 0.65;
   let leftStemLen = 0;
   while (leftStemLen < Math.floor(width * 0.55) && (colHeights[leftStemLen] || 0) <= edgeStemThresh) {
     leftStemLen++;
@@ -707,7 +707,7 @@ export function detectStudFrontBounds(
     rightStemLen++;
   }
 
-  const minEdgeStemLen = Math.max(4, Math.floor(width * 0.1));
+  const minEdgeStemLen = Math.max(3, Math.floor(width * 0.08));
   let stemSide = null;
   if (leftStemLen >= minEdgeStemLen && leftStemLen >= rightStemLen * 1.4) {
     let headPeak = 0;
