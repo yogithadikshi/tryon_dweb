@@ -769,7 +769,7 @@ export function unwrapAndMapChainToU(
  * - Tapers upper clasp tips so they wrap softly around the back of the neck
  * - Renders a subtle skin contact shadow underneath for realistic physical grounding
  */
-export function drapeNecklaceImage(imageUrl) {
+export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
   if (!imageUrl || typeof document === 'undefined') {
     return Promise.resolve(null);
   }
@@ -1028,18 +1028,20 @@ export function drapeNecklaceImage(imageUrl) {
           hasRearWireExtender,
         } = analyzeNecklaceGeometry(rowData, trimW, trimH, topCenterPixels, rowFgCounts);
 
-        // If the chain is any closed or nearly-closed loop (circular, diagonal oval, pear, or tall),
-        // unwrap along its contour and map directly onto a symmetrical neck-hugging "U" drape.
-        const remappedU = unwrapAndMapChainToU(
-          sData,
-          curW,
-          curH,
-          minX,
-          minY,
-          trimW,
-          trimH,
-          hasRearWireExtender
-        );
+        // Only unwrap & remap closed loops into a uniform U-drape for chains (e.g. Gents Chains);
+        // ornate necklaces keep their original crescent/pendant proportions.
+        const remappedU = isChain
+          ? unwrapAndMapChainToU(
+              sData,
+              curW,
+              curH,
+              minX,
+              minY,
+              trimW,
+              trimH,
+              hasRearWireExtender
+            )
+          : null;
         if (remappedU?.canvas) {
           return {
             url: remappedU.canvas.toDataURL('image/png'),

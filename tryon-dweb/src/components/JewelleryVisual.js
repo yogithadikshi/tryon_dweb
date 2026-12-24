@@ -114,7 +114,7 @@ export default function JewelleryVisual({
       return undefined;
     }
 
-    drapeNecklaceImage(activeUrl).then((parts) => {
+    drapeNecklaceImage(activeUrl, { isChain: isGentsChainItem }).then((parts) => {
       if (!cancelled) {
         setDrapeState({ sourceUrl: activeUrl, parts: parts || null });
       }
@@ -207,38 +207,37 @@ export default function JewelleryVisual({
       const isGentsChain =
         catLower.includes('gents') ||
         catLower.includes('chain') ||
-        audLower === 'mens' ||
-        Boolean(drapeParts?.isClosedChain);
+        audLower === 'mens';
 
       if (isGentsChain) {
         const ambFactor = Math.min(1.06, Math.max(0.88, ambientLight?.brightness ?? 0.96));
         if (metalLower.includes('silver')) {
           return {
-            filter: `brightness(${(0.75 * ambFactor).toFixed(2)}) contrast(1.36) saturate(1.08) drop-shadow(0px 1.2px 1.6px rgba(10,10,12,0.52))`,
+            filter: `brightness(${(0.62 * ambFactor).toFixed(2)}) contrast(1.42) saturate(1.10) drop-shadow(0px 1.2px 1.8px rgba(10,10,12,0.58))`,
           };
         }
         if (metalLower.includes('diamond')) {
           return {
-            filter: `brightness(${(0.77 * ambFactor).toFixed(2)}) contrast(1.38) saturate(1.10) drop-shadow(0px 1.2px 1.6px rgba(12,12,16,0.50))`,
+            filter: `brightness(${(0.64 * ambFactor).toFixed(2)}) contrast(1.44) saturate(1.12) drop-shadow(0px 1.2px 1.8px rgba(12,12,16,0.56))`,
           };
         }
         if (metalLower.includes('rose')) {
           return {
-            filter: `brightness(${(0.80 * ambFactor).toFixed(2)}) contrast(1.26) saturate(1.42) drop-shadow(0px 1.2px 1.8px rgba(28,12,6,0.48))`,
+            filter: `brightness(${(0.66 * ambFactor).toFixed(2)}) contrast(1.32) saturate(1.44) drop-shadow(0px 1.2px 1.8px rgba(28,12,6,0.54))`,
           };
         }
         // Gold Gents Chain: deeper rich 22K gold metal shade
         return {
-          filter: `brightness(${(0.82 * ambFactor).toFixed(2)}) contrast(1.28) saturate(1.38) sepia(0.14) drop-shadow(0px 1.2px 1.8px rgba(24,14,2,0.50))`,
+          filter: `brightness(${(0.68 * ambFactor).toFixed(2)}) contrast(1.34) saturate(1.40) sepia(0.16) drop-shadow(0px 1.2px 1.8px rgba(24,14,2,0.56))`,
         };
       }
 
-      const b = ambientLight?.brightness ?? 0.94;
-      const s = Math.min(1.08, Math.max(0.92, (ambientLight?.saturate ?? 1.0) * 1.02));
+      const b = Math.min(0.80, (ambientLight?.brightness ?? 0.94) * 0.84);
+      const s = Math.min(1.12, Math.max(0.94, (ambientLight?.saturate ?? 1.0) * 1.06));
       return {
-        filter: `brightness(${b.toFixed(2)}) contrast(1.08) saturate(${s.toFixed(
+        filter: `brightness(${b.toFixed(2)}) contrast(1.18) saturate(${s.toFixed(
           2
-        )}) drop-shadow(0px 1.2px 1.8px rgba(20,10,3,0.42))`,
+        )}) drop-shadow(0px 1.2px 1.8px rgba(20,10,3,0.48))`,
       };
     }
 
