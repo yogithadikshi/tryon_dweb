@@ -349,7 +349,7 @@ export default function JewelleryCollectionHome({
           }}
         >
           <img
-            src={filterShowcaseJewels}
+            src="/images/filter-banner-clean.jpg"
             alt=""
             draggable={false}
             className="w-full h-full object-cover object-[58%_54%] select-none"
