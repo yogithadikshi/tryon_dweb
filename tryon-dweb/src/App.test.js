@@ -2204,7 +2204,7 @@ test('opening a product card displays its full list and count of uploaded images
   await waitFor(() => {
     expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
   });
-  fireEvent.click(screen.getByRole('button', { name: /All Images \(2\)/i }));
+  fireEvent.click(screen.getByRole('button', { name: /^Image$/i }));
   const modal = screen.getByRole('dialog', { name: /Product images for Traditional Gold Necklace/i });
   expect(within(modal).getByText(/Total Images: 2/i)).toBeInTheDocument();
   expect(within(modal).getByText('WNE001.png')).toBeInTheDocument();
@@ -3172,7 +3172,7 @@ test('Collection cards wrap with ReflectiveCard 3D tilt shell and preserve butto
   });
 
   const allImagesBtn = firstCard.querySelector('button[aria-label^="View all images for"]')
-    || [...firstCard.querySelectorAll('button')].find((b) => b.textContent.includes('All Images'));
+    || [...firstCard.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Image');
   const tryOnBtn = [...firstCard.querySelectorAll('button')].find((b) => b.textContent.includes('Try On'));
   expect(allImagesBtn).toBeTruthy();
   expect(tryOnBtn).toBeTruthy();

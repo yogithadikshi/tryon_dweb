@@ -802,6 +802,7 @@ export default function TryOnStudio({
             boxW: box.width,
             boxH: box.height,
             mirrored: false,
+            objectFit: 'contain',
           });
           if (nextRingPose) activeLabels.push(nextRingPose.trackedLabel);
         }
@@ -818,6 +819,7 @@ export default function TryOnStudio({
               boxW: box.width,
               boxH: box.height,
               mirrored: false,
+              objectFit: 'contain',
             });
           } else if (poseLm) {
             nextBraceletPose = computePoseBracelet3DPose(poseLm, {
@@ -827,6 +829,7 @@ export default function TryOnStudio({
               boxW: box.width,
               boxH: box.height,
               mirrored: false,
+              objectFit: 'contain',
             });
           }
           if (nextBraceletPose) activeLabels.push(nextBraceletPose.trackedLabel);
@@ -845,6 +848,7 @@ export default function TryOnStudio({
                 boxW: box.width,
                 boxH: box.height,
                 mirrored: false,
+                objectFit: 'contain',
                 category: zonePiece?.category || '',
                 audience: zonePiece?.audience || '',
                 poseLandmarks: poseLm,
@@ -929,9 +933,11 @@ export default function TryOnStudio({
 
     const srcW = sourceEl.naturalWidth || sourceEl.videoWidth || outW;
     const srcH = sourceEl.naturalHeight || sourceEl.videoHeight || outH;
-    const coverScale = Math.max(outW / srcW, outH / srcH);
-    const drawW = srcW * coverScale;
-    const drawH = srcH * coverScale;
+    const fitScale = displayImage
+      ? Math.min(outW / srcW, outH / srcH)
+      : Math.max(outW / srcW, outH / srcH);
+    const drawW = srcW * fitScale;
+    const drawH = srcH * fitScale;
     const drawX = (outW - drawW) / 2;
     const drawY = (outH - drawH) / 2;
 
@@ -1266,7 +1272,11 @@ export default function TryOnStudio({
               setDraggingPieceId(null);
               setDraggingAnchorKey(null);
             }}
-            className="relative w-full aspect-[16/10] min-h-[340px] rounded-[22px] overflow-hidden mirror-radial-bg border border-[#1E3B6E]/65 shadow-[0_24px_65px_rgba(9,25,51,0.28)] select-none"
+            className={`relative w-full ${
+              displayImage
+                ? 'min-h-[420px] h-[calc(100vh-200px)] max-h-[780px]'
+                : 'aspect-[16/10] min-h-[340px]'
+            } rounded-[22px] overflow-hidden mirror-radial-bg border border-[#1E3B6E]/65 shadow-[0_24px_65px_rgba(9,25,51,0.28)] select-none`}
           >
             {/* Background Portrait / Camera Stream / Silhouette */}
             {displayImage ? (
@@ -1274,7 +1284,7 @@ export default function TryOnStudio({
                 ref={imageRef}
                 src={displayImage}
                 alt="Uploaded portrait for jewellery try-on"
-                className="w-full h-full object-cover"
+                className="w-full h-full object-contain"
               />
             ) : (activeMode === 'camera' || activeMode === 'capture') && !cameraError ? (
               <video

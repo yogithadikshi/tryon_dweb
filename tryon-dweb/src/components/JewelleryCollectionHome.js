@@ -7,7 +7,7 @@ import JewelleryVisual from './JewelleryVisual';
 import OpeningShowcase from './OpeningShowcase';
 import ReflectiveCard from './ReflectiveCard';
 import { resolveImageUrl } from '../services/api';
-import filterShowcaseJewels from '../assets/filter-showcase-jewels.png';
+import filterShowcaseJewels from '../assets/filter-showcase-jewels.jpg';
 
 if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
   gsap.registerPlugin(ScrollTrigger);
@@ -336,35 +336,40 @@ export default function JewelleryCollectionHome({
 
       {/* Navy-Blue & Gold Filter Panel */}
       <div className="relative overflow-hidden rounded-2xl bg-[#091933] border border-[#1E3B6E] shadow-[0_14px_34px_rgba(9,25,51,0.16)] p-4 sm:p-5 sm:min-h-[168px] mb-7 text-white">
-        {/* Full-bar transparent jewellery showcase seamlessly blended across the entire navy bar */}
+        {/* Corner-blended royal-blue silk jewellery showcase melting seamlessly into the #091933 navy bar */}
         <div
           aria-hidden="true"
           data-testid="filter-panel-jewels-blend"
-          className="pointer-events-none absolute inset-0 overflow-hidden"
+          className="pointer-events-none absolute inset-y-0 right-0 w-full md:w-[78%] overflow-hidden"
+          style={{
+            WebkitMaskImage:
+              'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.45) 22%, rgba(0,0,0,0.92) 48%, #000 84%, rgba(0,0,0,0.55) 100%)',
+            maskImage:
+              'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.45) 22%, rgba(0,0,0,0.92) 48%, #000 84%, rgba(0,0,0,0.55) 100%)',
+          }}
         >
           <img
             src={filterShowcaseJewels}
             alt=""
             draggable={false}
-            className="w-full h-full object-cover object-[54%_48%] select-none"
+            className="w-full h-full object-cover object-[58%_54%] select-none"
             style={{
-              opacity: 0.9,
-              filter:
-                'brightness(0.95) contrast(1.10) saturate(1.06) drop-shadow(0 6px 14px rgba(3,9,22,0.55))',
+              opacity: 0.96,
+              filter: 'brightness(0.96) contrast(1.06) saturate(1.04)',
             }}
           />
           <div
             className="absolute inset-0"
             style={{
               background:
-                'linear-gradient(90deg, rgba(9,25,51,0.86) 0%, rgba(9,25,51,0.68) 32%, rgba(9,25,51,0.28) 64%, rgba(9,25,51,0.22) 100%)',
+                'linear-gradient(90deg, #091933 0%, rgba(9,25,51,0.72) 26%, rgba(9,25,51,0.18) 54%, rgba(9,25,51,0.06) 80%, rgba(9,25,51,0.52) 100%)',
             }}
           />
           <div
             className="absolute inset-0"
             style={{
               background:
-                'linear-gradient(180deg, rgba(9,25,51,0.34) 0%, rgba(9,25,51,0.06) 50%, rgba(9,25,51,0.42) 100%)',
+                'linear-gradient(180deg, rgba(9,25,51,0.42) 0%, rgba(9,25,51,0.02) 40%, rgba(9,25,51,0.04) 72%, rgba(9,25,51,0.48) 100%)',
             }}
           />
         </div>
@@ -382,16 +387,6 @@ export default function JewelleryCollectionHome({
             metalOptions={metalOptions}
             includeAllAudience
           />
-
-          {hasActiveFilter && (
-            <button
-              type="button"
-              onClick={onResetFilters}
-              className="rounded-full px-3.5 py-1.5 text-xs font-medium text-gold-300 hover:text-gold-200 bg-[#091933]/80 hover:bg-[#091933] backdrop-blur-sm border border-gold-300/25 transition shrink-0"
-            >
-              Clear Filters
-            </button>
-          )}
         </div>
       </div>
       </AnimatedContent>
@@ -446,13 +441,6 @@ export default function JewelleryCollectionHome({
             const metalLabel = piece.metal || piece.metalType || 'Gold';
             const genderLabel =
               piece.gender || (piece.audience === 'mens' ? 'Male' : 'Female');
-            const cardImages = Array.isArray(piece.images) ? piece.images : [];
-            const imageCount =
-              cardImages.length > 0
-                ? cardImages.length
-                : piece.primaryImageUrl
-                ? 1
-                : 0;
 
             return (
               <AnimatedContent
@@ -506,9 +494,6 @@ export default function JewelleryCollectionHome({
                     tightCrop
                     className="w-full h-full max-w-[190px] max-h-[160px] transition-transform duration-300 group-hover:scale-105"
                   />
-                  <span className="absolute top-2.5 right-2.5 rounded-full bg-[#091933]/90 border border-gold-300/45 px-2.5 py-0.5 text-[10.5px] font-semibold text-gold-200 shadow">
-                    {imageCount} {imageCount === 1 ? 'Image' : 'Images'}
-                  </span>
                 </button>
 
                 {/* Product Metadata & Try On Action */}
@@ -546,7 +531,7 @@ export default function JewelleryCollectionHome({
                       onClick={() => openPieceDetails(piece)}
                       className="rounded-full py-2.5 px-3.5 text-xs font-semibold text-gold-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 transition shrink-0"
                     >
-                      All Images ({imageCount})
+                      Image
                     </button>
                     <button
                       type="button"
