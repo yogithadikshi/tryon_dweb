@@ -1348,20 +1348,16 @@ export async function prepareRingTextureSet(
       }
 
       if (rawImage) {
-        if (!isBraceletPiece) {
-          const generatedBack = generateRingBackViewTexture(piece, primary.canvas);
-          if (ringView === 'back' && generatedBack?.canvas) {
-            return { front: generatedBack, back: primary };
-          }
-          return { front: primary, back: generatedBack || primary };
+        const generatedBack = generateRingBackViewTexture(piece, primary.canvas);
+        if (ringView === 'back' && generatedBack?.canvas) {
+          return { front: generatedBack, back: primary };
         }
-        return { front: primary, back: primary };
+        return { front: primary, back: generatedBack || primary };
       }
 
       let frontEntry = primary.front;
-      let backEntry = isBraceletPiece
-        ? primary.back
-        : generateRingBackViewTexture(piece, primary.front?.canvas) || primary.back;
+      let backEntry =
+        generateRingBackViewTexture(piece, primary.front?.canvas) || primary.back;
 
       // For bracelets with an uploaded Back/Side image, load it for the back 180° wrap
       if (isBraceletPiece && backAngleUrl && backAngleUrl !== imageUrl) {
@@ -1924,8 +1920,8 @@ export async function prepareBraceletTextureStrip(
         levelBraceletArcStrip(set.front.canvas, { isOpenBack: false }) || set.front;
 
       // Load dedicated back-side photo (e.g. open cuff end-caps + gap) and level cleanly;
-      // if only a single image was uploaded, reuse the same front asset on the rear so we
-      // never generate a different bracelet design.
+      // if only a single image was uploaded, generate a metallic back-band texture
+      // matching the piece's metal (Gold, Rose Gold, Silver, Diamond) instead of copying the front view.
       let leveledBack = null;
       if (backAngleUrl && backAngleUrl !== imageUrl) {
         const backWork = await loadKeyedCanvas(backAngleUrl).catch(() => null);
@@ -1936,7 +1932,11 @@ export async function prepareBraceletTextureStrip(
         }
       }
       if (!leveledBack) {
-        leveledBack = leveledFront;
+        const generatedBack = generateRingBackViewTexture(
+          piece,
+          leveledFront?.canvas || set.front.canvas
+        );
+        leveledBack = generatedBack?.canvas ? generatedBack : leveledFront;
       }
 
       return {

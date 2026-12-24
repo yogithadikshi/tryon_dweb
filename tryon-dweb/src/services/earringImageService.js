@@ -15,6 +15,7 @@ export function analyzeEarringColumns(colCounts, height = 512) {
   let maxX = -1;
   let totalPixels = 0;
 
+
   for (let x = 0; x < width; x++) {
     const count = colCounts[x] || 0;
     if (count > 0) {
@@ -187,6 +188,7 @@ function computeClusterStats(stats) {
     vx = covXY;
     vy = lambda1 - varX;
   } else if (varY >= varX) {
+
     vx = 0;
     vy = 1;
   } else {
@@ -1250,12 +1252,12 @@ export function splitEarringPairImage(imageUrl) {
           const ownership =
             analysis.leftCluster.componentIds?.length && analysis.rightCluster.componentIds?.length
               ? buildClusterOwnership(
-                  analysis.labels,
-                  w,
-                  h,
-                  analysis.leftCluster.componentIds,
-                  analysis.rightCluster.componentIds
-                )
+                analysis.labels,
+                w,
+                h,
+                analysis.leftCluster.componentIds,
+                analysis.rightCluster.componentIds
+              )
               : null;
 
           const leftRes = renderClusterToDataUrl(
