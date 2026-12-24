@@ -24,6 +24,9 @@ import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
 import RingTryOnCanvas from './RingTryOnCanvas';
 
+// Serialize physical camera open/close across React StrictMode double-mounts and rapid view switches
+let cameraAcquisitionChain = Promise.resolve();
+
 export default function TryOnStudio({
   mode, // 'camera' | 'capture' | 'upload' | 'try-on'
   isFullScreen = false,
@@ -46,6 +49,7 @@ export default function TryOnStudio({
   onSelectPiece,
   uploadedImage,
   onRequestUpload,
+  onClearUpload,
   onClose,
 }) {
   const videoRef = useRef(null);
@@ -66,6 +70,7 @@ export default function TryOnStudio({
 
   const [cameraError, setCameraError] = useState('');
   const [cameraReady, setCameraReady] = useState(false);
+  const [cameraRetryKey, setCameraRetryKey] = useState(0);
   const [snapshotUrl, setSnapshotUrl] = useState(null);
   const [autoTrack, setAutoTrack] = useState(true);
   const [multiWear, setMultiWear] = useState(true);
@@ -277,7 +282,7 @@ export default function TryOnStudio({
     });
   };
 
-  // Camera stream lifecycle
+  // Camera stream lifecycle with progressive constraint fallback & clean hardware release
   useEffect(() => {
     const wantsCamera =
       (mode === 'camera' || mode === 'capture') && !uploadedImage && !snapshotUrl;
@@ -291,50 +296,120 @@ export default function TryOnStudio({
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setCameraError(
-        'Live camera is unavailable in this browser. Upload a portrait to try on jewellery.'
+        'Live camera is unavailable in this browser context. Open on localhost/HTTPS or upload a portrait photo.'
       );
       return undefined;
     }
 
-    navigator.mediaDevices
-      .getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+    const openCameraStream = async () => {
+      // Yield one microtask so React StrictMode double-invocation cancels cleanly before touching hardware
+      await Promise.resolve();
+      if (cancelled) return null;
+
+      const candidates = [
+        {
+          video: {
+            facingMode: 'user',
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
         },
+        { video: { facingMode: 'user' } },
+        { video: true },
+      ];
+      let lastErr = null;
+      for (let i = 0; i < candidates.length; i++) {
+        if (cancelled) return null;
+        try {
+          return await navigator.mediaDevices.getUserMedia(candidates[i]);
+        } catch (err) {
+          lastErr = err;
+          const name = err?.name || '';
+          if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+            throw err;
+          }
+        }
+      }
+      // If hardware camera was still releasing from a previous view, wait briefly and retry once
+      if (lastErr?.name === 'NotReadableError' || lastErr?.name === 'TrackStartError') {
+        await new Promise((r) => setTimeout(r, 320));
+        if (!cancelled) {
+          return navigator.mediaDevices.getUserMedia({ video: true });
+        }
+      }
+      throw lastErr || new Error('Camera unavailable');
+    };
+
+    cameraAcquisitionChain = cameraAcquisitionChain
+      .catch(() => {})
+      .then(() => {
+        if (cancelled) return null;
+        return openCameraStream();
       })
       .then((stream) => {
+        if (!stream) return;
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.onloadeddata = () => {
-            if (!cancelled) {
+        const video = videoRef.current;
+        if (video) {
+          const markReady = () => {
+            if (!cancelled && (video.videoWidth > 0 || video.readyState >= 2)) {
               setCameraReady(true);
             }
           };
+          video.muted = true;
+          video.playsInline = true;
+          video.onloadedmetadata = () => {
+            video.play?.().catch(() => {});
+            markReady();
+          };
+          video.onloadeddata = markReady;
+          video.oncanplay = markReady;
+          video.srcObject = stream;
+          video.play?.().catch(() => {});
+          if (video.readyState >= 2) {
+            markReady();
+          }
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
-          setCameraError(
-            'Camera access was declined or no camera was detected. Upload a photo instead.'
-          );
+          const name = err?.name || '';
+          if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+            setCameraError(
+              'Camera permission was blocked. Allow camera access in your browser address bar, then click Retry Camera.'
+            );
+          } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+            setCameraError(
+              'Camera is currently busy in another app or browser tab. Close the other camera app and click Retry Camera.'
+            );
+          } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+            setCameraError(
+              'No camera device was detected. Connect your webcam and click Retry Camera, or upload a photo instead.'
+            );
+          } else {
+            setCameraError(
+              'Could not start live camera. Click Retry Camera or upload a portrait photo instead.'
+            );
+          }
         }
       });
 
+    const activeVideo = videoRef.current;
     return () => {
       cancelled = true;
+      if (activeVideo && activeVideo.srcObject) {
+        activeVideo.srcObject = null;
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
     };
-  }, [mode, uploadedImage, snapshotUrl]);
+  }, [mode, uploadedImage, snapshotUrl, cameraRetryKey]);
 
   // MediaPipe live tracking loop for webcam video (supports multiple worn ornaments simultaneously)
   useEffect(() => {
@@ -1079,6 +1154,25 @@ export default function TryOnStudio({
             </button>
           )}
 
+          {uploadedImage && onClearUpload && (
+            <button
+              type="button"
+              onClick={() => {
+                onClearUpload();
+                setSnapshotUrl(null);
+                setCameraError('');
+                setCameraRetryKey((k) => k + 1);
+              }}
+              className={`rounded-full px-5 py-2 text-xs sm:text-sm font-medium border transition ${
+                isFullScreen
+                  ? 'border-gold-400/50 text-gold-300 bg-white/10 hover:bg-white/15'
+                  : 'border-[#091933]/25 text-[#091933] bg-white hover:bg-ivory-200'
+              }`}
+            >
+              Live Camera
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onRequestUpload}
@@ -1169,6 +1263,18 @@ export default function TryOnStudio({
                     'Preview jewellery directly on the mirror canvas, upload a portrait photo, or switch to live camera.'}
                 </p>
                 <div className="flex flex-wrap justify-center gap-3">
+                  {(mode === 'camera' || mode === 'capture') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCameraError('');
+                        setCameraRetryKey((k) => k + 1);
+                      }}
+                      className="rounded-full px-6 py-2.5 text-sm font-semibold border border-gold-400/55 text-gold-300 bg-white/10 hover:bg-white/15 transition"
+                    >
+                      Retry Camera
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onRequestUpload}

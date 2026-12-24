@@ -189,6 +189,10 @@ export default function App() {
 
   const handleTryProductFromCollection = (piece) => {
     if (!piece) return;
+    if (uploadedImage) {
+      URL.revokeObjectURL(uploadedImage);
+      setUploadedImage(null);
+    }
     handleSelectPiece(piece);
     setSelectedSubcategory('All');
     setSelectedMetal('All');
@@ -203,9 +207,20 @@ export default function App() {
     );
     const targetPiece =
       existing || normalizeBackendProduct(rawProduct, rawGenderCategories);
+    if (uploadedImage) {
+      URL.revokeObjectURL(uploadedImage);
+      setUploadedImage(null);
+    }
     handleSelectPiece(targetPiece);
+    setMirrorModalMode(null);
     setActivePage('try-on');
-    setMirrorModalMode('camera');
+  };
+
+  const handleClearUploadedImage = () => {
+    if (uploadedImage) {
+      URL.revokeObjectURL(uploadedImage);
+      setUploadedImage(null);
+    }
   };
 
   useEffect(() => {
@@ -329,7 +344,7 @@ export default function App() {
 
         {activePage === 'try-on' && (
           <TryOnStudio
-            mode="camera"
+            mode={mirrorModalMode ? 'preview' : 'camera'}
             isFullScreen={false}
             pieces={catalogPieces}
             catalogLoading={catalogLoading}
@@ -350,6 +365,7 @@ export default function App() {
             onSelectPiece={handleSelectPiece}
             uploadedImage={uploadedImage}
             onRequestUpload={handleUploadClick}
+            onClearUpload={handleClearUploadedImage}
             onClose={() => setActivePage('collection')}
           />
         )}
@@ -394,6 +410,7 @@ export default function App() {
           onSelectPiece={handleSelectPiece}
           uploadedImage={uploadedImage}
           onRequestUpload={handleUploadClick}
+          onClearUpload={handleClearUploadedImage}
           onClose={() => setMirrorModalMode(null)}
         />
       )}
