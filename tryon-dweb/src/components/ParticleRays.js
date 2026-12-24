@@ -104,7 +104,7 @@ void main() {
   float alpha = max(max(rgb.r,rgb.g),rgb.b);
   if (light) {
     alpha = min(.94, energy * .83);
-    rgb = mix(tint, vec3(1.), hot * .68) * alpha;
+    rgb = mix(tint, vec3(.22, .42, .84), hot * .34) * alpha;
   }
   fragColor = vec4(rgb, alpha);
 }`;
@@ -194,12 +194,15 @@ void main() {
   glitter = glintBurst;
   power *= (.90 / (1. + 5.5 * blur)) * min(1., width / sigma) * pow(sigma / major, .91);
   vec3 color = mix(tint, dustColor, .68 + .32 * seed);
-  color = mix(color, vec3(.93, .97, 1.), .49 * bell(p.x / .067) * smoothstep(.09, .32, p.y));
-  color = mix(color, vec3(1.), min(.92, .32 * power + .60 * glintBurst + .35 * hover * flicker));
   if (light) {
-    vec3 blueTone = mix(dustColor, mix(tint, dustColor, .42), .45 * (1. - seed));
-    color = mix(blueTone, vec3(1.), min(1., smoothstep(.24, .66, beam) + .68 * glintBurst + .38 * flicker * hover));
+    float hueSplit = hash(id + 911.);
+    vec3 goldTone = mix(dustColor * .92, min(vec3(.98, .82, .26), dustColor * 1.18), min(1., .55 * glintBurst + .35 * flicker * hover + .25 * smoothstep(.24, .66, beam)));
+    vec3 blueTone = mix(tint, vec3(.14, .42, .92), min(1., .42 + .45 * glintBurst + .35 * flicker * hover));
+    color = hueSplit < .42 ? blueTone : goldTone;
     power *= 1.55;
+  } else {
+    color = mix(color, dustColor * 1.15, .49 * bell(p.x / .067) * smoothstep(.09, .32, p.y));
+    color = mix(color, dustColor * 1.22, min(.85, .32 * power + .60 * glintBurst + .35 * hover * flicker));
   }
   ink = vec4(color, power);
 
@@ -226,7 +229,7 @@ void main() {
   float spot = mix(soft, exp(-.78 * d), focus);
   float crossStar = (exp(-5.6 * abs(uv.x) - 0.52 * abs(uv.y)) + exp(-5.6 * abs(uv.y) - 0.52 * abs(uv.x))) * focus * glitter;
   float energy = ink.a * (spot + .16 * exp(-.14 * d) + .62 * crossStar);
-  vec3 baseRgb = light ? mix(ink.rgb, vec3(1.), min(.90, crossStar)) : mix(ink.rgb * ink.rgb, ink.rgb, spot);
+  vec3 baseRgb = light ? min(vec3(.99, .92, .68), ink.rgb * (1. + .24 * min(1., crossStar))) : mix(ink.rgb * ink.rgb, ink.rgb, spot);
   fragColor = vec4(baseRgb * min(1., energy), min(1., energy));
 }`;
 

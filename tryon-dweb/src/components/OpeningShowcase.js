@@ -305,8 +305,7 @@ export default function OpeningShowcase({ onComplete }) {
   return (
     <section
       aria-label="DIKSHI Editorial Opening Showcase"
-      className="relative w-full min-h-[calc(100vh-72px)] flex flex-col justify-between overflow-hidden bg-white select-none"
-      style={{ backgroundColor: '#FFFFFF' }}
+      className="relative w-full min-h-[calc(100vh-72px)] flex flex-col justify-between overflow-hidden bg-transparent select-none"
     >
       <div className="relative flex-1 w-full max-w-[1680px] mx-auto px-4 sm:px-10 pt-5 pb-4 sm:pt-7 sm:pb-6 flex flex-col justify-between">
         {/* Main Animated Visual Stage (text-free editorial jewel showcase) */}

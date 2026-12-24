@@ -3,6 +3,7 @@ import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
 import OpeningShowcase from './OpeningShowcase';
 import { resolveImageUrl } from '../services/api';
+import filterShowcaseJewels from '../assets/filter-showcase-jewels.png';
 
 export default function JewelleryCollectionHome({
   pieces = [],
@@ -260,8 +261,41 @@ export default function JewelleryCollectionHome({
       </div>
 
       {/* Navy-Blue & Gold Filter Panel */}
-      <div className="rounded-2xl bg-[#091933] border border-[#1E3B6E] shadow-[0_14px_34px_rgba(9,25,51,0.16)] p-4 sm:p-5 mb-7 text-white">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="relative overflow-hidden rounded-2xl bg-[#091933] border border-[#1E3B6E] shadow-[0_14px_34px_rgba(9,25,51,0.16)] p-4 sm:p-5 sm:min-h-[168px] mb-7 text-white">
+        {/* Full-bar transparent jewellery showcase seamlessly blended across the entire navy bar */}
+        <div
+          aria-hidden="true"
+          data-testid="filter-panel-jewels-blend"
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+        >
+          <img
+            src={filterShowcaseJewels}
+            alt=""
+            draggable={false}
+            className="w-full h-full object-cover object-[54%_48%] select-none"
+            style={{
+              opacity: 0.9,
+              filter:
+                'brightness(0.95) contrast(1.10) saturate(1.06) drop-shadow(0 6px 14px rgba(3,9,22,0.55))',
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(90deg, rgba(9,25,51,0.86) 0%, rgba(9,25,51,0.68) 32%, rgba(9,25,51,0.28) 64%, rgba(9,25,51,0.22) 100%)',
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(9,25,51,0.34) 0%, rgba(9,25,51,0.06) 50%, rgba(9,25,51,0.42) 100%)',
+            }}
+          />
+        </div>
+
+        <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
           <CategoryFilter
             selectedAudience={selectedAudience}
             selectedSubcategory={selectedSubcategory}
@@ -279,7 +313,7 @@ export default function JewelleryCollectionHome({
             <button
               type="button"
               onClick={onResetFilters}
-              className="rounded-full px-3.5 py-1.5 text-xs font-medium text-gold-300 hover:text-gold-200 bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 transition shrink-0"
+              className="rounded-full px-3.5 py-1.5 text-xs font-medium text-gold-300 hover:text-gold-200 bg-[#091933]/80 hover:bg-[#091933] backdrop-blur-sm border border-gold-300/25 transition shrink-0"
             >
               Clear Filters
             </button>

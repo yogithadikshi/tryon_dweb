@@ -3057,6 +3057,8 @@ test('App mounts corner ParticleRays canvas overlay safely on white page backgro
   expect(cornerRays).toBeInTheDocument();
   expect(cornerRays.className).toContain('pointer-events-none');
   expect(cornerRays.querySelector('canvas')).toBeTruthy();
+  expect(screen.getByLabelText('DIKSHI Editorial Opening Showcase').className).toContain('bg-transparent');
+  expect(screen.getByTestId('filter-panel-jewels-blend')).toBeInTheDocument();
 });
 
 test('Gents chain supports left/right head turn jaw occlusion and darker per-metal filter shades', async () => {

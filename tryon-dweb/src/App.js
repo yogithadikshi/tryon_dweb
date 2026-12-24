@@ -305,7 +305,7 @@ export default function App() {
         >
           <ParticleRays
             color="#0D2754"
-            particleColor="#1E52B5"
+            particleColor="#DFB339"
             angle={0}
             spread={1}
             particleCount={28000}
