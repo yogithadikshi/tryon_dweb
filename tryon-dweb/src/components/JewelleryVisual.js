@@ -43,6 +43,7 @@ export default function JewelleryVisual({
   const [tikkaParts, setTikkaParts] = useState(null);
   const [isSplittingTikka, setIsSplittingTikka] = useState(false);
   const [drapeParts, setDrapeParts] = useState(null);
+  const [isPreparingDrape, setIsPreparingDrape] = useState(false);
   const [nosePinParts, setNosePinParts] = useState(null);
   const [isPreparingNosePin, setIsPreparingNosePin] = useState(false);
   const [trimmedUrl, setTrimmedUrl] = useState(null);
@@ -105,12 +106,17 @@ export default function JewelleryVisual({
     setDrapeParts(null);
 
     if (!drapeNecklace || !activeUrl) {
+      setIsPreparingDrape(false);
       return undefined;
     }
 
+    setIsPreparingDrape(true);
     drapeNecklaceImage(activeUrl).then((parts) => {
-      if (!cancelled && parts) {
-        setDrapeParts(parts);
+      if (!cancelled) {
+        if (parts) {
+          setDrapeParts(parts);
+        }
+        setIsPreparingDrape(false);
       }
     });
 
@@ -194,6 +200,16 @@ export default function JewelleryVisual({
       };
     }
 
+    if (drapeNecklace) {
+      const b = ambientLight?.brightness ?? 0.9;
+      const s = Math.min(0.9, (ambientLight?.saturate ?? 0.92) * 0.92);
+      return {
+        filter: `brightness(${b.toFixed(2)}) contrast(0.95) saturate(${s.toFixed(
+          2
+        )}) blur(0.25px) drop-shadow(0px 1.2px 1.8px rgba(20,10,3,0.42))`,
+      };
+    }
+
     const base = enhanceClarity
       ? {
           filter: 'brightness(1.16) contrast(1.13) saturate(1.15)',
@@ -215,9 +231,9 @@ export default function JewelleryVisual({
       transformOrigin: '50% 9%',
       transform: `${studScale}translateY(${shiftPct.toFixed(1)}%)`,
     };
-  }, [enhanceClarity, foldMaangTikka, ambientLight, singleEarring, activeEarringMeta]);
+  }, [enhanceClarity, foldMaangTikka, drapeNecklace, ambientLight, singleEarring, activeEarringMeta]);
 
-  if ((singleEarring && isSplitting) || (foldMaangTikka && isSplittingTikka) || (fitNosePin && isPreparingNosePin)) {
+  if ((singleEarring && isSplitting) || (foldMaangTikka && isSplittingTikka) || (drapeNecklace && isPreparingDrape) || (fitNosePin && isPreparingNosePin)) {
     return <span className={`${className} inline-block pointer-events-none select-none`} aria-hidden="true" />;
   }
 
@@ -289,17 +305,19 @@ export default function JewelleryVisual({
   }
 
   if (drapeNecklace && drapeParts?.url) {
-    const openingFitScale = Math.min(
-      1.12,
-      Math.max(0.95, 0.74 / Math.max(0.42, drapeParts.innerOpeningRatio || 0.62))
-    );
-    const widthPct = Math.round(openingFitScale * 100);
     const aspect =
       drapeParts.aspect ||
       drapeParts.width / Math.max(1, drapeParts.height) ||
       1;
-    // Keep upper collar tips anchored uniformly onto left/right neck curves regardless of pendant drop height
-    const targetTopAnchor = Math.min(0.54, Math.max(0.22, 0.42 * aspect));
+    const isChainLoop = Boolean(drapeParts.isClosedChain) || aspect < 0.98;
+    const openingFitScale = isChainLoop
+      ? Math.min(0.88, Math.max(0.76, 0.62 / Math.max(0.62, drapeParts.innerOpeningRatio || 0.74)))
+      : Math.min(1.12, Math.max(0.95, 0.74 / Math.max(0.42, drapeParts.innerOpeningRatio || 0.62)));
+    const widthPct = Math.round(openingFitScale * 100);
+    // Keep upper chain arms hugging neck sides naturally while letting long loops drape proportionally over top
+    const targetTopAnchor = isChainLoop
+      ? Math.min(0.42, Math.max(0.35, 0.38 * aspect))
+      : Math.min(0.54, Math.max(0.22, 0.42 * aspect));
     const verticalLiftPct = (0.42 - targetTopAnchor) * 100;
     return (
       <div className={`${className} flex items-start justify-center overflow-visible select-none`}>

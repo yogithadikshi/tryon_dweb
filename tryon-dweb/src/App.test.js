@@ -18,7 +18,7 @@ import { productsApi } from './services/api';
 import * as earringImageService from './services/earringImageService';
 import * as maangTikkaService from './services/maangTikkaService';
 import * as mediapipeTryOn from './services/mediapipeTryOn';
-import { analyzeNecklaceGeometry } from './services/necklaceDrapeService';
+import { analyzeNecklaceGeometry, unwrapAndMapChainToU } from './services/necklaceDrapeService';
 import { classifyNosePinShape, detectNoseStudFrontBounds } from './services/nosePinService';
 import {
   analyzeRingProductAsset,
@@ -1480,6 +1480,20 @@ test('analyzeNecklaceGeometry measures inner collar U-opening and collar level a
   expect(loopGeo.hasTopCenterClasp).toBe(true);
   expect(loopGeo.frontCropStartY).toBeGreaterThanOrEqual(38);
 
+  // Tall closed chains (e.g. GGC001) retain upper neck-wrapping chain arms (~24% top clasp trim only)
+  const tallChainH = 240;
+  const tallChainW = 72;
+  const tallChainRows = Array.from({ length: tallChainH }, (_, y) => {
+    if (y < 24) return { rMin: 24, rMax: 48, gapWidth: 6 };
+    if (y < 210) return { rMin: 12, rMax: 60, gapWidth: 34 };
+    return { rMin: 16, rMax: 56, gapWidth: 0 };
+  });
+  const tallChainFg = Array.from({ length: tallChainH }, () => 12);
+  const tallGeo = analyzeNecklaceGeometry(tallChainRows, tallChainW, tallChainH, 24, tallChainFg);
+  expect(tallGeo.hasTopCenterClasp).toBe(true);
+  expect(tallGeo.frontCropStartY).toBeGreaterThanOrEqual(45);
+  expect(tallGeo.frontCropStartY).toBeLessThanOrEqual(70);
+
   // Asymmetric single-tip open U-collar (one end slightly taller at left corner) must NOT crop
   const asymRows = Array.from({ length: height }, (_, y) => {
     if (y < 12) return { rMin: 6, rMax: 18, gapWidth: 0 };
@@ -1491,6 +1505,93 @@ test('analyzeNecklaceGeometry measures inner collar U-opening and collar level a
   expect(asymGeo.hasTopCenterClasp).toBe(false);
   expect(asymGeo.hasRearWireExtender).toBe(false);
   expect(asymGeo.frontCropStartY).toBe(0);
+});
+
+test('unwrapAndMapChainToU normalizes diagonal, circular, and asymmetric loops into a symmetric U-shape', () => {
+  // Construct a diagonal ellipse loop tilted 35 deg (like RGC001 / DGC001)
+  const w = 220;
+  const h = 220;
+  const data = new Uint8ClampedArray(w * h * 4);
+  const cx = w / 2;
+  const cy = h / 2;
+  const angle = (35 * Math.PI) / 180;
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const rx = dx * cosA + dy * sinA;
+      const ry = -dx * sinA + dy * cosA;
+      const dist = Math.hypot(rx / 72, ry / 44);
+      if (dist >= 0.84 && dist <= 1.16) {
+        const idx = (y * w + x) * 4;
+        data[idx] = 212;
+        data[idx + 1] = 175;
+        data[idx + 2] = 55;
+        data[idx + 3] = 255;
+      }
+    }
+  }
+
+  // Mock 2D canvas context in jsdom so createImageData / putImageData / getImageData operate on real pixel buffers
+  const canvasBuffers = new WeakMap();
+  const ctxSpy = jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function () {
+    const canvas = this;
+    return {
+      createImageData: (cw, ch) => ({
+        width: cw,
+        height: ch,
+        data: new Uint8ClampedArray(cw * ch * 4),
+      }),
+      putImageData: (imgData) => {
+        canvasBuffers.set(canvas, imgData);
+      },
+      save: () => {},
+      restore: () => {},
+      drawImage: (src) => {
+        const srcData = canvasBuffers.get(src);
+        if (srcData) canvasBuffers.set(canvas, srcData);
+      },
+      getImageData: () => canvasBuffers.get(canvas) || {
+        width: canvas.width,
+        height: canvas.height,
+        data: new Uint8ClampedArray(canvas.width * canvas.height * 4),
+      },
+    };
+  });
+
+  try {
+    const mapped = unwrapAndMapChainToU(data, w, h, 20, 20, 180, 180, false);
+    expect(mapped).not.toBeNull();
+    expect(mapped.isClosedChain).toBe(true);
+    expect(mapped.width).toBe(340);
+    expect(mapped.height).toBe(290);
+
+    // Verify the output canvas has symmetric non-empty left/right arms and an open top center
+    const outCtx = mapped.canvas.getContext('2d');
+    const outData = outCtx.getImageData(0, 0, mapped.width, mapped.height).data;
+    let leftCount = 0;
+    let rightCount = 0;
+    let topCenterCount = 0;
+    for (let y = 0; y < mapped.height; y++) {
+      for (let x = 0; x < mapped.width; x++) {
+        if (outData[(y * mapped.width + x) * 4 + 3] > 20) {
+          if (x < mapped.width * 0.48) leftCount++;
+          else if (x > mapped.width * 0.52) rightCount++;
+          if (y < mapped.height * 0.3 && Math.abs(x - mapped.width / 2) < 25) topCenterCount++;
+        }
+      }
+    }
+    expect(leftCount).toBeGreaterThan(200);
+    expect(rightCount).toBeGreaterThan(200);
+    expect(topCenterCount).toBe(0);
+
+    // Necklaces with a rear wire extender must be bypassed
+    expect(unwrapAndMapChainToU(data, w, h, 20, 20, 180, 180, true)).toBeNull();
+  } finally {
+    ctxSpy.mockRestore();
+  }
 });
 
 test('classifyNosePinShape separates horizontal nose hoops from solid studs', () => {
@@ -2823,4 +2924,71 @@ test('levelBraceletArcStrip orients vertical bracelets horizontally and preserve
   expect(leveled.height).toBeGreaterThanOrEqual(52);
 
   spy.mockRestore();
+});
+
+test('TryOnStudio falls back across camera constraints, plays video, and offers Retry Camera when blocked', async () => {
+  const stopTrack = jest.fn();
+  const fakeStream = { getTracks: () => [{ stop: stopTrack }] };
+  const playMock = jest.fn().mockResolvedValue(undefined);
+  const protoPlay = jest.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(playMock);
+
+  let attempt = 0;
+  const getUserMediaMock = jest.fn().mockImplementation(async (constraints) => {
+    attempt++;
+    if (attempt < 3) {
+      const err = new Error('Overconstrained');
+      err.name = 'OverconstrainedError';
+      throw err;
+    }
+    expect(constraints).toEqual({ video: true });
+    return fakeStream;
+  });
+
+  const origMediaDevices = navigator.mediaDevices;
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia: getUserMediaMock },
+  });
+
+  render(
+    <TryOnStudio
+      mode="camera"
+      pieces={[]}
+      audienceOptions={[{ id: 'all', label: 'All' }]}
+      subcategoriesByAudience={{ all: ['All'] }}
+      metalOptions={['All']}
+      selectedAudience="all"
+      selectedSubcategory="All"
+      selectedMetal="All"
+      selectedPiece={null}
+      onSelectAudience={jest.fn()}
+      onSelectSubcategory={jest.fn()}
+      onSelectMetal={jest.fn()}
+      onResetFilters={jest.fn()}
+      onSelectPiece={jest.fn()}
+      onRequestUpload={jest.fn()}
+      onClose={jest.fn()}
+    />
+  );
+
+  await waitFor(() => {
+    expect(getUserMediaMock).toHaveBeenCalledTimes(3);
+  });
+
+  const videoEl = document.querySelector('video');
+  expect(videoEl).toBeTruthy();
+  expect(playMock).toHaveBeenCalled();
+  Object.defineProperty(videoEl, 'videoWidth', { configurable: true, value: 1280 });
+  Object.defineProperty(videoEl, 'videoHeight', { configurable: true, value: 720 });
+  fireEvent(videoEl, new Event('loadeddata'));
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /Capture Snapshot/i })).toBeInTheDocument();
+  });
+
+  protoPlay.mockRestore();
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: origMediaDevices,
+  });
 });
