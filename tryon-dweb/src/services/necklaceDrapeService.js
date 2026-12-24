@@ -320,17 +320,19 @@ export function unwrapAndMapChainToU(
   const cx = minX + trimW * 0.5;
   const cy = minY + trimH * 0.5;
   const minDim = Math.min(trimW, trimH);
-  const maxR = Math.hypot(trimW, trimH) * 0.58;
+  const rxHalf = Math.max(8, trimW * 0.5);
+  const ryHalf = Math.max(8, trimH * 0.5);
 
-  // Verify central region is hollow (loop chain vs solid center pendant/bib)
-  const holeCheckR = Math.max(4, minDim * 0.18);
+  // Verify central region is hollow (handles circular, wide oval, and tall skinny loops like GGC001)
   let checkedCenter = 0;
   let emptyCenter = 0;
-  for (let y = Math.floor(cy - holeCheckR); y <= Math.ceil(cy + holeCheckR); y += 2) {
+  const holeRx = Math.max(4, trimW * 0.16);
+  const holeRy = Math.max(4, trimH * 0.16);
+  for (let y = Math.floor(cy - holeRy); y <= Math.ceil(cy + holeRy); y += 2) {
     if (y < 0 || y >= h) continue;
-    for (let x = Math.floor(cx - holeCheckR); x <= Math.ceil(cx + holeCheckR); x += 2) {
+    for (let x = Math.floor(cx - holeRx); x <= Math.ceil(cx + holeRx); x += 2) {
       if (x < 0 || x >= w) continue;
-      if (Math.hypot(x - cx, y - cy) <= holeCheckR) {
+      if (Math.hypot((x - cx) / holeRx, (y - cy) / holeRy) <= 1) {
         checkedCenter++;
         if (data[(y * w + x) * 4 + 3] <= 28) emptyCenter++;
       }
@@ -340,14 +342,15 @@ export function unwrapAndMapChainToU(
     return null;
   }
 
-  // Trace loop radially in 180 bins
+  // Trace loop radially in elliptical coordinates across 180 bins so tall vertical chains & ovals sample cleanly
   const angleBins = 180;
   const bins = new Array(angleBins).fill(null);
-  const spans = [];
+  let validBins = 0;
   let maxGapRun = 0;
   let maxGapBin = -1;
   let curRun = 0;
   let curStart = 0;
+  const raySteps = Math.max(36, Math.round(Math.max(rxHalf, ryHalf) * 1.3));
 
   for (let b = 0; b < angleBins; b++) {
     const theta = (b / angleBins) * Math.PI * 2;
@@ -355,30 +358,33 @@ export function unwrapAndMapChainToU(
     const sinT = Math.sin(theta);
     let rIn = -1;
     let rOut = -1;
-    const rStart = Math.max(2, Math.floor(minDim * 0.12));
-    for (let r = rStart; r <= maxR; r++) {
-      const sx = Math.round(cx + cosT * r);
-      const sy = Math.round(cy + sinT * r);
+    for (let s = 1; s <= raySteps; s++) {
+      const uR = 0.18 + (s / raySteps) * 1.05;
+      const sx = Math.round(cx + cosT * rxHalf * uR);
+      const sy = Math.round(cy + sinT * ryHalf * uR);
       if (sx < minX || sx >= minX + trimW || sy < minY || sy >= minY + trimH) continue;
       if (data[(sy * w + sx) * 4 + 3] > 28) {
-        if (rIn === -1) rIn = r;
-        rOut = r;
+        if (rIn === -1) rIn = s;
+        rOut = s;
       }
     }
     if (rIn !== -1 && rOut >= rIn) {
-      const midR = (rIn + rOut) * 0.5;
-      const span = rOut - rIn + 1;
+      const midU = 0.18 + (((rIn + rOut) * 0.5) / raySteps) * 1.05;
+      const px = cx + cosT * rxHalf * midU;
+      const py = cy + sinT * ryHalf * midU;
+      const xIn = cx + cosT * rxHalf * (0.18 + (rIn / raySteps) * 1.05);
+      const yIn = cy + sinT * ryHalf * (0.18 + (rIn / raySteps) * 1.05);
+      const xOut = cx + cosT * rxHalf * (0.18 + (rOut / raySteps) * 1.05);
+      const yOut = cy + sinT * ryHalf * (0.18 + (rOut / raySteps) * 1.05);
       bins[b] = {
         theta,
         cosT,
         sinT,
-        x: cx + cosT * midR,
-        y: cy + sinT * midR,
-        rIn,
-        rOut,
-        span,
+        x: px,
+        y: py,
+        span: Math.hypot(xOut - xIn, yOut - yIn) + 1,
       };
-      spans.push(span);
+      validBins++;
       curRun = 0;
     } else {
       if (curRun === 0) curStart = b;
@@ -391,19 +397,13 @@ export function unwrapAndMapChainToU(
   }
 
   // Must wrap at least 72% around the centroid (excludes wide open U necklaces with no top arch)
-  if (spans.length < angleBins * 0.72) {
+  if (validBins < angleBins * 0.72) {
     return null;
   }
 
-  const sortedSpans = [...spans].sort((a, b) => a - b);
-  const medianSpan = sortedSpans[Math.floor(sortedSpans.length * 0.5)] || 8;
-  const p95Span = sortedSpans[Math.floor(sortedSpans.length * 0.95)] || medianSpan;
-  // Exclude heavy focal pendant collars whose bottom pendant is vastly thicker than upper strap
-  if (p95Span > medianSpan * 2.8) {
-    return null;
-  }
-
-  // Estimate perpendicular normal & thickness for each foreground bin
+  // Estimate perpendicular normal & measure true cross-sectional chain thickness
+  const maxProbe = Math.max(24, Math.min(80, Math.round(minDim * 0.32)));
+  const perpSpans = [];
   for (let b = 0; b < angleBins; b++) {
     const cur = bins[b];
     if (!cur) continue;
@@ -420,7 +420,6 @@ export function unwrapAndMapChainToU(
     const tx = next && prev ? next.x - prev.x : -cur.sinT;
     const ty = next && prev ? next.y - prev.y : cur.cosT;
     const tLen = Math.hypot(tx, ty) || 1;
-    // Outward normal perpendicular to chain curve
     let nx = ty / tLen;
     let ny = -tx / tLen;
     if (nx * cur.cosT + ny * cur.sinT < 0) {
@@ -429,12 +428,46 @@ export function unwrapAndMapChainToU(
     }
     cur.nx = nx;
     cur.ny = ny;
-    const cosOblique = Math.max(0.35, Math.abs(nx * cur.cosT + ny * cur.sinT));
-    cur.perpThick = cur.span * cosOblique;
+
+    // Probe perpendicular thickness directly across foreground pixels at (cur.x, cur.y)
+    let negD = 0;
+    let posD = 0;
+    let gap = 0;
+    for (let d = 1; d <= maxProbe; d++) {
+      const px = Math.round(cur.x + nx * d);
+      const py = Math.round(cur.y + ny * d);
+      if (px >= 0 && px < w && py >= 0 && py < h && data[(py * w + px) * 4 + 3] > 28) {
+        posD = d;
+        gap = 0;
+      } else {
+        gap++;
+        if (gap >= 3) break;
+      }
+    }
+    gap = 0;
+    for (let d = 1; d <= maxProbe; d++) {
+      const px = Math.round(cur.x - nx * d);
+      const py = Math.round(cur.y - ny * d);
+      if (px >= 0 && px < w && py >= 0 && py < h && data[(py * w + px) * 4 + 3] > 28) {
+        negD = d;
+        gap = 0;
+      } else {
+        gap++;
+        if (gap >= 3) break;
+      }
+    }
+    cur.perpThick = Math.max(2, posD + negD + 1);
+    perpSpans.push(cur.perpThick);
   }
 
-  const perpList = bins.filter(Boolean).map((p) => p.perpThick).sort((a, b) => a - b);
-  const medianPerpThick = perpList[Math.floor(perpList.length * 0.5)] || medianSpan;
+  const sortedPerp = [...perpSpans].sort((a, b) => a - b);
+  const medianPerpThick = sortedPerp[Math.floor(sortedPerp.length * 0.5)] || 8;
+  const p90PerpThick = sortedPerp[Math.floor(sortedPerp.length * 0.9)] || medianPerpThick;
+  const medianSpan = medianPerpThick;
+  // Exclude heavy focal pendant collars whose bottom pendant is vastly thicker than upper strap
+  if (p90PerpThick > medianPerpThick * 3.4) {
+    return null;
+  }
 
   // Choose seam (hidden behind neck): open clasp gap, oversized box clasp, or topmost point
   let seamBin = 0;
@@ -503,18 +536,126 @@ export function unwrapAndMapChainToU(
     return sampleBilinear(data, w, h, px + (nx / nLen) * offset, py + (ny / nLen) * offset);
   };
 
-  // Canonical symmetrical neck-hugging "U" canvas
-  const outW = 340;
-  const outH = 290;
-  const targetHalfThick = clamp((medianPerpThick / Math.max(60, minDim)) * 135, 6.2, 11.5);
+  // Detect & heal isolated dark-shadow/reflection spots along a repeating chain pattern (e.g. RGC001)
+  const arcSpan = Math.max(1e-4, uEnd - uStart);
+  const segBins = 72;
+  const segLuma = new Float32Array(segBins);
+  const validLumas = [];
+  for (let i = 0; i < segBins; i++) {
+    const u = uStart + ((i + 0.5) / segBins) * arcSpan;
+    let sumL = 0;
+    let cnt = 0;
+    for (const vOff of [0.34, 0.42, 0.5, 0.58, 0.66]) {
+      const [r, g, b, a] = sampleChainAt(u, vOff);
+      if (a > 40) {
+        sumL += 0.299 * r + 0.587 * g + 0.114 * b;
+        cnt++;
+      }
+    }
+    const avg = cnt > 0 ? sumL / cnt : 0;
+    segLuma[i] = avg;
+    if (cnt > 0) validLumas.push(avg);
+  }
+  const sortedSegLuma = [...validLumas].sort((a, b) => a - b);
+  const medianSegLuma = sortedSegLuma[Math.floor(sortedSegLuma.length * 0.5)] || 0;
+  const darkPatches = [];
+  if (medianSegLuma > 35) {
+    const darkThresh = medianSegLuma * 0.72;
+    let runStart = -1;
+    for (let i = 0; i <= segBins; i++) {
+      const isDark = i < segBins && segLuma[i] > 0 && segLuma[i] < darkThresh;
+      if (isDark && runStart === -1) {
+        runStart = i;
+      } else if (!isDark && runStart !== -1) {
+        const runLen = i - runStart;
+        if (runLen >= 1 && runLen <= 16) {
+          const u0 = uStart + (Math.max(0, runStart - 1) / segBins) * arcSpan;
+          const u1 = uStart + (Math.min(segBins, i + 1) / segBins) * arcSpan;
+          const uMid = (u0 + u1) * 0.5;
+          let bestSrcCenter = -1;
+          let bestScore = Infinity;
+          // Evaluate matching nearby periodic repeats completely outside the dark anomaly
+          const minDonorSep = Math.max(0.08, u1 - u0 + 0.05);
+          for (let j = 2; j < segBins - 2; j++) {
+            const uCand = uStart + ((j + 0.5) / segBins) * arcSpan;
+            if (Math.abs(uCand - uMid) < minDonorSep) continue;
+            if (segLuma[j] < medianSegLuma * 0.88) continue;
+            const halfW = (u1 - u0) * 0.5;
+            const lCand = sampleChainAt(uCand - halfW - 0.018, 0.5);
+            const rCand = sampleChainAt(uCand + halfW + 0.018, 0.5);
+            const lRef = sampleChainAt(u0 - 0.018, 0.5);
+            const rRef = sampleChainAt(u1 + 0.018, 0.5);
+            const diff =
+              Math.hypot(lCand[0] - lRef[0], lCand[1] - lRef[1], lCand[2] - lRef[2]) +
+              Math.hypot(rCand[0] - rRef[0], rCand[1] - rRef[1], rCand[2] - rRef[2]) +
+              Math.abs(uCand - uMid) * 80;
+            if (diff < bestScore) {
+              bestScore = diff;
+              bestSrcCenter = uCand;
+            }
+          }
+          if (bestSrcCenter !== -1) {
+            darkPatches.push({ u0, u1, uMid, srcCenter: bestSrcCenter });
+          }
+        }
+        runStart = -1;
+      }
+    }
+  }
 
-  const splineN = 420;
+  // Also keep single brightest overall segment index as ultimate clean donor fallback
+  let globalBrightU = (uStart + uEnd) * 0.5;
+  let globalBestLuma = -1;
+  for (let i = 2; i < segBins - 2; i++) {
+    if (segLuma[i] > globalBestLuma) {
+      globalBestLuma = segLuma[i];
+      globalBrightU = uStart + ((i + 0.5) / segBins) * arcSpan;
+    }
+  }
+
+  const sampleCleanChainAt = (uNorm, vNorm) => {
+    const base = sampleChainAt(uNorm, vNorm);
+    const baseLuma = 0.299 * base[0] + 0.587 * base[1] + 0.114 * base[2];
+    const inDarkPatch = darkPatches.find(
+      (p) => uNorm >= p.u0 - 0.026 && uNorm <= p.u1 + 0.026
+    );
+    if (!inDarkPatch && !(medianSegLuma > 35 && base[3] > 60 && baseLuma < medianSegLuma * 0.42)) {
+      return base;
+    }
+    const p = inDarkPatch;
+    if (baseLuma < medianSegLuma * 0.78 || (p && uNorm >= p.u0 && uNorm <= p.u1)) {
+      const donorU = p ? clamp(p.srcCenter + (uNorm - p.uMid), uStart, uEnd) : globalBrightU;
+      const sampleDonorClean = (uPos) => {
+        for (const vTry of [vNorm, 0.5 + (vNorm - 0.5) * 0.55, 0.5]) {
+          const d = sampleChainAt(uPos, vTry);
+          const dl = 0.299 * d[0] + 0.587 * d[1] + 0.114 * d[2];
+          if (d[3] > 20 && dl >= medianSegLuma * 0.65) return d;
+        }
+        return null;
+      };
+      const donor =
+        sampleDonorClean(donorU) ||
+        sampleDonorClean(p ? p.srcCenter : globalBrightU) ||
+        sampleDonorClean(globalBrightU);
+      if (donor) {
+        return [donor[0], donor[1], donor[2], Math.max(base[3], donor[3])];
+      }
+    }
+    return base;
+  };
+
+  // Canonical symmetrical neck-hugging "U" canvas reaching both left & right neck curves cleanly
+  const outW = 380;
+  const outH = 285;
+  const targetHalfThick = clamp((medianPerpThick / Math.max(60, minDim)) * 124, 5.5, 9.6);
+
+  const splineN = 440;
   const spline = new Array(splineN);
   for (let i = 0; i < splineN; i++) {
     const t = i / (splineN - 1);
     spline[i] = {
       t,
-      x: outW * (0.5 + 0.36 * Math.sin((t - 0.5) * Math.PI * 0.92)),
+      x: outW * (0.5 + 0.44 * Math.sin((t - 0.5) * Math.PI * 0.96)),
       y: outH * (0.04 + 0.86 * Math.pow(Math.sin(t * Math.PI), 0.72)),
     };
   }
@@ -574,14 +715,14 @@ export function unwrapAndMapChainToU(
       const vNorm = 0.5 + signedDist / (targetHalfThick * 2.1);
       const tSrc = reverseOrder ? 1 - pt.t : pt.t;
       const uNorm = uStart + tSrc * (uEnd - uStart);
-      const [r, g, b, a] = sampleChainAt(uNorm, vNorm);
+      const [r, g, b, a] = sampleCleanChainAt(uNorm, vNorm);
       if (a < 2) continue;
 
-      // Softly feather & shade both top ends so U arms tuck cleanly behind neck sides
+      // Softly feather & shade both top ends so U arms tuck smoothly into both left & right neck curves
       const endProx = Math.min(pt.t, 1 - pt.t);
-      const tipRamp = 1 - smoothstep(0.0, 0.09, endProx);
-      const alphaMult = clamp(1 - tipRamp * 0.94, 0, 1);
-      const shadeMult = clamp(1 - tipRamp * 0.25, 0.75, 1);
+      const tipRamp = 1 - smoothstep(0.0, 0.065, endProx);
+      const alphaMult = clamp(1 - tipRamp * 0.82, 0, 1);
+      const shadeMult = clamp(1 - tipRamp * 0.22, 0.78, 1);
 
       const off = (dy * outW + dx) * 4;
       oData[off] = Math.round(clamp(r * shadeMult, 0, 255));
@@ -599,11 +740,11 @@ export function unwrapAndMapChainToU(
   if (!fctx) return null;
 
   fctx.save();
-  fctx.globalAlpha = 0.34;
-  fctx.shadowColor = 'rgba(20, 10, 3, 0.78)';
-  fctx.shadowBlur = 5;
+  fctx.globalAlpha = 0.24;
+  fctx.shadowColor = 'rgba(18, 10, 4, 0.58)';
+  fctx.shadowBlur = 3;
   fctx.shadowOffsetX = 0;
-  fctx.shadowOffsetY = 3;
+  fctx.shadowOffsetY = 2;
   fctx.drawImage(drapeCanvas, 0, 0);
   fctx.restore();
   fctx.drawImage(drapeCanvas, 0, 0);
@@ -613,7 +754,7 @@ export function unwrapAndMapChainToU(
     width: outW,
     height: outH,
     aspect: outW / outH,
-    innerOpeningRatio: 0.72,
+    innerOpeningRatio: 0.86,
     collarYRatio: 0.24,
     isClosedChain: true,
   };
@@ -632,7 +773,7 @@ export function drapeNecklaceImage(imageUrl) {
   if (!imageUrl || typeof document === 'undefined') {
     return Promise.resolve(null);
   }
-  const cacheKey = `drape-v6|${imageUrl}`;
+  const cacheKey = `drape-v8|${imageUrl}`;
   if (drapeCache.has(cacheKey)) {
     return drapeCache.get(cacheKey);
   }

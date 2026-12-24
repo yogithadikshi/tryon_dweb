@@ -5,6 +5,7 @@ import LiveStudioMirror from './components/LiveStudioMirror';
 import TryOnStudio from './components/TryOnStudio';
 import CollectionModal from './components/CollectionModal';
 import CatalogAdmin from './components/CatalogAdmin';
+import ParticleRays from './components/ParticleRays';
 import {
   AUDIENCE_CATEGORIES,
   filterJewelleryPieces,
@@ -289,7 +290,42 @@ export default function App() {
       : null;
 
   return (
-    <div className="min-h-screen bg-white text-[#091933]">
+    <div className="relative min-h-screen bg-white text-[#091933] overflow-x-clip">
+      {!mirrorModalMode && activePage !== 'try-on' && (
+        <div
+          aria-hidden="true"
+          data-testid="corner-particle-rays"
+          className="pointer-events-none fixed top-[72px] right-0 z-0 h-[600px] w-[min(100vw,860px)] overflow-hidden"
+          style={{
+            WebkitMaskImage:
+              'radial-gradient(ellipse 88% 90% at 74% 8%, #000 45%, transparent 100%)',
+            maskImage:
+              'radial-gradient(ellipse 88% 90% at 74% 8%, #000 45%, transparent 100%)',
+          }}
+        >
+          <ParticleRays
+            color="#0D2754"
+            particleColor="#1E52B5"
+            angle={0}
+            spread={1}
+            particleCount={28000}
+            sparkle={2.8}
+            rippleStrength={1}
+            intro
+            intensity={1.25}
+            length={1}
+            originX={0.72}
+            rayCount={12}
+            particleSize={1.15}
+            speed={1}
+            hoverRadius={0.18}
+            rippleSpeed={1.55}
+            introDuration={1.6}
+            lightMode
+          />
+        </div>
+      )}
+
       <Header
         activeTab={activeHeaderTab}
         onSelectTab={handleHeaderTabSelect}
@@ -301,7 +337,7 @@ export default function App() {
         }}
       />
 
-      <main>
+      <main className="relative z-10">
         {activePage === 'collection' && (
           <JewelleryCollectionHome
             pieces={filteredPieces}

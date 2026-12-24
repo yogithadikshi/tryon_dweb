@@ -20,6 +20,8 @@ import {
   smoothBraceletPose,
   smoothRingPose,
 } from '../services/mediapipeTryOn';
+import { resolveImageUrl } from '../services/api';
+import { drapeNecklaceImage } from '../services/necklaceDrapeService';
 import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
 import RingTryOnCanvas from './RingTryOnCanvas';
@@ -197,6 +199,39 @@ export default function TryOnStudio({
   const activeImageUrl = activeAdj.activeImageUrl;
   const scaleMultiplier = activeAdj.scaleMultiplier;
   const rotation = activeAdj.rotation;
+
+  // Pre-unwrap all chain/necklace product assets into drapeCache while studio opens
+  // so clicking any chain switches immediately to the U-drape without showing raw studio photos.
+  useEffect(() => {
+    let cancelled = false;
+    const chainUrls = (pieces || [])
+      .filter((p) => getPieceZone(p) === 'necklace')
+      .map(
+        (p) =>
+          p?.primaryImageUrl ||
+          (p?.images || []).map((img) => img?.url || resolveImageUrl(img?.imagePath)).find(Boolean)
+      )
+      .filter(Boolean);
+
+    if (chainUrls.length === 0) return undefined;
+
+    const timer = window.setTimeout(async () => {
+      for (const url of chainUrls) {
+        if (cancelled) break;
+        try {
+          await drapeNecklaceImage(url);
+        } catch {
+          // ignore pre-warm failures
+        }
+      }
+    }, 60);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pieces]);
 
   const getEffectivePiece = (piece) => {
     if (!piece) return null;
@@ -1024,6 +1059,8 @@ export default function TryOnStudio({
           rotation: anchor.rotation + adj.rotation,
           rotateX: anchor.rotateX || 0,
           rotateY: anchor.rotateY || 0,
+          yawOffset: anchor.yawOffset || 0,
+          faceJawContour: anchor.faceJawContour || null,
           opacity: anchor.opacity ?? 1,
           singleEarring: zone === 'earrings',
           foldMaangTikka: zone === 'maang-tikka',
@@ -1361,6 +1398,42 @@ export default function TryOnStudio({
               );
             })()}
 
+            {(() => {
+              const jawContour = activeOverlays.find(
+                (o) => o.drapeNecklace && Array.isArray(o.faceJawContour) && o.faceJawContour.length >= 12
+              )?.faceJawContour;
+              if (!jawContour) return null;
+              return (
+                <svg
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 w-full h-full"
+                  viewBox="0 0 1 1"
+                  preserveAspectRatio="none"
+                  style={{ zIndex: -1 }}
+                >
+                  <defs>
+                    <filter id="jaw-mask-feather">
+                      <feGaussianBlur stdDeviation="0.005" />
+                    </filter>
+                    <mask
+                      id="face-neck-occlusion-mask"
+                      maskUnits="objectBoundingBox"
+                      maskContentUnits="objectBoundingBox"
+                    >
+                      <rect x="0" y="0" width="1" height="1" fill="white" />
+                      <polygon
+                        points={jawContour
+                          .map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`)
+                          .join(' ')}
+                        fill="black"
+                        filter="url(#jaw-mask-feather)"
+                      />
+                    </mask>
+                  </defs>
+                </svg>
+              );
+            })()}
+
             {activeOverlays.map((ov) => {
               // Compensate scale for larger crisp high-res overlay containers so browsers downsample sharply instead of blurring up
               const hiResScale = ov.singleEarring
@@ -1374,9 +1447,27 @@ export default function TryOnStudio({
                 : ov.scale * 0.85;
               const rx = ov.rotateX || 0;
               const ry = ov.rotateY || 0;
-              return (
+              const yawVal = ov.yawOffset || 0;
+              const turnStrength =
+                ov.drapeNecklace && Math.abs(yawVal) > 0.17
+                  ? Math.min(1, (Math.abs(yawVal) - 0.17) / 0.24)
+                  : 0;
+              const turnMaskGradient =
+                turnStrength > 0.02
+                  ? yawVal > 0
+                    ? `linear-gradient(to right, #000 0%, #000 ${(
+                        92 -
+                        turnStrength * 36
+                      ).toFixed(1)}%, transparent ${(100 - turnStrength * 14).toFixed(1)}%)`
+                    : `linear-gradient(to left, #000 0%, #000 ${(
+                        92 -
+                        turnStrength * 36
+                      ).toFixed(1)}%, transparent ${(100 - turnStrength * 14).toFixed(1)}%)`
+                  : undefined;
+
+              const overlayNode = (
                 <div
-                  key={ov.key}
+                  key={ov.drapeNecklace ? `${ov.key}-inner` : ov.key}
                   role="presentation"
                   onPointerDown={(e) => {
                     e.preventDefault();
@@ -1393,6 +1484,8 @@ export default function TryOnStudio({
                     zIndex: ov.isFocused ? 20 : 12,
                     transition: 'opacity 100ms ease',
                     willChange: 'transform',
+                    WebkitMaskImage: turnMaskGradient,
+                    maskImage: turnMaskGradient,
                     transformOrigin: ov.singleEarring
                       ? '50% 9%'
                       : ov.foldMaangTikka
@@ -1418,7 +1511,7 @@ export default function TryOnStudio({
                         : 'translate(-50%, -50%)'
                     } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
                   }}
-                  className={`absolute cursor-grab active:cursor-grabbing ${
+                  className={`pointer-events-auto absolute cursor-grab active:cursor-grabbing ${
                     ov.drapeNecklace
                       ? 'drop-shadow-[0_2px_3px_rgba(24,12,2,0.45)]'
                       : ov.fitNosePin || ov.foldMaangTikka
@@ -1462,6 +1555,23 @@ export default function TryOnStudio({
                   />
                 </div>
               );
+
+              if (ov.drapeNecklace && Array.isArray(ov.faceJawContour) && ov.faceJawContour.length >= 12) {
+                return (
+                  <div
+                    key={ov.key}
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      zIndex: ov.isFocused ? 20 : 12,
+                      WebkitMask: 'url(#face-neck-occlusion-mask)',
+                      mask: 'url(#face-neck-occlusion-mask)',
+                    }}
+                  >
+                    {overlayNode}
+                  </div>
+                );
+              }
+              return overlayNode;
             })}
 
             {/* Top Overlay Badges */}

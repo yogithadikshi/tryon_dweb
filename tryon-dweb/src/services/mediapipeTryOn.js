@@ -880,6 +880,49 @@ function isPoseLandmarkVisible(pt) {
   );
 }
 
+// FaceMesh outer perimeter landmarks used to occlude necklaces strictly below the chin & jawline
+const FACE_JAW_MASK_INDICES = [
+  234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397, 288,
+  361, 323, 454, 356, 389, 251, 284, 332, 297, 338, 10, 109, 67, 103, 54, 21, 162, 127,
+];
+
+/**
+ * Builds normalized (0..1) face & jawline perimeter points for SVG occlusion masking so
+ * necklaces/chains never overlap the wearer's chin, cheeks, or face at any angle.
+ */
+export function buildFaceJawContour(
+  faceLandmarks,
+  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+) {
+  if (!faceLandmarks || faceLandmarks.length < 455) return null;
+  const safeBoxW = Math.max(1, boxW || 1280);
+  const safeBoxH = Math.max(1, boxH || 720);
+  const pts = [];
+  let sumX = 0;
+  let sumY = 0;
+  for (const idx of FACE_JAW_MASK_INDICES) {
+    const lm = faceLandmarks[idx];
+    if (!lm) continue;
+    const mapped = mapPointToBox(lm, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+    const nx = mapped.px / safeBoxW;
+    const ny = mapped.py / safeBoxH;
+    pts.push({ x: nx, y: ny, idx });
+    sumX += nx;
+    sumY += ny;
+  }
+  if (pts.length < 12) return null;
+  const cx = sumX / pts.length;
+  const cy = sumY / pts.length;
+  return pts.map((p) => ({
+    x: clamp(cx + (p.x - cx) * 1.045, 0, 1),
+    y: clamp(
+      cy + (p.y - cy) * (p.y > cy ? 1.03 : 1.06),
+      0,
+      1
+    ),
+  }));
+}
+
 /**
  * Computes collarbone/neck-base necklace placement anchored anatomically between
  * the lower head (face landmarks) and shoulder line (PoseLandmarker 11 & 12),
@@ -938,6 +981,9 @@ export function computeNecklaceBodyAnchor(
   let anchorPx = shoulderMidPx;
   let anchorPy = shoulderMidPy;
   let neckWidthPx = shoulderWidthPx * 0.38;
+  let yawOffset = 0;
+  let faceYawDeg = bodyYaw;
+  let faceJawContour = null;
 
   // Cross-validate that pose shoulders belong horizontally to the primary foreground face
   if (faceLandmarks && faceLandmarks.length >= 455) {
@@ -953,13 +999,40 @@ export function computeNecklaceBodyAnchor(
       fWidthPx * 0.9,
       fWidthPx * 1.08
     );
+
+    const fNose = faceLandmarks[1]
+      ? mapPointToBox(faceLandmarks[1], mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+      : null;
+    if (fNose) {
+      const fSpanPx = Math.max(16, Math.abs(fRightCheek.px - fLeftCheek.px));
+      const fMinPx = Math.min(fLeftCheek.px, fRightCheek.px);
+      yawOffset = clamp((fNose.px - fMinPx) / fSpanPx - 0.5, -0.52, 0.52);
+      faceYawDeg =
+        Math.abs(yawOffset) < 0.09
+          ? 0
+          : clamp((yawOffset - Math.sign(yawOffset) * 0.09) * 50, -24, 24);
+      if (Math.abs(yawOffset) > 0.09) {
+        const effTurn = Math.abs(yawOffset) - 0.09;
+        neckWidthPx *= Math.max(0.8, 1 - effTurn * 0.36);
+      }
+    }
+    faceJawContour = buildFaceJawContour(faceLandmarks, {
+      mediaW,
+      mediaH,
+      boxW: safeBoxW,
+      boxH: safeBoxH,
+      mirrored,
+    });
   }
 
   // Keep necklace position/rotation strictly anchored to shoulders/torso (11/12) so head tilts,
-  // nods, and turns never move the necklace. Upper collar anchor lifts tips cleanly onto the
-  // left and right curves of the neck while allowing longer drops to hang smoothly onto the chest.
-  const chestDropRatio = isLong ? 0.08 : isChoker ? -0.015 : -0.008;
-  anchorPx = shoulderMidPx + chestDownX * shoulderWidthPx * chestDropRatio;
+  // nods, and turns never move the necklace. When turning sideways, track neck cylinder slightly toward visible ear.
+  const chestDropRatio = isLong ? 0.08 : isChoker ? -0.015 : 0.008;
+  const effTurnShift =
+    Math.abs(yawOffset) > 0.09
+      ? -(yawOffset - Math.sign(yawOffset) * 0.09) * neckWidthPx * 0.24
+      : 0;
+  anchorPx = shoulderMidPx + chestDownX * shoulderWidthPx * chestDropRatio + effTurnShift;
   anchorPy = shoulderMidPy + chestDownY * shoulderWidthPx * chestDropRatio;
 
   const neckRefUnit = (neckWidthPx / REF_STAGE_W) * 100;
@@ -975,7 +1048,9 @@ export function computeNecklaceBodyAnchor(
         neckWidthPct: clamp((neckWidthPx / safeBoxW) * 100, 10, 64),
         rotation: bodyRoll,
         rotateX: 6,
-        rotateY: bodyYaw,
+        rotateY: faceYawDeg,
+        yawOffset,
+        faceJawContour,
       },
     ],
   };
@@ -1463,8 +1538,19 @@ export function computeFaceAnchors(
   const catLower = category.toLowerCase();
   const isLong = catLower.includes('haram') || catLower.includes('dollar');
   const isChoker = catLower.includes('choker');
-  const neckDrop = isLong ? 0.40 : isChoker ? 0.22 : 0.29;
-  const neckCenterPx = (leftCheek.px + rightCheek.px) * 0.5;
+  const neckDrop = isLong ? 0.45 : isChoker ? 0.30 : 0.40;
+  const effTurnShift =
+    Math.abs(yawOffset) > 0.09
+      ? -(yawOffset - Math.sign(yawOffset) * 0.09) * neutralWidthPx * 0.28
+      : 0;
+  const neckCenterPx = (leftCheek.px + rightCheek.px) * 0.5 + effTurnShift;
+  const faceJawContour = buildFaceJawContour(landmarks, {
+    mediaW,
+    mediaH,
+    boxW: safeBoxW,
+    boxH: safeBoxH,
+    mirrored,
+  });
   return {
     trackedLabel: 'Neckline Landmark Active',
     anchors: [
@@ -1473,10 +1559,16 @@ export function computeFaceAnchors(
         x: clamp(toPctX(neckCenterPx), 6, 94),
         y: clamp(toPctY(chin.py + faceHeightPx * neckDrop), 8, 92),
         scale: clamp(faceScaleUnit / 19.0, 0.3, 2.25),
-        neckWidthPct: clamp(toPctX(neutralWidthPx * 0.98), 10, 64),
+        neckWidthPct: clamp(
+          toPctX(neutralWidthPx * (0.94 - Math.min(0.16, Math.max(0, Math.abs(yawOffset) - 0.09) * 0.35))),
+          10,
+          64
+        ),
         rotation: 0,
         rotateX: 6,
-        rotateY: clamp(yawDeg * 0.25, -10, 10),
+        rotateY: clamp(yawOffset * 44, -24, 24),
+        yawOffset,
+        faceJawContour,
       },
     ],
   };
@@ -2164,12 +2256,23 @@ export function smoothAnchors(prevAnchors, nextAnchors) {
     }
 
     // Necklaces sit on collarbone/torso landmarks that naturally have more noise than face mesh:
-    // lock pixel-steady within deadband when stationary, and glide smoothly when moving or shifting modes.
+    // lock pixel-steady within deadband when stationary, and glide smoothly when moving or turning head.
     if (isNecklace) {
+      const prevYaw = prev.yawOffset ?? 0;
+      const nextYaw = next.yawOffset ?? prevYaw;
+      const smoothedYaw = prevYaw + (nextYaw - prevYaw) * 0.32;
+      const prevRy = prev.rotateY ?? 0;
+      const nextRy = next.rotateY ?? prevRy;
+      const smoothedRy = prevRy + (nextRy - prevRy) * 0.32;
+      const nextJaw = next.faceJawContour || prev.faceJawContour || null;
+
       if (movePct < 0.55 && rotDelta < 2.0 && scaleDelta < 0.035) {
         return {
           ...prev,
           opacity: next.opacity ?? prev.opacity ?? 1,
+          yawOffset: smoothedYaw,
+          rotateY: smoothedRy,
+          faceJawContour: nextJaw,
           ambientLight: smoothedAmbient,
         };
       }
@@ -2190,8 +2293,6 @@ export function smoothAnchors(prevAnchors, nextAnchors) {
       const nBaseRot = prevBaseRot + (nextBaseRot - prevBaseRot) * nRotAlpha;
       const prevRx = prev.rotateX ?? 0;
       const nextRx = next.rotateX ?? 0;
-      const prevRy = prev.rotateY ?? 0;
-      const nextRy = next.rotateY ?? 0;
       return {
         ...next,
         x: prev.x + dx * nAlpha,
@@ -2201,7 +2302,9 @@ export function smoothAnchors(prevAnchors, nextAnchors) {
         swingAngle: 0,
         rotation: nBaseRot,
         rotateX: prevRx + (nextRx - prevRx) * 0.1,
-        rotateY: prevRy + (nextRy - prevRy) * 0.1,
+        rotateY: smoothedRy,
+        yawOffset: smoothedYaw,
+        faceJawContour: nextJaw,
         ambientLight: smoothedAmbient,
       };
     }

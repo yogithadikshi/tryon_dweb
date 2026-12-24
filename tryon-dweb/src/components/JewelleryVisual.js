@@ -42,8 +42,7 @@ export default function JewelleryVisual({
   const [isSplitting, setIsSplitting] = useState(false);
   const [tikkaParts, setTikkaParts] = useState(null);
   const [isSplittingTikka, setIsSplittingTikka] = useState(false);
-  const [drapeParts, setDrapeParts] = useState(null);
-  const [isPreparingDrape, setIsPreparingDrape] = useState(false);
+  const [drapeState, setDrapeState] = useState({ sourceUrl: null, parts: null });
   const [nosePinParts, setNosePinParts] = useState(null);
   const [isPreparingNosePin, setIsPreparingNosePin] = useState(false);
   const [trimmedUrl, setTrimmedUrl] = useState(null);
@@ -54,6 +53,13 @@ export default function JewelleryVisual({
   }, [candidateKey]);
 
   const activeUrl = candidateUrls[failedCount] || null;
+  const drapeParts =
+    drapeNecklace && activeUrl && drapeState.sourceUrl === activeUrl
+      ? drapeState.parts
+      : null;
+  const isPreparingDrape = Boolean(
+    drapeNecklace && activeUrl && drapeState.sourceUrl !== activeUrl
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -103,20 +109,14 @@ export default function JewelleryVisual({
 
   useEffect(() => {
     let cancelled = false;
-    setDrapeParts(null);
 
     if (!drapeNecklace || !activeUrl) {
-      setIsPreparingDrape(false);
       return undefined;
     }
 
-    setIsPreparingDrape(true);
     drapeNecklaceImage(activeUrl).then((parts) => {
       if (!cancelled) {
-        if (parts) {
-          setDrapeParts(parts);
-        }
-        setIsPreparingDrape(false);
+        setDrapeState({ sourceUrl: activeUrl, parts: parts || null });
       }
     });
 
@@ -201,12 +201,44 @@ export default function JewelleryVisual({
     }
 
     if (drapeNecklace) {
-      const b = ambientLight?.brightness ?? 0.9;
-      const s = Math.min(0.9, (ambientLight?.saturate ?? 0.92) * 0.92);
+      const catLower = (piece?.category || '').toLowerCase();
+      const audLower = (piece?.audience || '').toLowerCase();
+      const metalLower = (piece?.metal || '').toLowerCase();
+      const isGentsChain =
+        catLower.includes('gents') ||
+        catLower.includes('chain') ||
+        audLower === 'mens' ||
+        Boolean(drapeParts?.isClosedChain);
+
+      if (isGentsChain) {
+        const ambFactor = Math.min(1.06, Math.max(0.88, ambientLight?.brightness ?? 0.96));
+        if (metalLower.includes('silver')) {
+          return {
+            filter: `brightness(${(0.75 * ambFactor).toFixed(2)}) contrast(1.36) saturate(1.08) drop-shadow(0px 1.2px 1.6px rgba(10,10,12,0.52))`,
+          };
+        }
+        if (metalLower.includes('diamond')) {
+          return {
+            filter: `brightness(${(0.77 * ambFactor).toFixed(2)}) contrast(1.38) saturate(1.10) drop-shadow(0px 1.2px 1.6px rgba(12,12,16,0.50))`,
+          };
+        }
+        if (metalLower.includes('rose')) {
+          return {
+            filter: `brightness(${(0.80 * ambFactor).toFixed(2)}) contrast(1.26) saturate(1.42) drop-shadow(0px 1.2px 1.8px rgba(28,12,6,0.48))`,
+          };
+        }
+        // Gold Gents Chain: deeper rich 22K gold metal shade
+        return {
+          filter: `brightness(${(0.82 * ambFactor).toFixed(2)}) contrast(1.28) saturate(1.38) sepia(0.14) drop-shadow(0px 1.2px 1.8px rgba(24,14,2,0.50))`,
+        };
+      }
+
+      const b = ambientLight?.brightness ?? 0.94;
+      const s = Math.min(1.08, Math.max(0.92, (ambientLight?.saturate ?? 1.0) * 1.02));
       return {
-        filter: `brightness(${b.toFixed(2)}) contrast(0.95) saturate(${s.toFixed(
+        filter: `brightness(${b.toFixed(2)}) contrast(1.08) saturate(${s.toFixed(
           2
-        )}) blur(0.25px) drop-shadow(0px 1.2px 1.8px rgba(20,10,3,0.42))`,
+        )}) drop-shadow(0px 1.2px 1.8px rgba(20,10,3,0.42))`,
       };
     }
 
@@ -231,9 +263,31 @@ export default function JewelleryVisual({
       transformOrigin: '50% 9%',
       transform: `${studScale}translateY(${shiftPct.toFixed(1)}%)`,
     };
-  }, [enhanceClarity, foldMaangTikka, drapeNecklace, ambientLight, singleEarring, activeEarringMeta]);
+  }, [
+    enhanceClarity,
+    foldMaangTikka,
+    drapeNecklace,
+    ambientLight,
+    singleEarring,
+    activeEarringMeta,
+    piece?.category,
+    piece?.audience,
+    piece?.metal,
+    drapeParts?.isClosedChain,
+  ]);
 
-  if ((singleEarring && isSplitting) || (foldMaangTikka && isSplittingTikka) || (drapeNecklace && isPreparingDrape) || (fitNosePin && isPreparingNosePin)) {
+  const isGentsChainItem = useMemo(() => {
+    const c = (piece?.category || '').toLowerCase();
+    const a = (piece?.audience || '').toLowerCase();
+    return c.includes('gents') || c.includes('chain') || a === 'mens';
+  }, [piece?.category, piece?.audience]);
+
+  if (
+    (singleEarring && isSplitting) ||
+    (foldMaangTikka && isSplittingTikka) ||
+    (drapeNecklace && (isPreparingDrape || (isGentsChainItem && activeUrl && !drapeParts?.url))) ||
+    (fitNosePin && isPreparingNosePin)
+  ) {
     return <span className={`${className} inline-block pointer-events-none select-none`} aria-hidden="true" />;
   }
 
@@ -311,13 +365,13 @@ export default function JewelleryVisual({
       1;
     const isChainLoop = Boolean(drapeParts.isClosedChain) || aspect < 0.98;
     const openingFitScale = isChainLoop
-      ? Math.min(0.88, Math.max(0.76, 0.62 / Math.max(0.62, drapeParts.innerOpeningRatio || 0.74)))
+      ? Math.min(1.04, Math.max(0.92, 0.86 / Math.max(0.72, drapeParts.innerOpeningRatio || 0.86)))
       : Math.min(1.12, Math.max(0.95, 0.74 / Math.max(0.42, drapeParts.innerOpeningRatio || 0.62)));
     const widthPct = Math.round(openingFitScale * 100);
-    // Keep upper chain arms hugging neck sides naturally while letting long loops drape proportionally over top
+    // Keep upper U ends nestled smoothly on the neck curves strictly below chin & jaw
     const targetTopAnchor = isChainLoop
-      ? Math.min(0.42, Math.max(0.35, 0.38 * aspect))
-      : Math.min(0.54, Math.max(0.22, 0.42 * aspect));
+      ? Math.min(0.36, Math.max(0.30, 0.26 * aspect))
+      : Math.min(0.50, Math.max(0.22, 0.38 * aspect));
     const verticalLiftPct = (0.42 - targetTopAnchor) * 100;
     return (
       <div className={`${className} flex items-start justify-center overflow-visible select-none`}>
@@ -325,7 +379,7 @@ export default function JewelleryVisual({
           src={drapeParts.url}
           alt={piece?.name || 'Necklace'}
           onError={() => {
-            setDrapeParts(null);
+            setDrapeState({ sourceUrl: activeUrl, parts: null });
             setFailedCount((prev) => prev + 1);
           }}
           draggable={false}

@@ -18,6 +18,7 @@ import { productsApi } from './services/api';
 import * as earringImageService from './services/earringImageService';
 import * as maangTikkaService from './services/maangTikkaService';
 import * as mediapipeTryOn from './services/mediapipeTryOn';
+import * as necklaceDrapeService from './services/necklaceDrapeService';
 import { analyzeNecklaceGeometry, unwrapAndMapChainToU } from './services/necklaceDrapeService';
 import { classifyNosePinShape, detectNoseStudFrontBounds } from './services/nosePinService';
 import {
@@ -1565,27 +1566,84 @@ test('unwrapAndMapChainToU normalizes diagonal, circular, and asymmetric loops i
     const mapped = unwrapAndMapChainToU(data, w, h, 20, 20, 180, 180, false);
     expect(mapped).not.toBeNull();
     expect(mapped.isClosedChain).toBe(true);
-    expect(mapped.width).toBe(340);
-    expect(mapped.height).toBe(290);
+    expect(mapped.width).toBe(380);
+    expect(mapped.height).toBe(285);
+    expect(mapped.innerOpeningRatio).toBeGreaterThanOrEqual(0.82);
 
-    // Verify the output canvas has symmetric non-empty left/right arms and an open top center
+    // Verify the output canvas reaches both left/right neck curves and keeps an open top center
     const outCtx = mapped.canvas.getContext('2d');
     const outData = outCtx.getImageData(0, 0, mapped.width, mapped.height).data;
     let leftCount = 0;
     let rightCount = 0;
     let topCenterCount = 0;
+    let minOutX = mapped.width;
+    let maxOutX = -1;
     for (let y = 0; y < mapped.height; y++) {
       for (let x = 0; x < mapped.width; x++) {
         if (outData[(y * mapped.width + x) * 4 + 3] > 20) {
           if (x < mapped.width * 0.48) leftCount++;
           else if (x > mapped.width * 0.52) rightCount++;
           if (y < mapped.height * 0.3 && Math.abs(x - mapped.width / 2) < 25) topCenterCount++;
+          if (x < minOutX) minOutX = x;
+          if (x > maxOutX) maxOutX = x;
         }
       }
     }
     expect(leftCount).toBeGreaterThan(200);
     expect(rightCount).toBeGreaterThan(200);
     expect(topCenterCount).toBe(0);
+    expect(minOutX).toBeLessThan(mapped.width * 0.14);
+    expect(maxOutX).toBeGreaterThan(mapped.width * 0.86);
+
+    // Tall narrow uniform-gauge loop (e.g. GGC001) also unwraps via elliptical rays into wide U-shape
+    const tw = 120;
+    const th = 300;
+    const tallData = new Uint8ClampedArray(tw * th * 4);
+    for (let y = 0; y < th; y++) {
+      for (let x = 0; x < tw; x++) {
+        const dx = x - tw / 2;
+        const dy = y - th / 2;
+        const f = Math.hypot(dx / 38, dy / 132) - 1;
+        const grad = Math.hypot(dx / (38 * 38), dy / (132 * 132)) || 1;
+        if (Math.abs(f) / grad <= 6.5) {
+          const idx = (y * tw + x) * 4;
+          tallData[idx] = 212;
+          tallData[idx + 1] = 175;
+          tallData[idx + 2] = 55;
+          tallData[idx + 3] = 255;
+        }
+      }
+    }
+    const tallMapped = unwrapAndMapChainToU(tallData, tw, th, 10, 10, 100, 280, false);
+    expect(tallMapped).not.toBeNull();
+    expect(tallMapped.width).toBe(380);
+    expect(tallMapped.height).toBe(285);
+
+    // Inject an isolated black shadow spot onto the lower-right segment and confirm healing restores bright metallic tone
+    const spottedData = new Uint8ClampedArray(data);
+    for (let y = Math.floor(h * 0.56); y <= Math.ceil(h * 0.68); y++) {
+      for (let x = Math.floor(w * 0.62); x <= Math.ceil(w * 0.85); x++) {
+        const idx = (y * w + x) * 4;
+        if (spottedData[idx + 3] > 20) {
+          spottedData[idx] = 20;
+          spottedData[idx + 1] = 12;
+          spottedData[idx + 2] = 6;
+        }
+      }
+    }
+    const healedMapped = unwrapAndMapChainToU(spottedData, w, h, 20, 20, 180, 180, false);
+    expect(healedMapped).not.toBeNull();
+    const healedOut = healedMapped.canvas.getContext('2d').getImageData(0, 0, healedMapped.width, healedMapped.height).data;
+    let darkPixelsLeft = 0;
+    for (let y = 0; y < healedMapped.height - 20; y++) {
+      for (let x = 0; x < healedMapped.width; x++) {
+        const off = (y * healedMapped.width + x) * 4;
+        if (healedOut[off + 3] > 180 && healedOut[off] < 60 && healedOut[off + 1] < 45) {
+          darkPixelsLeft++;
+        }
+      }
+    }
+    expect(darkPixelsLeft).toBeLessThan(25);
 
     // Necklaces with a rear wire extender must be bypassed
     expect(unwrapAndMapChainToU(data, w, h, 20, 20, 180, 180, true)).toBeNull();
@@ -2991,4 +3049,97 @@ test('TryOnStudio falls back across camera constraints, plays video, and offers 
     configurable: true,
     value: origMediaDevices,
   });
+});
+
+test('App mounts corner ParticleRays canvas overlay safely on white page background', async () => {
+  render(<App />);
+  const cornerRays = screen.getByTestId('corner-particle-rays');
+  expect(cornerRays).toBeInTheDocument();
+  expect(cornerRays.className).toContain('pointer-events-none');
+  expect(cornerRays.querySelector('canvas')).toBeTruthy();
+});
+
+test('Gents chain supports left/right head turn jaw occlusion and darker per-metal filter shades', async () => {
+  const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.65, visibility: 0.95, presence: 0.95 }));
+  pose[11] = { x: 0.25, y: 0.68, visibility: 0.95, presence: 0.95 };
+  pose[12] = { x: 0.75, y: 0.68, visibility: 0.95, presence: 0.95 };
+
+  const makeTurnedFace = (noseX) => {
+    const lm = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.42 }));
+    lm[10] = { x: 0.5, y: 0.16 };
+    lm[152] = { x: 0.5, y: 0.58 };
+    lm[234] = { x: 0.34, y: 0.38 };
+    lm[454] = { x: 0.66, y: 0.38 };
+    lm[1] = { x: noseX, y: 0.42 };
+    return lm;
+  };
+
+  const turnRight = computeNecklaceBodyAnchor(pose, {
+    faceLandmarks: makeTurnedFace(0.61),
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    category: 'Gents Chain',
+  });
+  const turnLeft = computeNecklaceBodyAnchor(pose, {
+    faceLandmarks: makeTurnedFace(0.39),
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    category: 'Gents Chain',
+  });
+
+  expect(turnRight.anchors[0].yawOffset).toBeGreaterThan(0.2);
+  expect(turnRight.anchors[0].rotateY).toBeGreaterThan(8);
+  expect(turnRight.anchors[0].faceJawContour.length).toBeGreaterThanOrEqual(12);
+  expect(turnLeft.anchors[0].yawOffset).toBeLessThan(-0.2);
+  expect(turnLeft.anchors[0].rotateY).toBeLessThan(-8);
+
+  const drapeSpy = jest
+    .spyOn(necklaceDrapeService, 'drapeNecklaceImage')
+    .mockResolvedValue({
+      url: 'data:image/png;base64,CHAIN',
+      width: 380,
+      height: 285,
+      aspect: 380 / 285,
+      innerOpeningRatio: 0.86,
+      collarYRatio: 0.24,
+      isClosedChain: true,
+    });
+
+  try {
+    for (const [metal, expectedToken] of [
+      ['Gold', 'sepia(0.14)'],
+      ['Rose Gold', 'saturate(1.42)'],
+      ['Silver', 'contrast(1.36)'],
+      ['Diamond', 'contrast(1.38)'],
+    ]) {
+      const { unmount } = render(
+        <JewelleryVisual
+          piece={{
+            id: 99,
+            name: `${metal} Chain`,
+            category: 'Gents Chain',
+            audience: 'mens',
+            metal,
+            primaryImageUrl: 'http://localhost:5143/uploads/chain.png',
+          }}
+          drapeNecklace
+        />
+      );
+      // Synchronous Frame 1 must NEVER flash raw un-unwrapped product image on the neck
+      expect(screen.queryByRole('img')).toBeNull();
+      await waitFor(() => {
+        const img = screen.getByAltText(`${metal} Chain`);
+        expect(img.style.filter).toContain(expectedToken);
+      });
+      unmount();
+    }
+  } finally {
+    drapeSpy.mockRestore();
+  }
 });
