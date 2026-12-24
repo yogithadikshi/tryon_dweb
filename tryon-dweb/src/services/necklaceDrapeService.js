@@ -656,7 +656,7 @@ export function unwrapAndMapChainToU(
     spline[i] = {
       t,
       x: outW * (0.5 + 0.44 * Math.sin((t - 0.5) * Math.PI * 0.96)),
-      y: outH * (0.04 + 0.86 * Math.pow(Math.sin(t * Math.PI), 0.72)),
+      y: outH * (0.04 + 0.86 * Math.pow(Math.sin(t * Math.PI), 0.54)),
     };
   }
   for (let i = 0; i < splineN; i++) {

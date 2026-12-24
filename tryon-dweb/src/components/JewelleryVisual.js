@@ -213,22 +213,22 @@ export default function JewelleryVisual({
         const ambFactor = Math.min(1.06, Math.max(0.88, ambientLight?.brightness ?? 0.96));
         if (metalLower.includes('silver')) {
           return {
-            filter: `brightness(${(0.62 * ambFactor).toFixed(2)}) contrast(1.42) saturate(1.10) drop-shadow(0px 1.2px 1.8px rgba(10,10,12,0.58))`,
+            filter: `brightness(${(0.96 * ambFactor).toFixed(2)}) contrast(1.18) saturate(0.78) hue-rotate(-6deg) drop-shadow(0px 1px 1.4px rgba(10,10,12,0.28))`,
           };
         }
         if (metalLower.includes('diamond')) {
           return {
-            filter: `brightness(${(0.64 * ambFactor).toFixed(2)}) contrast(1.44) saturate(1.12) drop-shadow(0px 1.2px 1.8px rgba(12,12,16,0.56))`,
+            filter: `brightness(${(1.18 * ambFactor).toFixed(2)}) contrast(1.28) saturate(1.12) drop-shadow(0px 0px 2.5px rgba(255,255,255,0.45)) drop-shadow(0px 1px 1.4px rgba(12,12,16,0.24))`,
           };
         }
         if (metalLower.includes('rose')) {
           return {
-            filter: `brightness(${(0.66 * ambFactor).toFixed(2)}) contrast(1.32) saturate(1.44) drop-shadow(0px 1.2px 1.8px rgba(28,12,6,0.54))`,
+            filter: `brightness(${(1.08 * ambFactor).toFixed(2)}) contrast(1.12) saturate(1.24) drop-shadow(0px 1px 1.5px rgba(28,12,6,0.28))`,
           };
         }
-        // Gold Gents Chain: deeper rich 22K gold metal shade
+        // Gold Gents Chain: bright, luminous 22K gold
         return {
-          filter: `brightness(${(0.68 * ambFactor).toFixed(2)}) contrast(1.34) saturate(1.40) sepia(0.16) drop-shadow(0px 1.2px 1.8px rgba(24,14,2,0.56))`,
+          filter: `brightness(${(1.10 * ambFactor).toFixed(2)}) contrast(1.14) saturate(1.22) drop-shadow(0px 1px 1.5px rgba(24,14,2,0.28))`,
         };
       }
 
@@ -365,12 +365,12 @@ export default function JewelleryVisual({
       1;
     const isChainLoop = Boolean(drapeParts.isClosedChain) || aspect < 0.98;
     const openingFitScale = isChainLoop
-      ? Math.min(1.04, Math.max(0.92, 0.86 / Math.max(0.72, drapeParts.innerOpeningRatio || 0.86)))
+      ? Math.min(1.08, Math.max(1.00, 0.94 / Math.max(0.72, drapeParts.innerOpeningRatio || 0.86)))
       : Math.min(1.12, Math.max(0.95, 0.74 / Math.max(0.42, drapeParts.innerOpeningRatio || 0.62)));
     const widthPct = Math.round(openingFitScale * 100);
-    // Keep upper U ends nestled smoothly on the neck curves strictly below chin & jaw
+    // Keep upper U ends nestled smoothly around the base of the neck with bottom curve on the collarbone
     const targetTopAnchor = isChainLoop
-      ? Math.min(0.36, Math.max(0.30, 0.26 * aspect))
+      ? Math.min(0.30, Math.max(0.25, 0.24 * aspect))
       : Math.min(0.50, Math.max(0.22, 0.38 * aspect));
     const verticalLiftPct = (0.42 - targetTopAnchor) * 100;
     return (
@@ -388,7 +388,9 @@ export default function JewelleryVisual({
             width: `${widthPct}%`,
             height: 'auto',
             maxWidth: 'none',
-            transform: `translateY(${verticalLiftPct.toFixed(1)}%)`,
+            transform: isChainLoop
+              ? `translateY(${verticalLiftPct.toFixed(1)}%) scale(1.00, 0.84)`
+              : `translateY(${verticalLiftPct.toFixed(1)}%)`,
           }}
           className="shrink-0 object-contain select-none pointer-events-none"
         />
