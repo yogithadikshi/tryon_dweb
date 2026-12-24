@@ -213,22 +213,22 @@ export default function JewelleryVisual({
         const ambFactor = Math.min(1.06, Math.max(0.88, ambientLight?.brightness ?? 0.96));
         if (metalLower.includes('silver')) {
           return {
-            filter: `brightness(${(0.96 * ambFactor).toFixed(2)}) contrast(1.18) saturate(0.78) hue-rotate(-6deg) drop-shadow(0px 1px 1.4px rgba(10,10,12,0.28))`,
+            filter: `brightness(${(0.82 * ambFactor).toFixed(2)}) contrast(1.24) saturate(0.82) hue-rotate(-6deg) drop-shadow(0px 1.2px 1.6px rgba(10,10,12,0.42))`,
           };
         }
         if (metalLower.includes('diamond')) {
           return {
-            filter: `brightness(${(1.18 * ambFactor).toFixed(2)}) contrast(1.28) saturate(1.12) drop-shadow(0px 0px 2.5px rgba(255,255,255,0.45)) drop-shadow(0px 1px 1.4px rgba(12,12,16,0.24))`,
+            filter: `brightness(${(0.92 * ambFactor).toFixed(2)}) contrast(1.28) saturate(1.12) drop-shadow(0px 0px 2px rgba(255,255,255,0.35)) drop-shadow(0px 1.2px 1.6px rgba(12,12,16,0.40))`,
           };
         }
         if (metalLower.includes('rose')) {
           return {
-            filter: `brightness(${(1.08 * ambFactor).toFixed(2)}) contrast(1.12) saturate(1.24) drop-shadow(0px 1px 1.5px rgba(28,12,6,0.28))`,
+            filter: `brightness(${(0.84 * ambFactor).toFixed(2)}) contrast(1.22) saturate(1.34) drop-shadow(0px 1.2px 1.6px rgba(28,12,6,0.42))`,
           };
         }
-        // Gold Gents Chain: bright, luminous 22K gold
+        // Gold Gents Chain: rich, deeper 22K gold
         return {
-          filter: `brightness(${(1.10 * ambFactor).toFixed(2)}) contrast(1.14) saturate(1.22) drop-shadow(0px 1px 1.5px rgba(24,14,2,0.28))`,
+          filter: `brightness(${(0.86 * ambFactor).toFixed(2)}) contrast(1.24) saturate(1.32) drop-shadow(0px 1.2px 1.6px rgba(24,14,2,0.42))`,
         };
       }
 
