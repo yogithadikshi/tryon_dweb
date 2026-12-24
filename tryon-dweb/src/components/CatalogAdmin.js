@@ -2047,19 +2047,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
           <h1 className="font-sans text-[26px] sm:text-[34px] font-bold tracking-[-0.02em] text-[#091933]">
             Catalog &amp; Asset Manager
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 mt-1">
-            Manage Genders, Categories, Gender-Category Mappings, Metal Types, Products, and Try-On Images.
-          </p>
         </div>
-
-        <button
-          type="button"
-          onClick={refreshAll}
-          disabled={busy}
-          className="rounded-full px-5 py-2 text-xs font-semibold bg-[#091933] text-white hover:bg-[#102A52] transition disabled:opacity-50"
-        >
-          Refresh API Data
-        </button>
       </div>
 
       {banner && (

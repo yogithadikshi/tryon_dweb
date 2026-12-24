@@ -218,11 +218,17 @@ export default function JewelleryCollectionHome({
     if (typeof window === 'undefined' || /jsdom/i.test(window.navigator?.userAgent || '')) {
       return undefined;
     }
+    let raf2 = 0;
     const rafId = window.requestAnimationFrame(() => {
-      ScrollTrigger.refresh();
+      raf2 = window.requestAnimationFrame(() => {
+        ScrollTrigger.refresh();
+      });
     });
-    return () => window.cancelAnimationFrame(rafId);
-  }, [pieces.length, selectedAudience, selectedSubcategory, selectedMetal, hasActiveFilter]);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [pieces.length, selectedAudience, selectedSubcategory, selectedMetal, hasActiveFilter, introState]);
 
   const isSlidingUp = !hasActiveFilter && introState === 'sliding-up';
   const slideTiming = 'transform 850ms cubic-bezier(0.22, 1, 0.36, 1)';
@@ -298,9 +304,6 @@ export default function JewelleryCollectionHome({
           <h1 className="font-sans text-2xl sm:text-[34px] font-bold tracking-[-0.02em] text-[#091933] leading-tight">
             Signature Jewellery <span className="text-[#8B6926]">Collection</span>
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Explore curated SQL Server catalogue pieces and launch live MediaPipe virtual try-on on any design.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
