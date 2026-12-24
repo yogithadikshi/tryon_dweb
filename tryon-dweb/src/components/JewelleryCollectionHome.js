@@ -336,40 +336,34 @@ export default function JewelleryCollectionHome({
 
       {/* Navy-Blue & Gold Filter Panel */}
       <div className="relative overflow-hidden rounded-2xl bg-[#091933] border border-[#1E3B6E] shadow-[0_14px_34px_rgba(9,25,51,0.16)] p-4 sm:p-5 sm:min-h-[168px] mb-7 text-white">
-        {/* Corner-blended royal-blue silk jewellery showcase melting seamlessly into the #091933 navy bar */}
+        {/* Full-panel royal-blue silk satin backdrop covering the entire filter bar seamlessly */}
         <div
           aria-hidden="true"
           data-testid="filter-panel-jewels-blend"
-          className="pointer-events-none absolute inset-y-0 right-0 w-full md:w-[78%] overflow-hidden"
-          style={{
-            WebkitMaskImage:
-              'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.45) 22%, rgba(0,0,0,0.92) 48%, #000 84%, rgba(0,0,0,0.55) 100%)',
-            maskImage:
-              'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.45) 22%, rgba(0,0,0,0.92) 48%, #000 84%, rgba(0,0,0,0.55) 100%)',
-          }}
+          className="pointer-events-none absolute inset-0 overflow-hidden"
         >
           <img
-            src="/images/filter-banner-clean.jpg"
+            src={filterShowcaseJewels}
             alt=""
             draggable={false}
-            className="w-full h-full object-cover object-[58%_54%] select-none"
+            className="w-full h-full object-cover object-center select-none"
             style={{
               opacity: 0.96,
-              filter: 'brightness(0.96) contrast(1.06) saturate(1.04)',
+              filter: 'brightness(0.95) contrast(1.06) saturate(1.04)',
             }}
           />
           <div
             className="absolute inset-0"
             style={{
               background:
-                'linear-gradient(90deg, #091933 0%, rgba(9,25,51,0.72) 26%, rgba(9,25,51,0.18) 54%, rgba(9,25,51,0.06) 80%, rgba(9,25,51,0.52) 100%)',
+                'linear-gradient(90deg, rgba(9,25,51,0.52) 0%, rgba(9,25,51,0.28) 38%, rgba(9,25,51,0.12) 72%, rgba(9,25,51,0.24) 100%)',
             }}
           />
           <div
             className="absolute inset-0"
             style={{
               background:
-                'linear-gradient(180deg, rgba(9,25,51,0.42) 0%, rgba(9,25,51,0.02) 40%, rgba(9,25,51,0.04) 72%, rgba(9,25,51,0.48) 100%)',
+                'linear-gradient(180deg, rgba(9,25,51,0.24) 0%, rgba(9,25,51,0.04) 50%, rgba(9,25,51,0.32) 100%)',
             }}
           />
         </div>
