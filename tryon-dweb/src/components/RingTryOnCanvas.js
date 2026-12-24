@@ -947,12 +947,12 @@ function buildPolarBraceletMeshes(targetGroup, strip, metalMat, disposables) {
           map: stripTex,
           emissive: new THREE.Color('#ffffff'),
           emissiveMap: stripTex,
-          emissiveIntensity: 0.20,
-          metalness: 0.10,
-          roughness: 0.54,
-          envMapIntensity: 0.28,
+          emissiveIntensity: 0.12,
+          metalness: 0.24,
+          roughness: 0.38,
+          envMapIntensity: 0.65,
           transparent: true,
-          alphaTest: 0.12,
+          alphaTest: 0.04,
           side: THREE.DoubleSide,
           depthTest: true,
           depthWrite: true,
@@ -1046,13 +1046,13 @@ function buildTwoSidedBraceletMeshes(
             map: tex,
             emissive: new THREE.Color('#ffffff'),
             emissiveMap: tex,
-            emissiveIntensity: 0.20,
-            metalness: 0.10,
-            roughness: 0.54,
-            envMapIntensity: 0.28,
+            emissiveIntensity: 0.12,
+            metalness: 0.24,
+            roughness: 0.38,
+            envMapIntensity: 0.65,
             vertexColors: true,
             transparent: true,
-            alphaTest: 0.12,
+            alphaTest: 0.04,
             side: THREE.DoubleSide,
             depthTest: true,
             depthWrite: true,
@@ -1083,6 +1083,33 @@ function buildTwoSidedBraceletMeshes(
 
   // Front 180° sweep (PI -> 0) facing +Z
   const frontMat = buildArcVolume(frontEntry, Math.PI, 0, true, frontBandH);
+
+  // Solid inner metallic core behind the front band so thin clasps/links never show a see-through gap
+  const coreBandH = Math.max(0.16, frontBandH * shoulderSpan.heightFrac * 0.82);
+  const coreYOffset = shoulderSpan.yOffset * frontBandH;
+  const coreGeo = createDomedBraceletArcGeometry(
+    innerRx * 0.985,
+    innerRz * 0.985,
+    coreBandH,
+    Math.PI,
+    0,
+    true,
+    48,
+    4,
+    0.004
+  );
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: baseMetalColor.clone().multiplyScalar(0.92),
+    metalness: 0.72,
+    roughness: 0.28,
+    envMapIntensity: 0.95,
+    side: THREE.DoubleSide,
+  });
+  disposables.push(coreGeo, coreMat);
+  const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+  coreMesh.position.y = coreYOffset;
+  coreMesh.renderOrder = 2;
+  targetGroup.add(coreMesh);
 
   // Back 180° sweep overlaps past ±π/0 and aligns to front shoulder height so sides join cleanly
   let backMat = null;
@@ -1172,9 +1199,10 @@ function buildTexturedRingMeshes(
   const outerRx = 0.990;
   const outerRz = 0.910;
 
-  // Band height from image aspect ratio, same logic as bracelet
-  const halfCirc = Math.PI * (outerRx + outerRz) * 0.5;
-  const bandH = Math.min(1.80, Math.max(0.36, halfCirc / Math.max(0.65, textureSet.front.aspect)));
+  // Band height from image aspect ratio using projected front width (2 * outerRx)
+  // so motifs/flowers stay 1:1 undistorted instead of looking horizontally compressed
+  const frontProjW = 2.0 * outerRx;
+  const bandH = Math.min(1.80, Math.max(0.36, frontProjW / Math.max(0.65, textureSet.front.aspect)));
 
   const isHorizontalBand = hasFullHeightBandRim(textureSet.front?.canvas);
   const shoulderSpan = measureBandShoulderSpan(textureSet.front?.canvas);
