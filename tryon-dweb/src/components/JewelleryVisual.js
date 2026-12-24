@@ -370,7 +370,7 @@ export default function JewelleryVisual({
     const widthPct = Math.round(openingFitScale * 100);
     // Keep upper U ends nestled smoothly around the base of the neck with bottom curve on the collarbone
     const targetTopAnchor = isChainLoop
-      ? Math.min(0.30, Math.max(0.25, 0.24 * aspect))
+      ? Math.min(0.48, Math.max(0.44, 0.42 * aspect))
       : Math.min(0.50, Math.max(0.22, 0.38 * aspect));
     const verticalLiftPct = (0.42 - targetTopAnchor) * 100;
     return (
@@ -389,7 +389,7 @@ export default function JewelleryVisual({
             height: 'auto',
             maxWidth: 'none',
             transform: isChainLoop
-              ? `translateY(${verticalLiftPct.toFixed(1)}%) scale(1.00, 0.84)`
+              ? `translateY(${verticalLiftPct.toFixed(1)}%) scale(1.00, 0.98)`
               : `translateY(${verticalLiftPct.toFixed(1)}%)`,
           }}
           className="shrink-0 object-contain select-none pointer-events-none"

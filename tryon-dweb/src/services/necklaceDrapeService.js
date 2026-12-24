@@ -718,11 +718,9 @@ export function unwrapAndMapChainToU(
       const [r, g, b, a] = sampleCleanChainAt(uNorm, vNorm);
       if (a < 2) continue;
 
-      // Softly feather & shade both top ends so U arms tuck smoothly into both left & right neck curves
-      const endProx = Math.min(pt.t, 1 - pt.t);
-      const tipRamp = 1 - smoothstep(0.0, 0.065, endProx);
-      const alphaMult = clamp(1 - tipRamp * 0.82, 0, 1);
-      const shadeMult = clamp(1 - tipRamp * 0.22, 0.78, 1);
+      // Keep both top ends solid and visible without fading/vanishing
+      const alphaMult = 1;
+      const shadeMult = 1;
 
       const off = (dy * outW + dx) * 4;
       oData[off] = Math.round(clamp(r * shadeMult, 0, 255));
