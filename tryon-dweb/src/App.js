@@ -48,6 +48,19 @@ export default function App() {
 
   const [selectedPiece, setSelectedPiece] = useState(null);
   const [mirrorModalMode, setMirrorModalMode] = useState(null); // null | 'camera' | 'capture' | 'upload'
+  const [hasPlayedOpeningShowcase, setHasPlayedOpeningShowcase] = useState(false);
+
+  useEffect(() => {
+    if (
+      activePage !== 'collection' ||
+      selectedAudience !== 'all' ||
+      selectedSubcategory !== 'All' ||
+      selectedMetal !== 'All' ||
+      Boolean(searchQuery.trim())
+    ) {
+      setHasPlayedOpeningShowcase(true);
+    }
+  }, [activePage, selectedAudience, selectedSubcategory, selectedMetal, searchQuery]);
   const [uploadedImage, setUploadedImage] = useState(null);
   const [collectionOpen, setCollectionOpen] = useState(false);
   const fileInputRef = useRef(null);
@@ -358,6 +371,8 @@ export default function App() {
             onResetFilters={handleResetFilters}
             selectedPiece={selectedPiece}
             onTryProduct={handleTryProductFromCollection}
+            skipOpeningOnMount={hasPlayedOpeningShowcase}
+            onOpeningShowcaseDismissed={() => setHasPlayedOpeningShowcase(true)}
             onOpenLiveStudio={() => {
               setSelectedPiece(null);
               setActivePage('live-studio');

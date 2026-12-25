@@ -3193,4 +3193,22 @@ test('AnimatedContent enables scroll-based vertical reveal across collection hea
   const cards = await screen.findAllByRole('article');
   expect(cards.length).toBeGreaterThan(0);
   expect(cards[0].parentElement?.style?.visibility).toBe('visible');
+
+  // Under All Collections, pieces badge is hidden; under Women's / Men's, it is shown
+  expect(screen.queryByText(/\b\d+\s+Pieces?\b/i)).not.toBeInTheDocument();
+  fireEvent.click(within(catalogue).getByRole('button', { name: "Women's" }));
+  await waitFor(() => {
+    expect(screen.getByText(/2\s+Pieces/i)).toBeInTheDocument();
+  });
+  fireEvent.click(within(catalogue).getByRole('button', { name: "Men's" }));
+  await waitFor(() => {
+    expect(screen.getByText(/1\s+Piece/i)).toBeInTheDocument();
+  });
+
+  // Navigating to Catalog and back to DIKSHI collection skips opening showcase (plays once per page load/refresh)
+  const primaryNav = screen.getByRole('navigation', { name: 'Primary' });
+  fireEvent.click(within(primaryNav).getByRole('button', { name: 'Catalog' }));
+  expect(screen.getByText(/Catalog & Asset Manager/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /DIKSHI/i }));
+  expect(screen.queryByTestId('opening-showcase-curtain')).not.toBeInTheDocument();
 });
