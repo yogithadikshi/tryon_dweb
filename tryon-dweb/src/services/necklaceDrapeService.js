@@ -767,6 +767,63 @@ export function unwrapAndMapChainToU(
  * - Tapers upper clasp tips so they wrap softly around the back of the neck
  * - Renders a subtle skin contact shadow underneath for realistic physical grounding
  */
+function straightenNecklaceCanvas(srcCanvas) {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  const ctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || w < 16 || h < 16) return srcCanvas;
+
+  const { data } = ctx.getImageData(0, 0, w, h);
+  let leftSumX = 0;
+  let leftSumY = 0;
+  let leftCnt = 0;
+  let rightSumX = 0;
+  let rightSumY = 0;
+  let rightCnt = 0;
+
+  const midX = w * 0.5;
+  const topLimit = Math.floor(h * 0.65);
+  for (let y = 0; y < topLimit; y++) {
+    const rowOff = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (data[rowOff + x * 4 + 3] > 28) {
+        if (x < midX * 0.9) {
+          leftSumX += x;
+          leftSumY += y;
+          leftCnt++;
+        } else if (x > midX * 1.1) {
+          rightSumX += x;
+          rightSumY += y;
+          rightCnt++;
+        }
+      }
+    }
+  }
+
+  if (leftCnt < 12 || rightCnt < 12) return srcCanvas;
+  const lx = leftSumX / leftCnt;
+  const ly = leftSumY / leftCnt;
+  const rx = rightSumX / rightCnt;
+  const ry = rightSumY / rightCnt;
+  const dx = rx - lx;
+  const dy = ry - ly;
+  if (dx < w * 0.18 || Math.abs(dy) < h * 0.03) return srcCanvas;
+
+  const angle = Math.max(-0.6, Math.min(0.6, -Math.atan2(dy, dx)));
+  if (Math.abs(angle) < 0.03) return srcCanvas;
+
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const octx = out.getContext('2d', { willReadFrequently: true });
+  if (!octx) return srcCanvas;
+
+  octx.translate(w * 0.5, h * 0.5);
+  octx.rotate(angle);
+  octx.drawImage(srcCanvas, -w * 0.5, -h * 0.5);
+  return out;
+}
+
 export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
   if (!imageUrl || typeof document === 'undefined') {
     return Promise.resolve(null);
