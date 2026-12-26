@@ -232,12 +232,12 @@ export default function JewelleryVisual({
         };
       }
 
-      const b = Math.min(0.80, (ambientLight?.brightness ?? 0.94) * 0.84);
-      const s = Math.min(1.12, Math.max(0.94, (ambientLight?.saturate ?? 1.0) * 1.06));
+      const b = Math.max(1.08, (ambientLight?.brightness ?? 0.98) * 1.14);
+      const s = Math.min(1.16, Math.max(0.98, (ambientLight?.saturate ?? 1.0) * 1.08));
       return {
-        filter: `brightness(${b.toFixed(2)}) contrast(1.18) saturate(${s.toFixed(
+        filter: `brightness(${b.toFixed(2)}) contrast(1.16) saturate(${s.toFixed(
           2
-        )}) drop-shadow(0px 1.2px 1.8px rgba(20,10,3,0.48))`,
+        )}) drop-shadow(0px 1.2px 1.8px rgba(20,10,3,0.34))`,
       };
     }
 
@@ -366,7 +366,7 @@ export default function JewelleryVisual({
     const isChainLoop = Boolean(drapeParts.isClosedChain) || aspect < 0.98;
     const openingFitScale = isChainLoop
       ? Math.min(1.08, Math.max(1.00, 0.94 / Math.max(0.72, drapeParts.innerOpeningRatio || 0.86)))
-      : Math.min(1.12, Math.max(0.95, 0.74 / Math.max(0.42, drapeParts.innerOpeningRatio || 0.62)));
+      : Math.min(1.12, Math.max(1.00, 0.78 / Math.max(0.42, drapeParts.innerOpeningRatio || 0.62)));
     const widthPct = Math.round(openingFitScale * 100);
     // Keep upper U ends nestled smoothly around the base of the neck with bottom curve on the collarbone
     const targetTopAnchor = isChainLoop

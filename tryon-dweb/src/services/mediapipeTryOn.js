@@ -1025,14 +1025,27 @@ export function computeNecklaceBodyAnchor(
     });
   }
 
-  // Keep necklace position/rotation strictly anchored to shoulders/torso (11/12) so head tilts,
-  // nods, and turns never move the necklace. When turning sideways, track neck cylinder slightly toward visible ear.
+  // Keep necklace position/rotation anchored to shoulders/torso (11/12), while blending
+  // horizontal center toward the face/neck axis when face landmarks are present so 3/4 body turns
+  // keep the necklace centered on the neck instead of drifting toward the closer shoulder.
+  let neckBasePx = shoulderMidPx;
+  if (faceLandmarks && faceLandmarks.length > 454) {
+    const lCheekX = (mirrored ? 1 - faceLandmarks[234].x : faceLandmarks[234].x) * safeBoxW;
+    const rCheekX = (mirrored ? 1 - faceLandmarks[454].x : faceLandmarks[454].x) * safeBoxW;
+    const faceCenterPx = (lCheekX + rCheekX) * 0.5;
+    if (Number.isFinite(faceCenterPx)) {
+      neckBasePx =
+        Math.abs(shoulderMidPx - faceCenterPx) > neckWidthPx * 0.45
+          ? faceCenterPx
+          : shoulderMidPx * 0.35 + faceCenterPx * 0.65;
+    }
+  }
   const chestDropRatio = isLong ? 0.08 : isChoker ? -0.015 : 0.008;
   const effTurnShift =
     Math.abs(yawOffset) > 0.09
       ? -(yawOffset - Math.sign(yawOffset) * 0.09) * neckWidthPx * 0.24
       : 0;
-  anchorPx = shoulderMidPx + chestDownX * shoulderWidthPx * chestDropRatio + effTurnShift;
+  anchorPx = neckBasePx + chestDownX * shoulderWidthPx * chestDropRatio + effTurnShift;
   anchorPy = shoulderMidPy + chestDownY * shoulderWidthPx * chestDropRatio;
 
   const neckRefUnit = (neckWidthPx / REF_STAGE_W) * 100;
