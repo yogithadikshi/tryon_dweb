@@ -213,7 +213,7 @@ export default function JewelleryVisual({
         const ambFactor = Math.min(1.06, Math.max(0.88, ambientLight?.brightness ?? 0.96));
         if (metalLower.includes('silver')) {
           return {
-            filter: `brightness(${(0.82 * ambFactor).toFixed(2)}) contrast(1.24) saturate(0.82) hue-rotate(-6deg) drop-shadow(0px 1.2px 1.6px rgba(10,10,12,0.42))`,
+            filter: `brightness(${(1.12 * ambFactor).toFixed(2)}) contrast(1.20) saturate(0.82) hue-rotate(-6deg) drop-shadow(0px 1.2px 1.6px rgba(10,10,12,0.34))`,
           };
         }
         if (metalLower.includes('diamond')) {
