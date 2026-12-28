@@ -1835,6 +1835,10 @@ export function smoothRingPose(prev, next) {
   const alpha = movePx > 10 ? 0.90 : movePx > 2.5 ? 0.68 : 0.38;
   const rotAlpha = Math.min(0.92, alpha + 0.1);
   const lerp = (a, b, t = alpha) => a + (b - a) * t;
+  const isSide = Math.abs(next.dorsalNormal?.z ?? 1) < 0.78;
+  const effectiveRadius = isSide
+    ? Math.max(next.fingerRadiusPx, prev.fingerRadiusPx * 0.92)
+    : next.fingerRadiusPx;
   return {
     ...next,
     xPct: lerp(prev.xPct, next.xPct),
@@ -1842,7 +1846,7 @@ export function smoothRingPose(prev, next) {
     centerTx: lerp(prev.centerTx, next.centerTx),
     centerTy: lerp(prev.centerTy, next.centerTy),
     centerTz: 0,
-    fingerRadiusPx: lerp(prev.fingerRadiusPx, next.fingerRadiusPx, 0.42),
+    fingerRadiusPx: lerp(prev.fingerRadiusPx, effectiveRadius, 0.42),
     fingerLengthPx: lerp(prev.fingerLengthPx, next.fingerLengthPx, 0.48),
     axis3D: normalize3({
       x: lerp(prev.axis3D.x, next.axis3D.x, rotAlpha),
