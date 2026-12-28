@@ -1909,14 +1909,14 @@ export function computeBracelet3DPose(
       { mediaW, mediaH, boxW, boxH, mirrored }
     );
     if (sampled) {
-      // Only blend sampled width strongly when hand faces front/back; trust 3D anatomy at side profile
-      const sampleWeight = 0.25 + 0.45 * facingFactor;
+      // Only blend sampled width when hand faces front/back; preserve full 3D wrist width at side profile
+      const sampleWeight = facingFactor > 0.55 ? 0.25 + 0.45 * facingFactor : 0;
       const adjustedSample =
-        facingFactor > 0.45 ? sampled.widthPx : wristWidthPx;
+        facingFactor > 0.55 ? Math.max(sampled.widthPx, wristWidthPx * 0.92) : wristWidthPx;
       wristWidthPx = clamp(
         wristWidthPx * (1 - sampleWeight) + adjustedSample * sampleWeight,
-        22,
-        Math.min(boxW * 0.34, palmLen3D * 0.86)
+        24,
+        Math.min(boxW * 0.34, palmLen3D * 0.88)
       );
       // Recenter directly between detected left & right wrist skin boundaries
       if (sampled.centerShiftPx) {
@@ -2151,7 +2151,11 @@ export function smoothBraceletPose(prev, next) {
       : yawDeg > 0
       ? 'Right Side'
       : 'Left Side';
-  const wristWidthPx = Math.round(lerp(prev.fingerRadiusPx, next.fingerRadiusPx, 0.32) * 2);
+  const effectiveNextRadius =
+    sideLabel === 'Right Side' || sideLabel === 'Left Side'
+      ? Math.max(next.fingerRadiusPx, prev.fingerRadiusPx * 0.92)
+      : next.fingerRadiusPx;
+  const wristWidthPx = Math.round(lerp(prev.fingerRadiusPx, effectiveNextRadius, 0.32) * 2);
 
   return {
     ...next,

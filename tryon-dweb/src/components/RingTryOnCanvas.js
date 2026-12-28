@@ -595,7 +595,7 @@ export const RING_WRAP_ARC = {
   rz: 0.82,
 };
 
-export const BRACELET_OCCLUDER_SCALE = { x: 0.98, y: 1.0, z: 0.65 };
+export const BRACELET_OCCLUDER_SCALE = { x: 0.98, y: 1.0, z: 0.90 };
 export const BRACELET_WRAP_ARC = {
   startA: Math.PI * 0.94,
   endA: Math.PI * 0.06,
@@ -932,7 +932,7 @@ function buildPolarBraceletMeshes(targetGroup, strip, metalMat, disposables) {
     const depthFrac = l / (layers - 1);
     // Natural oval wrist ratio (1.055 : 0.72) narrows visibly when rotated sideways
     const rx = 0.980 + depthFrac * 0.075;
-    const rz = 0.650 + depthFrac * 0.070;
+    const rz = 0.900 + depthFrac * 0.070;
     const { positions, uvs, indices } = computeFullWrapStripVertices(rx, rz, bandH, 72);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -997,7 +997,7 @@ function buildTwoSidedBraceletMeshes(
   targetGroup.clear();
 
   const innerRx = 0.980;
-  const innerRz = 0.650;
+  const innerRz = 0.900;
   const outerRx = 1.055;
   const outerRz = 0.720;
   const halfCirc = Math.PI * (outerRx + outerRz) * 0.5;
