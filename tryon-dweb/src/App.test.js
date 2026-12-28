@@ -1548,8 +1548,8 @@ test('unwrapAndMapChainToU normalizes diagonal, circular, and asymmetric loops i
       putImageData: (imgData) => {
         canvasBuffers.set(canvas, imgData);
       },
-      save: () => {},
-      restore: () => {},
+      save: () => { },
+      restore: () => { },
       drawImage: (src) => {
         const srcData = canvasBuffers.get(src);
         if (srcData) canvasBuffers.set(canvas, srcData);
@@ -1812,7 +1812,11 @@ test('3D bracelets track wrist pose like rings, polarly unwrap circular bracelet
   expect(wristBack.dorsalNormal.z).toBeLessThan(-0.9);
   expect(wristBack.trackedLabel).toContain('Back');
 
-  // Sideways 90° rotation keeps physical wrist width constant (no collapse) & reports Left/Right Side
+  // Sideways 90° and 3/4 oblique rotations scale wristDepthScale to fill full wrist silhouette while Front remains 1
+  const wristOblique = computeBracelet3DPose(mkHand(0.55, 0.45, 0.055), {
+    handedness: 'Left',
+    mirrored: true,
+  });
   const wristSide = computeBracelet3DPose(mkHand(0.50, 0.50, 0.09), {
     handedness: 'Left',
     mirrored: true,
@@ -1820,6 +1824,9 @@ test('3D bracelets track wrist pose like rings, polarly unwrap circular bracelet
   expect(Math.abs(wristSide.dorsalNormal.x)).toBeGreaterThan(0.9);
   expect(wristSide.trackedLabel).toMatch(/Left Side|Right Side/);
   expect(wristSide.wristWidthPx).toBeGreaterThan(ringPose.fingerRadiusPx * 2);
+  expect(wristFront.wristDepthScale).toBe(1);
+  expect(wristOblique.wristDepthScale).toBeGreaterThan(1.02);
+  expect(wristSide.wristDepthScale).toBeGreaterThan(1.1);
 
   // Great-circle slerp3 smoothly turns 180° around the wrist without collapsing to zero
   const midFlip = smoothBraceletPose(wristFront, wristBack);
@@ -2820,7 +2827,7 @@ test('stripRingInnerArchWall removes angled interior back-wall arch while keepin
         width: 0,
         height: 0,
         getContext: () => ({
-          drawImage: () => {},
+          drawImage: () => { },
         }),
       };
       return fakeOut;
@@ -2943,9 +2950,9 @@ test('levelBraceletArcStrip orients vertical bracelets horizontally and preserve
         width: 0,
         height: 0,
         getContext: () => ({
-          translate: () => {},
-          rotate: () => {},
-          drawImage: () => {},
+          translate: () => { },
+          rotate: () => { },
+          drawImage: () => { },
           imageSmoothingEnabled: true,
           imageSmoothingQuality: 'high',
           getImageData: (_x, _y, cw, ch) => {
