@@ -2256,11 +2256,15 @@ export function smoothBraceletPose(prev, next) {
     absYaw < 38
       ? 'Front'
       : absYaw > 142
-        ? 'Back'
-        : yawDeg > 0
-          ? 'Right Side'
-          : 'Left Side';
-  const wristWidthPx = Math.round(lerp(prev.fingerRadiusPx, next.fingerRadiusPx, 0.32) * 2);
+      ? 'Back'
+      : yawDeg > 0
+      ? 'Right Side'
+      : 'Left Side';
+  const effectiveNextRadius =
+    sideLabel === 'Right Side' || sideLabel === 'Left Side'
+      ? Math.max(next.fingerRadiusPx, prev.fingerRadiusPx * 0.92)
+      : next.fingerRadiusPx;
+  const wristWidthPx = Math.round(lerp(prev.fingerRadiusPx, effectiveNextRadius, 0.32) * 2);
 
   return {
     ...next,
