@@ -314,14 +314,31 @@ export function sampleFingerWidthAndLight(
       };
     };
 
-    const centerPxRgb = readAtBoxPx(centerPx, centerPy);
+    const centerPxRgb = (() => {
+      if (!chromaAware) return readAtBoxPx(centerPx, centerPy);
+      // 5-point trimmed skin mean around wrist center rejects single-pixel glare or wrist crease outliers
+      const orthoX = -perpPxY;
+      const orthoY = perpPxX;
+      const pts = [
+        readAtBoxPx(centerPx, centerPy),
+        readAtBoxPx(centerPx - perpPxX * 3, centerPy - perpPxY * 3),
+        readAtBoxPx(centerPx + perpPxX * 3, centerPy + perpPxY * 3),
+        readAtBoxPx(centerPx - orthoX * 3, centerPy - orthoY * 3),
+        readAtBoxPx(centerPx + orthoX * 3, centerPy + orthoY * 3),
+      ].sort((a, b) => a.luma - b.luma);
+      const mid = pts.slice(1, 4);
+      const r = (mid[0].r + mid[1].r + mid[2].r) / 3;
+      const g = (mid[0].g + mid[1].g + mid[2].g) / 3;
+      const b = (mid[0].b + mid[1].b + mid[2].b) / 3;
+      return { r, g, b, luma: 0.299 * r + 0.587 * g + 0.114 * b };
+    })();
     const centerSum = Math.max(24, centerPxRgb.r + centerPxRgb.g + centerPxRgb.b);
     const centerCr = centerPxRgb.r / centerSum;
     const centerCg = centerPxRgb.g / centerSum;
     const centerCb = centerPxRgb.b / centerSum;
 
     const steps = chromaAware ? 24 : 16;
-    const maxHalfPx = clamp(estWidthPx * (chromaAware ? 1.25 : 0.78), 8, boxW * (chromaAware ? 0.34 : 0.16));
+    const maxHalfPx = clamp(estWidthPx * (chromaAware ? 1.25 : 0.78), 8, boxW * (chromaAware ? 0.36 : 0.16));
 
     const findHalfEdge = (dir) => {
       let prevLuma = centerPxRgb.luma;
@@ -343,12 +360,16 @@ export function sampleFingerWidthAndLight(
           const darkStep = prevLuma - sample.luma;
           const brightJump = sample.luma - prevLuma;
           if (
-            chromaDiff > 0.105 ||
+            chromaDiff > 0.118 ||
             lumaDrop > centerPxRgb.luma * 0.60 ||
             (s >= 3 &&
               darkStep > Math.max(28, prevLuma * 0.32) &&
               (chromaDiff > 0.055 || sample.luma < centerPxRgb.luma * 0.55)) ||
-            (s >= 3 && brightJump > Math.max(34, prevLuma * 0.28) && sample.luma > 205)
+            (s >= 3 &&
+              ((brightJump > Math.max(34, prevLuma * 0.28) &&
+                sample.luma > 205 &&
+                chromaDiff > 0.045) ||
+                (brightJump > 52 && sample.luma > 225)))
           ) {
             return distPx;
           }
@@ -1925,8 +1946,9 @@ export function computeBracelet3DPose(
   let wristWidthPx = clamp(
     Math.max(estFromLen * 0.86, estFromSpan * 0.55 + estFromLen * 0.45),
     24,
-    boxW * 0.34
+    boxW * 0.44
   );
+  const landmarkWristPx = wristWidthPx;
 
   // Check how front-facing vs side-facing the palm is so side-profile skin sampling
   // doesn't shrink the 3D bracelet's physical circumference.
@@ -1941,25 +1963,24 @@ export function computeBracelet3DPose(
   if (mediaEl) {
     const perpPxX = -dir2DY;
     const perpPxY = dir2DX;
+    // Use chromaticity-aware skin edge sampling across ALL wrist views so uneven window lighting or shadows never cut wrist width short
     const sampled = sampleFingerWidthAndLight(
       mediaEl,
       centerPx,
       centerPy,
       perpPxX,
       perpPxY,
-      wristWidthPx * (isSideMode ? 0.76 + 0.24 * facingFactor : 0.68 + 0.32 * facingFactor),
-      isSideMode
-        ? {
-            mediaW,
-            mediaH,
-            boxW,
-            boxH,
-            mirrored,
-            minScale: 0.72,
-            maxScale: 1.85,
-            chromaAware: true,
-          }
-        : { mediaW, mediaH, boxW, boxH, mirrored }
+      wristWidthPx * (isSideMode ? 0.76 + 0.24 * facingFactor : 0.90 + 0.10 * facingFactor),
+      {
+        mediaW,
+        mediaH,
+        boxW,
+        boxH,
+        mirrored,
+        minScale: 0.70,
+        maxScale: 1.90,
+        chromaAware: true,
+      }
     );
     if (sampled) {
       if (isSideMode) {
@@ -1978,27 +1999,26 @@ export function computeBracelet3DPose(
         // If even max depth scale cannot cover an unusually wide oblique/side wrist, widen base radius cleanly
         const projectedRatioAtCap = Math.hypot(xContrib, 0.72 * cappedDepth * sinFactor);
         if (desiredRatio > projectedRatioAtCap && projectedRatioAtCap > 0.1) {
-          const radiusBoost = clamp(desiredRatio / projectedRatioAtCap, 1.0, 1.32);
+          const radiusBoost = clamp(desiredRatio / projectedRatioAtCap, 1.0, 1.40);
           wristWidthPx = clamp(
             wristWidthPx * (1 + (radiusBoost - 1) * sideBlend),
             24,
-            boxW * 0.38
+            boxW * 0.44
           );
         }
       } else {
-        // Preserve untouched Front/Back View fitting
-        const sampleWeight = 0.25 + 0.45 * facingFactor;
-        const adjustedSample =
-          facingFactor > 0.45 ? sampled.widthPx : wristWidthPx;
+        // Front/Back View: adapt automatically to actual tracked wrist width (+6% wrap margin for innerRx = 0.98)
+        const targetFrontWidth = sampled.widthPx * 1.06;
+        const sampleWeight = 0.82;
         wristWidthPx = clamp(
-          wristWidthPx * (1 - sampleWeight) + adjustedSample * sampleWeight,
-          22,
-          Math.min(boxW * 0.34, palmLen3D * 0.86)
+          wristWidthPx * (1 - sampleWeight) + targetFrontWidth * sampleWeight,
+          Math.max(22, landmarkWristPx * 0.68),
+          Math.min(boxW * 0.46, Math.max(palmLen3D * 1.35, landmarkWristPx * 1.52))
         );
       }
-      // Recenter directly between detected left & right wrist skin boundaries (full recentering in Side/3-4 View)
+      // Recenter directly between detected left & right wrist skin boundaries across all views
       if (sampled.centerShiftPx) {
-        const shiftGain = 0.60 + 0.40 * sideBlend;
+        const shiftGain = 0.85 + 0.15 * sideBlend;
         centerPx += perpPxX * sampled.centerShiftPx * shiftGain;
         centerPy += perpPxY * sampled.centerShiftPx * shiftGain;
       }
