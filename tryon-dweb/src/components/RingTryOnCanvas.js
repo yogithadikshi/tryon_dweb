@@ -944,31 +944,31 @@ function buildPolarBraceletMeshes(targetGroup, strip, metalMat, disposables) {
     // Preserve exact original photo texture/links with rich metallic & diamond contrast (no white blowout)
     const mat = isOuter
       ? new THREE.MeshStandardMaterial({
-          map: stripTex,
-          emissive: new THREE.Color('#ffffff'),
-          emissiveMap: stripTex,
-          emissiveIntensity: 0.12,
-          metalness: 0.24,
-          roughness: 0.38,
-          envMapIntensity: 0.65,
-          transparent: true,
-          alphaTest: 0.04,
-          side: THREE.DoubleSide,
-          depthTest: true,
-          depthWrite: true,
-        })
+        map: stripTex,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap: stripTex,
+        emissiveIntensity: 0.12,
+        metalness: 0.24,
+        roughness: 0.38,
+        envMapIntensity: 0.65,
+        transparent: true,
+        alphaTest: 0.04,
+        side: THREE.DoubleSide,
+        depthTest: true,
+        depthWrite: true,
+      })
       : new THREE.MeshStandardMaterial({
-          color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
-          map: stripTex,
-          metalness: 0.30,
-          roughness: 0.46,
-          envMapIntensity: 0.75,
-          transparent: true,
-          alphaTest: 0.22,
-          side: THREE.DoubleSide,
-          depthTest: true,
-          depthWrite: true,
-        });
+        color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
+        map: stripTex,
+        metalness: 0.30,
+        roughness: 0.46,
+        envMapIntensity: 0.75,
+        transparent: true,
+        alphaTest: 0.22,
+        side: THREE.DoubleSide,
+        depthTest: true,
+        depthWrite: true,
+      });
 
     if (isOuter) outerMat = mat;
     disposables.push(geo, mat);
@@ -1043,33 +1043,33 @@ function buildTwoSidedBraceletMeshes(
       const isOuter = l === layers - 1;
       const mat = isOuter
         ? new THREE.MeshStandardMaterial({
-            map: tex,
-            emissive: new THREE.Color('#ffffff'),
-            emissiveMap: tex,
-            emissiveIntensity: 0.12,
-            metalness: 0.24,
-            roughness: 0.38,
-            envMapIntensity: 0.65,
-            vertexColors: true,
-            transparent: true,
-            alphaTest: 0.04,
-            side: THREE.DoubleSide,
-            depthTest: true,
-            depthWrite: true,
-          })
+          map: tex,
+          emissive: new THREE.Color('#ffffff'),
+          emissiveMap: tex,
+          emissiveIntensity: 0.12,
+          metalness: 0.24,
+          roughness: 0.38,
+          envMapIntensity: 0.65,
+          vertexColors: true,
+          transparent: true,
+          alphaTest: 0.04,
+          side: THREE.DoubleSide,
+          depthTest: true,
+          depthWrite: true,
+        })
         : new THREE.MeshStandardMaterial({
-            color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
-            map: tex,
-            metalness: 0.28,
-            roughness: 0.46,
-            envMapIntensity: 0.75,
-            vertexColors: true,
-            transparent: true,
-            alphaTest: 0.18,
-            side: THREE.DoubleSide,
-            depthTest: true,
-            depthWrite: true,
-          });
+          color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
+          map: tex,
+          metalness: 0.28,
+          roughness: 0.46,
+          envMapIntensity: 0.75,
+          vertexColors: true,
+          transparent: true,
+          alphaTest: 0.18,
+          side: THREE.DoubleSide,
+          depthTest: true,
+          depthWrite: true,
+        });
 
       if (isOuter) outerMat = mat;
       disposables.push(geo, mat);
@@ -1242,33 +1242,33 @@ function buildTexturedRingMeshes(
       const isOuter = l === layers - 1;
       const mat = isOuter
         ? new THREE.MeshStandardMaterial({
-            map: tex,
-            emissive: new THREE.Color('#ffffff'),
-            emissiveMap: tex,
-            emissiveIntensity: 0.34,
-            metalness: 0.20,
-            roughness: 0.38,
-            envMapIntensity: 0.60,
-            vertexColors: true,
-            transparent: true,
-            alphaTest: 0.14,
-            side: THREE.DoubleSide,
-            depthTest: true,
-            depthWrite: true,
-          })
+          map: tex,
+          emissive: new THREE.Color('#ffffff'),
+          emissiveMap: tex,
+          emissiveIntensity: 0.34,
+          metalness: 0.20,
+          roughness: 0.38,
+          envMapIntensity: 0.60,
+          vertexColors: true,
+          transparent: true,
+          alphaTest: 0.14,
+          side: THREE.DoubleSide,
+          depthTest: true,
+          depthWrite: true,
+        })
         : new THREE.MeshStandardMaterial({
-            color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
-            map: tex,
-            metalness: 0.30,
-            roughness: 0.46,
-            envMapIntensity: 0.70,
-            vertexColors: true,
-            transparent: true,
-            alphaTest: 0.24,
-            side: THREE.DoubleSide,
-            depthTest: true,
-            depthWrite: true,
-          });
+          color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
+          map: tex,
+          metalness: 0.30,
+          roughness: 0.46,
+          envMapIntensity: 0.70,
+          vertexColors: true,
+          transparent: true,
+          alphaTest: 0.24,
+          side: THREE.DoubleSide,
+          depthTest: true,
+          depthWrite: true,
+        });
 
       if (isOuter) outerMat = mat;
       disposables.push(geo, mat);
@@ -1339,7 +1339,7 @@ function buildTexturedRingMeshes(
       targetGroup.add(mesh);
     };
 
-    buildRimCap( bandH * 0.5, Math.PI, 0, 52);
+    buildRimCap(bandH * 0.5, Math.PI, 0, 52);
     buildRimCap(-bandH * 0.5, Math.PI, 0, 52);
   }
 
@@ -1765,7 +1765,11 @@ export default function RingTryOnCanvas({
         );
 
         const r = Math.max(8, pose.fingerRadiusPx);
-        st.fingerAnchor.scale.set(r, r, r);
+        const depthScale =
+          isBracelet && pose.wristDepthScale
+            ? Math.max(0.88, Math.min(1.60, pose.wristDepthScale))
+            : 1.0;
+        st.fingerAnchor.scale.set(r, r, r * depthScale);
 
         // Build orthonormal finger basis: +Y = proximal finger axis, +Z = dorsal normal
         tmpUp.set(pose.axis3D.x, pose.axis3D.y, pose.axis3D.z).normalize();
@@ -2078,11 +2082,10 @@ export default function RingTryOnCanvas({
     <div
       ref={containerRef}
       onPointerDown={interactive ? onPointerDown : undefined}
-      className={`absolute inset-0 ${
-        interactive
-          ? 'pointer-events-auto cursor-grab active:cursor-grabbing touch-none'
-          : 'pointer-events-none'
-      }`}
+      className={`absolute inset-0 ${interactive
+        ? 'pointer-events-auto cursor-grab active:cursor-grabbing touch-none'
+        : 'pointer-events-none'
+        }`}
       title={
         isBracelet
           ? '3D Bracelet Try-On · Drag to fine-tune position'

@@ -95,10 +95,10 @@ export default function TryOnStudio({
   const activeMode = uploadedImage
     ? 'upload'
     : snapshotUrl
-    ? 'snapshot'
-    : mode === 'camera' || mode === 'capture'
-    ? mode
-    : 'preview';
+      ? 'snapshot'
+      : mode === 'camera' || mode === 'capture'
+        ? mode
+        : 'preview';
 
   const getPieceZone = (piece) =>
     piece?.tryOnZone || getTryOnZoneForCategory(piece?.category || '');
@@ -376,7 +376,7 @@ export default function TryOnStudio({
     };
 
     cameraAcquisitionChain = cameraAcquisitionChain
-      .catch(() => {})
+      .catch(() => { })
       .then(() => {
         if (cancelled) return null;
         return openCameraStream();
@@ -398,13 +398,13 @@ export default function TryOnStudio({
           video.muted = true;
           video.playsInline = true;
           video.onloadedmetadata = () => {
-            video.play?.().catch(() => {});
+            video.play?.().catch(() => { });
             markReady();
           };
           video.onloadeddata = markReady;
           video.oncanplay = markReady;
           video.srcObject = stream;
-          video.play?.().catch(() => {});
+          video.play?.().catch(() => { });
           if (video.readyState >= 2) {
             markReady();
           }
@@ -507,10 +507,10 @@ export default function TryOnStudio({
           activeZones.length > 1
             ? 'Show face, neck, or hand to auto-fit all ornaments'
             : needsHand
-            ? 'Show hand in camera to auto-fit'
-            : activeZones.includes('necklace')
-            ? 'Show shoulders & neckline to auto-fit'
-            : 'Center face in camera to auto-fit'
+              ? 'Show hand in camera to auto-fit'
+              : activeZones.includes('necklace')
+                ? 'Show shoulders & neckline to auto-fit'
+                : 'Center face in camera to auto-fit'
         );
 
         const tick = () => {
@@ -630,17 +630,17 @@ export default function TryOnStudio({
                   const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
                   const liveBody = poseLm
                     ? computeFaceAnchors(faceLm, zone, {
-                        mediaEl: video,
-                        mediaW: video.videoWidth,
-                        mediaH: video.videoHeight,
-                        boxW: box.width,
-                        boxH: box.height,
-                        mirrored: true,
-                        category: zonePiece?.category || '',
-                        audience: zonePiece?.audience || '',
-                        poseLandmarks: poseLm,
-                        noseSide: selectedNoseSide,
-                      })
+                      mediaEl: video,
+                      mediaW: video.videoWidth,
+                      mediaH: video.videoHeight,
+                      boxW: box.width,
+                      boxH: box.height,
+                      mirrored: true,
+                      category: zonePiece?.category || '',
+                      audience: zonePiece?.audience || '',
+                      poseLandmarks: poseLm,
+                      noseSide: selectedNoseSide,
+                    })
                     : null;
                   if (
                     liveBody &&
@@ -711,10 +711,10 @@ export default function TryOnStudio({
                 activeZones.length === 1 && activeZones[0] === 'ring'
                   ? 'Show hand in camera to fit 3D ring'
                   : activeZones.length === 1 && activeZones[0] === 'bracelet'
-                  ? 'Show wrist in camera to fit 3D bracelet'
-                  : needsHand && !needsFace
-                  ? 'Show hand in camera to auto-fit'
-                  : 'Center face or body in camera to auto-fit'
+                    ? 'Show wrist in camera to fit 3D bracelet'
+                    : needsHand && !needsFace
+                      ? 'Show hand in camera to auto-fit'
+                      : 'Center face or body in camera to auto-fit'
               );
             }
           }
@@ -1080,8 +1080,8 @@ export default function TryOnStudio({
             anchor.key === 'ear-left'
               ? 'left'
               : anchor.key === 'ear-right'
-              ? 'right'
-              : null,
+                ? 'right'
+                : null,
           chainFlexPct: anchor.chainFlexPct ?? 104,
           chainLengthPx: anchor.chainLengthPx ?? null,
         };
@@ -1146,15 +1146,13 @@ export default function TryOnStudio({
     <div className={wrapperClass}>
       {/* Header Bar inside Studio */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-4 ${
-          isFullScreen ? 'px-6 sm:px-10 py-4 border-b border-white/10 bg-[#091933]' : 'mb-4'
-        }`}
+        className={`flex flex-wrap items-center justify-between gap-4 ${isFullScreen ? 'px-6 sm:px-10 py-4 border-b border-white/10 bg-[#091933]' : 'mb-4'
+          }`}
       >
         <div>
           <h1
-            className={`font-sans text-[26px] sm:text-[34px] font-bold tracking-[-0.02em] leading-tight ${
-              isFullScreen ? 'text-white' : 'text-[#091933]'
-            }`}
+            className={`font-sans text-[26px] sm:text-[34px] font-bold tracking-[-0.02em] leading-tight ${isFullScreen ? 'text-white' : 'text-[#091933]'
+              }`}
           >
             <span>Virtual </span>
             <span className="font-bold gold-shimmer-text bg-clip-text text-transparent pr-1">
@@ -1170,13 +1168,12 @@ export default function TryOnStudio({
           <button
             type="button"
             onClick={handleToggleMultiWear}
-            className={`rounded-full px-4 py-2 text-xs font-semibold border transition ${
-              multiWear
-                ? 'bg-[#091933] text-gold-300 border-gold-400/60'
-                : isFullScreen
+            className={`rounded-full px-4 py-2 text-xs font-semibold border transition ${multiWear
+              ? 'bg-[#091933] text-gold-300 border-gold-400/60'
+              : isFullScreen
                 ? 'bg-white/10 text-white border-white/20'
                 : 'bg-white text-[#091933] border-[#091933]/20'
-            }`}
+              }`}
           >
             {multiWear ? `Multi-Wear: ON (${wornPieces.length})` : 'Multi-Wear: OFF'}
           </button>
@@ -1185,13 +1182,12 @@ export default function TryOnStudio({
             <button
               type="button"
               onClick={() => setAutoTrack((prev) => !prev)}
-              className={`rounded-full px-4 py-2 text-xs font-semibold border transition ${
-                autoTrack
-                  ? 'bg-[#091933] text-gold-300 border-gold-400/60'
-                  : isFullScreen
+              className={`rounded-full px-4 py-2 text-xs font-semibold border transition ${autoTrack
+                ? 'bg-[#091933] text-gold-300 border-gold-400/60'
+                : isFullScreen
                   ? 'bg-white/10 text-white border-white/20'
                   : 'bg-white text-[#091933] border-[#091933]/20'
-              }`}
+                }`}
             >
               {autoTrack ? 'MediaPipe AI: ON' : 'MediaPipe AI: OFF'}
             </button>
@@ -1206,11 +1202,10 @@ export default function TryOnStudio({
                 setCameraError('');
                 setCameraRetryKey((k) => k + 1);
               }}
-              className={`rounded-full px-5 py-2 text-xs sm:text-sm font-medium border transition ${
-                isFullScreen
-                  ? 'border-gold-400/50 text-gold-300 bg-white/10 hover:bg-white/15'
-                  : 'border-[#091933]/25 text-[#091933] bg-white hover:bg-ivory-200'
-              }`}
+              className={`rounded-full px-5 py-2 text-xs sm:text-sm font-medium border transition ${isFullScreen
+                ? 'border-gold-400/50 text-gold-300 bg-white/10 hover:bg-white/15'
+                : 'border-[#091933]/25 text-[#091933] bg-white hover:bg-ivory-200'
+                }`}
             >
               Live Camera
             </button>
@@ -1219,11 +1214,10 @@ export default function TryOnStudio({
           <button
             type="button"
             onClick={onRequestUpload}
-            className={`rounded-full px-5 py-2 text-xs sm:text-sm font-medium border transition ${
-              isFullScreen
-                ? 'border-white/20 text-white bg-white/5 hover:bg-white/10'
-                : 'border-[#091933]/20 text-[#091933] bg-white hover:bg-ivory-200'
-            }`}
+            className={`rounded-full px-5 py-2 text-xs sm:text-sm font-medium border transition ${isFullScreen
+              ? 'border-white/20 text-white bg-white/5 hover:bg-white/10'
+              : 'border-[#091933]/20 text-[#091933] bg-white hover:bg-ivory-200'
+              }`}
           >
             Upload Portrait
           </button>
@@ -1252,9 +1246,8 @@ export default function TryOnStudio({
 
       {/* Main Workspace Grid */}
       <div
-        className={`grid grid-cols-1 lg:grid-cols-12 gap-6 ${
-          isFullScreen ? 'flex-1 p-5 sm:p-8 overflow-y-auto' : ''
-        }`}
+        className={`grid grid-cols-1 lg:grid-cols-12 gap-6 ${isFullScreen ? 'flex-1 p-5 sm:p-8 overflow-y-auto' : ''
+          }`}
       >
         {/* Mirror Viewport */}
         <div className="lg:col-span-8 flex flex-col">
@@ -1272,11 +1265,10 @@ export default function TryOnStudio({
               setDraggingPieceId(null);
               setDraggingAnchorKey(null);
             }}
-            className={`relative w-full ${
-              displayImage
-                ? 'min-h-[420px] h-[calc(100vh-200px)] max-h-[780px]'
-                : 'aspect-[16/10] min-h-[340px]'
-            } rounded-[22px] overflow-hidden mirror-radial-bg border border-[#1E3B6E]/65 shadow-[0_24px_65px_rgba(9,25,51,0.28)] select-none`}
+            className={`relative w-full ${displayImage
+              ? 'min-h-[420px] h-[calc(100vh-200px)] max-h-[780px]'
+              : 'aspect-[16/10] min-h-[340px]'
+              } rounded-[22px] overflow-hidden mirror-radial-bg border border-[#1E3B6E]/65 shadow-[0_24px_65px_rgba(9,25,51,0.28)] select-none`}
           >
             {/* Background Portrait / Camera Stream / Silhouette */}
             {displayImage ? (
@@ -1449,12 +1441,12 @@ export default function TryOnStudio({
               const hiResScale = ov.singleEarring
                 ? ov.scale * 0.64
                 : ov.foldMaangTikka
-                ? ov.scale * 0.72
-                : ov.drapeNecklace
-                ? ov.scale * 0.72
-                : ov.fitNosePin
-                ? ov.scale
-                : ov.scale * 0.85;
+                  ? ov.scale * 0.72
+                  : ov.drapeNecklace
+                    ? ov.scale * 0.72
+                    : ov.fitNosePin
+                      ? ov.scale
+                      : ov.scale * 0.85;
               const rx = ov.rotateX || 0;
               const ry = ov.rotateY || 0;
               const yawVal = ov.yawOffset || 0;
@@ -1466,13 +1458,13 @@ export default function TryOnStudio({
                 turnStrength > 0.02
                   ? yawVal > 0
                     ? `linear-gradient(to right, #000 0%, #000 ${(
-                        92 -
-                        turnStrength * 36
-                      ).toFixed(1)}%, transparent ${(100 - turnStrength * 14).toFixed(1)}%)`
+                      92 -
+                      turnStrength * 36
+                    ).toFixed(1)}%, transparent ${(100 - turnStrength * 14).toFixed(1)}%)`
                     : `linear-gradient(to left, #000 0%, #000 ${(
-                        92 -
-                        turnStrength * 36
-                      ).toFixed(1)}%, transparent ${(100 - turnStrength * 14).toFixed(1)}%)`
+                      92 -
+                      turnStrength * 36
+                    ).toFixed(1)}%, transparent ${(100 - turnStrength * 14).toFixed(1)}%)`
                   : undefined;
 
               const overlayNode = (
@@ -1499,35 +1491,33 @@ export default function TryOnStudio({
                     transformOrigin: ov.singleEarring
                       ? '50% 9%'
                       : ov.foldMaangTikka
-                      ? (() => {
+                        ? (() => {
                           const cfp = ov.chainFlexPct ?? 104;
                           const chainPct = (cfp / (100 + cfp)) * 100;
                           return `50% ${chainPct.toFixed(1)}%`;
                         })()
-                      : ov.drapeNecklace
-                      ? '50% 62%'
-                      : 'center center',
-                    transform: `perspective(560px) ${
-                      ov.singleEarring
-                        ? 'translate(-50%, -9%)'
-                        : ov.foldMaangTikka
-                        ? (() => {
-                            const cfp = ov.chainFlexPct ?? 104;
-                            const chainPct = (cfp / (100 + cfp)) * 100;
-                            return `translate(-50%, -${chainPct.toFixed(1)}%)`;
-                          })()
                         : ov.drapeNecklace
-                        ? 'translate(-50%, -62%)'
-                        : 'translate(-50%, -50%)'
-                    } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
+                          ? '50% 62%'
+                          : 'center center',
+                    transform: `perspective(560px) ${ov.singleEarring
+                      ? 'translate(-50%, -9%)'
+                      : ov.foldMaangTikka
+                        ? (() => {
+                          const cfp = ov.chainFlexPct ?? 104;
+                          const chainPct = (cfp / (100 + cfp)) * 100;
+                          return `translate(-50%, -${chainPct.toFixed(1)}%)`;
+                        })()
+                        : ov.drapeNecklace
+                          ? 'translate(-50%, -62%)'
+                          : 'translate(-50%, -50%)'
+                      } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
                   }}
-                  className={`pointer-events-auto absolute cursor-grab active:cursor-grabbing ${
-                    ov.drapeNecklace
-                      ? 'drop-shadow-[0_2px_3px_rgba(24,12,2,0.45)]'
-                      : ov.fitNosePin || ov.foldMaangTikka
+                  className={`pointer-events-auto absolute cursor-grab active:cursor-grabbing ${ov.drapeNecklace
+                    ? 'drop-shadow-[0_2px_3px_rgba(24,12,2,0.45)]'
+                    : ov.fitNosePin || ov.foldMaangTikka
                       ? ''
                       : 'drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]'
-                  } touch-none`}
+                    } touch-none`}
                   title={`Drag to fine-tune ${ov.piece.name}`}
                 >
                   <JewelleryVisual
@@ -1547,20 +1537,20 @@ export default function TryOnStudio({
                           ? 'w-24 h-36 pointer-events-none'
                           : 'w-20 h-32 sm:w-24 sm:h-36 pointer-events-none'
                         : ov.foldMaangTikka
-                        ? ov.isTracked
-                          ? 'w-[74px] h-[160px] pointer-events-none'
-                          : 'w-16 h-36 sm:w-[74px] sm:h-[160px] pointer-events-none'
-                        : ov.drapeNecklace
-                        ? ov.isTracked
-                          ? 'w-52 pointer-events-none'
-                          : 'w-44 sm:w-52 pointer-events-none'
-                        : ov.fitNosePin
-                        ? ov.isTracked
-                          ? 'w-8 h-9 pointer-events-none'
-                          : 'w-7 h-8 sm:w-8 sm:h-9 pointer-events-none'
-                        : ov.isTracked
-                        ? 'w-52 h-52 pointer-events-none'
-                        : 'w-44 h-44 sm:w-52 sm:h-52 pointer-events-none'
+                          ? ov.isTracked
+                            ? 'w-[74px] h-[160px] pointer-events-none'
+                            : 'w-16 h-36 sm:w-[74px] sm:h-[160px] pointer-events-none'
+                          : ov.drapeNecklace
+                            ? ov.isTracked
+                              ? 'w-52 pointer-events-none'
+                              : 'w-44 sm:w-52 pointer-events-none'
+                            : ov.fitNosePin
+                              ? ov.isTracked
+                                ? 'w-8 h-9 pointer-events-none'
+                                : 'w-7 h-8 sm:w-8 sm:h-9 pointer-events-none'
+                              : ov.isTracked
+                                ? 'w-52 h-52 pointer-events-none'
+                                : 'w-44 h-44 sm:w-52 sm:h-52 pointer-events-none'
                     }
                   />
                 </div>
@@ -1653,9 +1643,8 @@ export default function TryOnStudio({
                         setRingView(idx === 0 ? 'front' : 'back');
                       }
                     }}
-                    className={`w-12 h-12 rounded-lg overflow-hidden border transition shrink-0 bg-[#091933] ${
-                      active ? 'border-gold-400 ring-2 ring-gold-300/40' : 'border-slate-300/50 opacity-80 hover:opacity-100'
-                    }`}
+                    className={`w-12 h-12 rounded-lg overflow-hidden border transition shrink-0 bg-[#091933] ${active ? 'border-gold-400 ring-2 ring-gold-300/40' : 'border-slate-300/50 opacity-80 hover:opacity-100'
+                      }`}
                   >
                     <img
                       src={img.url}
@@ -1682,11 +1671,10 @@ export default function TryOnStudio({
                 return (
                   <div
                     key={wp.id}
-                    className={`inline-flex items-center gap-1.5 rounded-full pl-3 pr-1.5 py-1 text-xs border transition ${
-                      isFocused
-                        ? 'bg-[#102A52] border-gold-300 text-gold-200 font-semibold'
-                        : 'bg-white/[0.05] border-white/15 text-slate-200 hover:border-white/30'
-                    }`}
+                    className={`inline-flex items-center gap-1.5 rounded-full pl-3 pr-1.5 py-1 text-xs border transition ${isFocused
+                      ? 'bg-[#102A52] border-gold-300 text-gold-200 font-semibold'
+                      : 'bg-white/[0.05] border-white/15 text-slate-200 hover:border-white/30'
+                      }`}
                   >
                     <button
                       type="button"
@@ -1747,11 +1735,10 @@ export default function TryOnStudio({
                           });
                           onSelectPiece?.(wornNosePiece);
                         }}
-                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
-                          isActive
-                            ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
-                            : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
-                        }`}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${isActive
+                          ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                          : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                          }`}
                       >
                         <span className="relative z-10">{sideOpt.label}</span>
                       </button>
@@ -1777,11 +1764,10 @@ export default function TryOnStudio({
                           setSelectedFinger(f.id);
                           onSelectPiece?.(wornRingPiece);
                         }}
-                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
-                          isActive
-                            ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
-                            : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
-                        }`}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${isActive
+                          ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                          : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                          }`}
                       >
                         <span className="relative z-10">{f.label}</span>
                       </button>
@@ -1809,11 +1795,10 @@ export default function TryOnStudio({
                             activeImageUrl: wornRingPiece.primaryImageUrl || null,
                           });
                         }}
-                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
-                          active
-                            ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
-                            : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
-                        }`}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${active
+                          ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                          : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                          }`}
                       >
                         <span className="relative z-10">{v.label}</span>
                       </button>
@@ -1857,11 +1842,10 @@ export default function TryOnStudio({
                             activeImageUrl: wornBraceletPiece.primaryImageUrl || null,
                           });
                         }}
-                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
-                          active
-                            ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
-                            : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
-                        }`}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${active
+                          ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                          : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                          }`}
                       >
                         <span className="relative z-10">{v.label}</span>
                       </button>
@@ -2033,13 +2017,12 @@ export default function TryOnStudio({
                 return (
                   <div
                     key={piece.id}
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border transition ${
-                      isSelected
-                        ? 'bg-[#102A52] border-gold-300/75 shadow-[0_0_22px_rgba(229,202,138,0.20)]'
-                        : isWorn
+                    className={`flex items-center gap-2 p-2.5 rounded-xl border transition ${isSelected
+                      ? 'bg-[#102A52] border-gold-300/75 shadow-[0_0_22px_rgba(229,202,138,0.20)]'
+                      : isWorn
                         ? 'bg-[#0E2448] border-gold-400/45'
                         : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
-                    }`}
+                      }`}
                   >
                     <button
                       type="button"
@@ -2073,11 +2056,10 @@ export default function TryOnStudio({
                         onClick={() => handleToggleLayerPiece(piece)}
                         aria-label={isWorn ? `Remove ${piece.name} from worn look` : `Layer ${piece.name} onto look`}
                         title={isWorn ? 'Remove from worn ornaments' : 'Add / layer with current ornaments'}
-                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold border transition ${
-                          isWorn
-                            ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200 hover:bg-rose-500/30 hover:border-rose-400/50 hover:text-rose-100'
-                            : 'bg-white/10 border-white/20 text-gold-200 hover:bg-gold-400 hover:text-[#091933]'
-                        }`}
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold border transition ${isWorn
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200 hover:bg-rose-500/30 hover:border-rose-400/50 hover:text-rose-100'
+                          : 'bg-white/10 border-white/20 text-gold-200 hover:bg-gold-400 hover:text-[#091933]'
+                          }`}
                       >
                         {isWorn ? '✓' : '+'}
                       </button>
