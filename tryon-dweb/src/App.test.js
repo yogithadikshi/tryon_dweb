@@ -29,6 +29,8 @@ import {
   levelBraceletArcStrip,
   polarUnwrapBraceletData,
   stripRingInnerArchWall,
+  unwrapCoiledBraceletData,
+  unwrapLinearBraceletData,
 } from './services/ringAssetAnalyzer';
 
 const {
@@ -1911,6 +1913,70 @@ test('3D bracelets track wrist pose like rings, polarly unwrap circular bracelet
   expect(cutY).not.toBeNull();
   expect(cutY).toBeGreaterThanOrEqual(24);
   expect(cutY).toBeLessThanOrEqual(54);
+
+  // Straight/diagonal laid-out flat bracelet connects both end clasps cleanly for full 360° wrist wear,
+  // while open-cavity 3/4 oval cuffs return null to preserve wrap3d mode
+  expect(unwrapLinearBraceletData(backCuff, bw, bh, 256, 48)).toBeNull();
+  const dw = 140;
+  const dh = 140;
+  const diagData = new Uint8ClampedArray(dw * dh * 4);
+  for (let y = 0; y < dh; y++) {
+    for (let x = 0; x < dw; x++) {
+      // 45° laid-out gold band spanning (18,18)->(122,122), thickness +/-5px, plus slim S-hook tip at bottom-right
+      const along = (x + y - 36) / Math.SQRT2;
+      const perp = Math.abs(x - y) / Math.SQRT2;
+      const lenTotal = 104 * Math.SQRT2;
+      if (along >= 0 && along <= lenTotal) {
+        const halfW = along > lenTotal - 10 ? 2.5 : 5.5;
+        if (perp <= halfW) {
+          const idx = (y * dw + x) * 4;
+          diagData[idx] = 228;
+          diagData[idx + 1] = 178;
+          diagData[idx + 2] = 68;
+          diagData[idx + 3] = 255;
+        }
+      }
+    }
+  }
+  const linearStrip = unwrapLinearBraceletData(diagData, dw, dh, 256, 48);
+  expect(linearStrip).toBeTruthy();
+  expect(linearStrip.isLinear).toBe(true);
+  expect(linearStrip.isOpen).toBe(false);
+  expect(linearStrip.stripAspect).toBeGreaterThan(5);
+  const seamStartAlpha = linearStrip.data[(24 * 256 + 0) * 4 + 3];
+  const seamEndAlpha = linearStrip.data[(24 * 256 + 255) * 4 + 3];
+  expect(seamStartAlpha).toBeGreaterThan(150);
+  expect(seamEndAlpha).toBeGreaterThan(150);
+
+  // Coiled spiral bracelets hand off from polarUnwrapBraceletData to unwrapCoiledBraceletData cleanly
+  const sw = 120;
+  const sh = 120;
+  const spiralData = new Uint8ClampedArray(sw * sh * 4);
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const ang = Math.atan2(y - 60, x - 60);
+      const normAng = ang < 0 ? ang + Math.PI * 2 : ang;
+      // Spiral winding 1.35 turns from radius 46 inward to 25 (two distinct radial loops along bottom)
+      for (const turnAng of [normAng, normAng + Math.PI * 2]) {
+        if (turnAng <= 1.35 * Math.PI * 2) {
+          const targetR = 46 - (turnAng / (1.35 * Math.PI * 2)) * 24;
+          if (Math.abs(Math.hypot(x - 60, y - 60) - targetR) <= 4) {
+            const idx = (y * sw + x) * 4;
+            spiralData[idx] = 232;
+            spiralData[idx + 1] = 188;
+            spiralData[idx + 2] = 74;
+            spiralData[idx + 3] = 255;
+          }
+        }
+      }
+    }
+  }
+  expect(polarUnwrapBraceletData(spiralData, sw, sh, 256, 48)).toBeNull();
+  const coiledStrip = unwrapCoiledBraceletData(spiralData, sw, sh, 256, 48);
+  expect(coiledStrip).toBeTruthy();
+  expect(coiledStrip.isCoiled).toBe(true);
+  expect(coiledStrip.isOpen).toBe(false);
+  expect(coiledStrip.stripAspect).toBeGreaterThan(4);
 
   // Per-user wrist measurement & Front View / Back View switcher in TryOnStudio
   expect(wristPose.wristWidthPx).toBeGreaterThan(0);

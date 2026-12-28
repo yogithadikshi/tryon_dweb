@@ -910,7 +910,13 @@ export function computeFullWrapStripVertices(rx, rz, height, segsX = 72) {
   return { positions, uvs, indices };
 }
 
-function buildPolarBraceletMeshes(targetGroup, strip, metalMat, disposables) {
+function buildPolarBraceletMeshes(
+  targetGroup,
+  strip,
+  metalMat,
+  disposables,
+  { preservePhotoColor = true } = {}
+) {
   targetGroup.clear();
 
   const stripTex = new THREE.CanvasTexture(strip.canvas);
@@ -941,16 +947,16 @@ function buildPolarBraceletMeshes(targetGroup, strip, metalMat, disposables) {
     geo.computeVertexNormals();
 
     const isOuter = l === layers - 1;
-    // Preserve exact original photo texture/links with rich metallic & diamond contrast (no white blowout)
+    // Preserve exact original photo metal & gemstone color (Gold, Rose Gold, Silver, Diamond) cleanly
     const mat = isOuter
       ? new THREE.MeshStandardMaterial({
         map: stripTex,
         emissive: new THREE.Color('#ffffff'),
         emissiveMap: stripTex,
-        emissiveIntensity: 0.12,
-        metalness: 0.24,
-        roughness: 0.38,
-        envMapIntensity: 0.65,
+        emissiveIntensity: preservePhotoColor ? 0.56 : 0.12,
+        metalness: preservePhotoColor ? 0.08 : 0.24,
+        roughness: preservePhotoColor ? 0.34 : 0.38,
+        envMapIntensity: preservePhotoColor ? 0.48 : 0.65,
         transparent: true,
         alphaTest: 0.04,
         side: THREE.DoubleSide,
@@ -958,11 +964,13 @@ function buildPolarBraceletMeshes(targetGroup, strip, metalMat, disposables) {
         depthWrite: true,
       })
       : new THREE.MeshStandardMaterial({
-        color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
+        color: baseMetalColor.clone().multiplyScalar(
+          (preservePhotoColor ? 0.90 : 0.80) + (preservePhotoColor ? 0.10 : 0.16) * depthFrac
+        ),
         map: stripTex,
-        metalness: 0.30,
+        metalness: preservePhotoColor ? 0.14 : 0.30,
         roughness: 0.46,
-        envMapIntensity: 0.75,
+        envMapIntensity: preservePhotoColor ? 0.55 : 0.75,
         transparent: true,
         alphaTest: 0.22,
         side: THREE.DoubleSide,
@@ -992,7 +1000,8 @@ function buildTwoSidedBraceletMeshes(
   frontEntry,
   backEntry,
   metalMat,
-  disposables
+  disposables,
+  { preservePhotoColor = true } = {}
 ) {
   targetGroup.clear();
 
@@ -1046,11 +1055,11 @@ function buildTwoSidedBraceletMeshes(
           map: tex,
           emissive: new THREE.Color('#ffffff'),
           emissiveMap: tex,
-          emissiveIntensity: 0.12,
-          metalness: 0.24,
-          roughness: 0.38,
-          envMapIntensity: 0.65,
-          vertexColors: true,
+          emissiveIntensity: preservePhotoColor ? 0.56 : 0.12,
+          metalness: preservePhotoColor ? 0.08 : 0.24,
+          roughness: preservePhotoColor ? 0.34 : 0.38,
+          envMapIntensity: preservePhotoColor ? 0.48 : 0.65,
+          vertexColors: !preservePhotoColor,
           transparent: true,
           alphaTest: 0.04,
           side: THREE.DoubleSide,
@@ -1058,12 +1067,14 @@ function buildTwoSidedBraceletMeshes(
           depthWrite: true,
         })
         : new THREE.MeshStandardMaterial({
-          color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
+          color: baseMetalColor.clone().multiplyScalar(
+            (preservePhotoColor ? 0.90 : 0.80) + (preservePhotoColor ? 0.10 : 0.16) * depthFrac
+          ),
           map: tex,
-          metalness: 0.28,
+          metalness: preservePhotoColor ? 0.14 : 0.28,
           roughness: 0.46,
-          envMapIntensity: 0.75,
-          vertexColors: true,
+          envMapIntensity: preservePhotoColor ? 0.55 : 0.75,
+          vertexColors: !preservePhotoColor,
           transparent: true,
           alphaTest: 0.18,
           side: THREE.DoubleSide,
@@ -1722,6 +1733,7 @@ export default function RingTryOnCanvas({
       gemGeo,
       productRingMat: null,
       productBackMat: null,
+      preserveOriginalPhotoColor: false,
       currentViewRotY: 0,
       braceletShadowScaleY: 1.0,
     };
@@ -1835,17 +1847,22 @@ export default function RingTryOnCanvas({
           : targetFlipRad;
         st.ringGroup.rotation.y = st.currentViewRotY;
 
-        // Match scene brightness gently while keeping rich metal/gem detail without overexposure
+        // Match scene brightness gently while preserving the exact metal color from the uploaded image
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
-        const lumGain = isBracelet
-          ? Math.min(0.92, Math.max(0.68, 0.64 + amb.luminance * 0.28))
-          : Math.min(0.98, Math.max(0.72, 0.68 + amb.luminance * 0.32));
-        const lr = lumGain * (0.94 + amb.r * 0.06);
-        const lg = lumGain * (0.94 + amb.g * 0.06);
-        const lb = lumGain * (0.94 + amb.b * 0.06);
-        const matEmissive = isBracelet
-          ? 0.16 + amb.luminance * 0.08
-          : 0.28 + amb.luminance * 0.14;
+        const preservePhoto = Boolean(isBracelet && st.preserveOriginalPhotoColor);
+        const lumGain = preservePhoto
+          ? Math.min(1.04, Math.max(0.92, 0.88 + amb.luminance * 0.16))
+          : isBracelet
+            ? Math.min(0.92, Math.max(0.68, 0.64 + amb.luminance * 0.28))
+            : Math.min(0.98, Math.max(0.72, 0.68 + amb.luminance * 0.32));
+        const lr = lumGain * (preservePhoto ? 0.99 : 0.94 + amb.r * 0.06);
+        const lg = lumGain * (preservePhoto ? 1.00 : 0.94 + amb.g * 0.06);
+        const lb = lumGain * (preservePhoto ? 0.99 : 0.94 + amb.b * 0.06);
+        const matEmissive = preservePhoto
+          ? 0.56 + amb.luminance * 0.16
+          : isBracelet
+            ? 0.16 + amb.luminance * 0.08
+            : 0.28 + amb.luminance * 0.14;
         if (st.productRingMat?.color) {
           st.productRingMat.color.setRGB(lr, lg, lb);
           if (st.productRingMat.emissive?.setRGB) {
@@ -1862,28 +1879,35 @@ export default function RingTryOnCanvas({
         }
         if (st.hemiLight?.color) {
           st.hemiLight.color.setRGB(
-            0.72 + amb.r * 0.28,
-            0.72 + amb.g * 0.28,
-            0.72 + amb.b * 0.28
+            preservePhoto ? 0.96 : 0.72 + amb.r * 0.28,
+            preservePhoto ? 0.96 : 0.72 + amb.g * 0.28,
+            preservePhoto ? 0.96 : 0.72 + amb.b * 0.28
           );
         }
-        st.hemiLight.intensity = isBracelet
-          ? 0.88 + amb.luminance * 0.34
-          : 1.05 + amb.luminance * 0.45;
-        st.keyLight.intensity = isBracelet
-          ? 1.35 + amb.luminance * 0.45
-          : 1.65 + amb.luminance * 0.55;
-        st.renderer.toneMappingExposure = isBracelet
-          ? 0.96 + amb.luminance * 0.12
-          : 1.12 + amb.luminance * 0.16;
+        st.hemiLight.intensity = preservePhoto
+          ? 1.15 + amb.luminance * 0.25
+          : isBracelet
+            ? 0.88 + amb.luminance * 0.34
+            : 1.05 + amb.luminance * 0.45;
+        st.keyLight.intensity = preservePhoto
+          ? 1.55 + amb.luminance * 0.35
+          : isBracelet
+            ? 1.35 + amb.luminance * 0.45
+            : 1.65 + amb.luminance * 0.55;
+        st.renderer.toneMappingExposure = preservePhoto
+          ? 1.16 + amb.luminance * 0.12
+          : isBracelet
+            ? 0.96 + amb.luminance * 0.12
+            : 1.12 + amb.luminance * 0.16;
       } else if (hideUntracked) {
         // Never leave the ring floating in mid-air when no hand/finger is tracked
         st.fingerAnchor.visible = false;
       } else {
         // Studio showcase preview or explicit manual positioning mode
-        st.hemiLight.intensity = isBracelet ? 1.02 : 1.25;
-        st.keyLight.intensity = isBracelet ? 1.60 : 1.95;
-        st.renderer.toneMappingExposure = isBracelet ? 1.04 : 1.22;
+        const preservePhoto = Boolean(isBracelet && st.preserveOriginalPhotoColor);
+        st.hemiLight.intensity = preservePhoto ? 1.24 : isBracelet ? 1.02 : 1.25;
+        st.keyLight.intensity = preservePhoto ? 1.72 : isBracelet ? 1.60 : 1.95;
+        st.renderer.toneMappingExposure = preservePhoto ? 1.20 : isBracelet ? 1.04 : 1.22;
         st.fingerAnchor.visible = true;
         const px = ((fbPos.x - 50) / 100) * boxW;
         const py = -((fbPos.y - 50) / 100) * boxH;
@@ -1951,6 +1975,8 @@ export default function RingTryOnCanvas({
       const appearance = await analyzeRingProductAsset(piece);
       if (cancelled || !threeStateRef.current) return;
 
+      st.preserveOriginalPhotoColor = false;
+      st.hemiLight?.groundColor?.setHex?.(0x6b4730);
       st.metalMat.color.set(appearance.metalHex);
       st.gemMat.color.set(appearance.gemHex);
 
@@ -1968,11 +1994,14 @@ export default function RingTryOnCanvas({
         st.gemShadowMesh.visible = false;
 
         if (braceletAsset?.mode === 'polar360' && braceletAsset.strip?.canvas) {
+          st.preserveOriginalPhotoColor = true;
+          st.hemiLight?.groundColor?.setHex?.(0xbab6b0);
           const polarRes = buildPolarBraceletMeshes(
             st.ringGroup,
             braceletAsset.strip,
             st.metalMat,
-            ringDisposablesRef.current
+            ringDisposablesRef.current,
+            { preservePhotoColor: true }
           );
           st.productRingMat = polarRes?.frontMat || null;
           if (st.bandShadowMesh && polarRes?.bandH) {
@@ -1983,12 +2012,15 @@ export default function RingTryOnCanvas({
             st.bandShadowMesh.scale.y = st.braceletShadowScaleY;
           }
         } else if (braceletAsset?.front?.canvas) {
+          st.preserveOriginalPhotoColor = true;
+          st.hemiLight?.groundColor?.setHex?.(0xbab6b0);
           const mats = buildTwoSidedBraceletMeshes(
             st.ringGroup,
             braceletAsset.front,
             braceletAsset.back || null,
             st.metalMat,
-            ringDisposablesRef.current
+            ringDisposablesRef.current,
+            { preservePhotoColor: true }
           );
           st.productRingMat = mats?.frontMat || null;
           st.productBackMat = mats?.backMat || null;

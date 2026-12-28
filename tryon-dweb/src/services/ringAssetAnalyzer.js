@@ -227,21 +227,23 @@ export async function analyzeRingProductAsset(piece) {
           }
         }
 
-        const isCoolMetal = /silver|platinum|white/i.test(metalText);
+        // Detect actual uploaded image metal color directly from pixels before falling back to metadata text
         let metalHex = fallback.metalHex;
-        if (!isCoolMetal && warmCount > 25) {
+        if (warmCount > 25 && warmCount >= coolCount * 0.55) {
           const rawR = warmR / warmCount;
           const rawG = warmG / warmCount;
           const rawB = warmB / warmCount;
-          const lift = Math.max(1.08, 228 / Math.max(120, rawR));
+          const lift = Math.min(1.22, Math.max(1.02, 224 / Math.max(120, rawR)));
           metalHex = rgbToHex(
             Math.min(246, rawR * lift),
-            Math.min(212, rawG * lift),
-            Math.min(165, rawB * Math.max(1.02, lift * 0.92))
+            Math.min(232, rawG * lift),
+            Math.min(220, rawB * lift)
           );
-        } else if (isCoolMetal || coolCount > warmCount * 2) {
+        } else if (coolCount > 25 && coolCount > warmCount * 1.5) {
           metalHex = '#EAEFF6';
         }
+        const isCoolMetal =
+          metalHex === '#EAEFF6' || (/silver|platinum|white/i.test(metalText) && warmCount <= 25);
 
         let hasInfinityLoops = false;
         let hasOvalSplitSilhouette = false;
@@ -417,6 +419,9 @@ function keyOpaqueStudioBackground(canvas, bg) {
   const featherStart = Math.max(22, bg.threshold - 10);
   const featherSpan = 28;
   const isLightStudioBg = bg.bgR > 215 && bg.bgG > 215 && bg.bgB > 215;
+  const bgLuma = 0.299 * bg.bgR + 0.587 * bg.bgG + 0.114 * bg.bgB;
+  const w = canvas.width;
+  const h = canvas.height;
 
   for (let i = 0; i < data.length; i += 4) {
     const r = data[i];
@@ -433,6 +438,50 @@ function keyOpaqueStudioBackground(canvas, bg) {
       data[i + 3] = 0;
     } else if (dist < featherStart + featherSpan) {
       data[i + 3] = Math.round(data[i + 3] * ((dist - featherStart) / featherSpan));
+    }
+  }
+
+  // Border flood-fill cleanup for gradient dark studio/velvet trays without touching metallic highlights
+  if (!isLightStudioBg && bgLuma < 105 && w >= 16 && h >= 16) {
+    const visited = new Uint8Array(w * h);
+    const queue = new Int32Array(w * h);
+    let qHead = 0;
+    let qTail = 0;
+    const isBgLike = (pIdx) => {
+      const i = pIdx * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      // Preserve warm metallic gold highlights & pale neutral metallic highlights
+      if (luma >= 122 || (r > 135 && g > 95 && r - b > 35)) return false;
+      const dist = Math.abs(r - bg.bgR) + Math.abs(g - bg.bgG) + Math.abs(b - bg.bgB);
+      return luma < 105 && (dist < 110 || (r - g > 20 && g < 55));
+    };
+    const pushSeed = (x, y) => {
+      const pIdx = y * w + x;
+      if (!visited[pIdx] && (data[pIdx * 4 + 3] === 0 || isBgLike(pIdx))) {
+        visited[pIdx] = 1;
+        queue[qTail++] = pIdx;
+      }
+    };
+    for (let x = 0; x < w; x++) {
+      pushSeed(x, 0);
+      pushSeed(x, h - 1);
+    }
+    for (let y = 1; y < h - 1; y++) {
+      pushSeed(0, y);
+      pushSeed(w - 1, y);
+    }
+    while (qHead < qTail) {
+      const pIdx = queue[qHead++];
+      data[pIdx * 4 + 3] = 0;
+      const px = pIdx % w;
+      const py = (pIdx - px) / w;
+      if (px > 0) pushSeed(px - 1, py);
+      if (px < w - 1) pushSeed(px + 1, py);
+      if (py > 0) pushSeed(px, py - 1);
+      if (py < h - 1) pushSeed(px, py + 1);
     }
   }
   ctx.putImageData(imgData, 0, 0);
@@ -1126,7 +1175,52 @@ export function getRingMetalBackPalette(metalType = '') {
  * (wider brushed comfort-fit shank for Gents Rings vs sleek domed shank for Rings).
  */
 export function generateRingBackViewTexture(piece = {}, frontCanvas = null) {
-  const metalLabel = piece?.metalType || piece?.metal || piece?.name || 'Gold';
+  let metalLabel = piece?.metalType || piece?.metal || piece?.name || 'Gold';
+  // Detect actual metal hue from uploaded frontCanvas pixels when present so generated backs always match image metal
+  if (frontCanvas && typeof frontCanvas.getContext === 'function') {
+    try {
+      const fctx = frontCanvas.getContext('2d', { willReadFrequently: true });
+      const fw = frontCanvas.width || 0;
+      const fh = frontCanvas.height || 0;
+      if (fctx && fw > 4 && fh > 4) {
+        const fdata = fctx.getImageData(0, 0, fw, fh).data;
+        let wR = 0;
+        let wG = 0;
+        let wB = 0;
+        let wN = 0;
+        let cN = 0;
+        for (let i = 0; i < fdata.length; i += 16) {
+          if (fdata[i + 3] < 120) continue;
+          const r = fdata[i];
+          const g = fdata[i + 1];
+          const b = fdata[i + 2];
+          const mx = Math.max(r, g, b);
+          const mn = Math.min(r, g, b);
+          if (mx - mn > 22 && r > b + 15 && mx > 70) {
+            wR += r;
+            wG += g;
+            wB += b;
+            wN++;
+          } else if (mx > 110 && mx < 245 && mx - mn <= 26) {
+            cN++;
+          }
+        }
+        if (wN + cN >= 20) {
+          if (cN > wN * 1.6) {
+            metalLabel = 'Silver';
+          } else if (wN > 10) {
+            const ar = wR / wN;
+            const ag = wG / wN;
+            const ab = wB / wN;
+            // Rose gold has noticeably higher blue/red pinkness vs pure yellow gold
+            metalLabel = ab > ag * 0.68 && ar - ag < (ag - ab) * 1.55 + 16 && ab > 92 ? 'Rose Gold' : 'Gold';
+          }
+        }
+      }
+    } catch {
+      // Ignore pixel read failure and keep metadata metal label
+    }
+  }
   const palette = getRingMetalBackPalette(metalLabel);
   const metaText = `${piece?.category || ''} ${piece?.name || ''} ${piece?.gender || ''} ${
     piece?.audience || ''
@@ -1451,9 +1545,11 @@ export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
   let maxGapRun = 0;
   let curRun = 0;
   let curStart = 0;
+  let multiRunRays = 0;
 
   const spansByBin = new Array(angleBins).fill(0);
   const radiiByBin = new Array(angleBins).fill(null);
+  const multiGapThresh = Math.max(5, Math.floor(halfMax * 0.04));
 
   for (let b = 0; b < angleBins; b++) {
     const theta = (b / angleBins) * Math.PI * 2;
@@ -1461,17 +1557,32 @@ export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
     const sinT = Math.sin(theta);
     let rIn = -1;
     let rOut = -1;
+    let runs = 0;
+    let inFg = false;
+    let gapLen = 0;
+    const rScanStart = Math.max(2, Math.floor(halfMin * 0.15));
     const rStart = Math.max(4, Math.floor(halfMin * 0.35));
     const rEnd = Math.ceil(halfMax * 1.15);
-    for (let r = rStart; r <= rEnd; r++) {
+    for (let r = rScanStart; r <= rEnd; r++) {
       const sx = Math.round(cx + cosT * r);
       const sy = Math.round(cy + sinT * r);
-      if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
-      if (srcData[(sy * w + sx) * 4 + 3] > 32) {
+      const fg = sx >= 0 && sx < w && sy >= 0 && sy < h && srcData[(sy * w + sx) * 4 + 3] > 32;
+      if (fg && !inFg) {
+        if (runs === 0 || gapLen >= multiGapThresh) runs++;
+        inFg = true;
+        gapLen = 0;
+      } else if (!fg && inFg) {
+        inFg = false;
+        gapLen = 1;
+      } else if (!fg) {
+        gapLen++;
+      }
+      if (r >= rStart && fg) {
         if (rIn === -1) rIn = r;
         rOut = r;
       }
     }
+    if (runs >= 2) multiRunRays++;
     if (rIn !== -1 && rOut >= rIn) {
       rInList.push(rIn);
       rOutList.push(rOut);
@@ -1489,6 +1600,8 @@ export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
   }
 
   if (rInList.length < angleBins * 0.35) return null;
+  // Coiled / spiral bracelets have overlapping loops along the same radial ray — hand off to centerline tracer
+  if (multiRunRays / Math.max(1, rInList.length) >= 0.14) return null;
 
   // Locate seam angle (open gap center if open bracelet, otherwise thickest clasp angle)
   let seamAngleRad = -Math.PI / 2;
@@ -1557,6 +1670,707 @@ export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
     height: outH,
     stripAspect,
     isOpen: maxGapRun >= 3,
+  };
+}
+
+/**
+ * Pure pixel analyzer that detects flat/laid-out linear bracelets (diagonal, vertical,
+ * or horizontal chain/mesh straps with clasp/hook ends), rotates them horizontally,
+ * straightens gentle bends, and seamlessly joins both end clasps so the full bracelet
+ * wraps 360° around the wrist cleanly. Returns null for curved 3/4 oval cuffs.
+ */
+export function unwrapLinearBraceletData(srcData, w, h, outW = 1024, outH = 192) {
+  if (!srcData || w < 24 || h < 24) return null;
+
+  let area = 0;
+  let sumX = 0;
+  let sumY = 0;
+  let sumXX = 0;
+  let sumYY = 0;
+  let sumXY = 0;
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (srcData[row + x * 4 + 3] > 32) {
+        area++;
+        sumX += x;
+        sumY += y;
+        sumXX += x * x;
+        sumYY += y * y;
+        sumXY += x * y;
+      }
+    }
+  }
+  if (area < 48) return null;
+
+  const cx = sumX / area;
+  const cy = sumY / area;
+  const varX = Math.max(0, sumXX / area - cx * cx);
+  const varY = Math.max(0, sumYY / area - cy * cy);
+  const covXY = sumXY / area - cx * cy;
+  const trace = varX + varY;
+  const disc = Math.sqrt(Math.max(0, (varX - varY) * (varX - varY) + 4 * covXY * covXY));
+  const lambda1 = 0.5 * (trace + disc);
+  const lambda2 = 0.5 * (trace - disc);
+  const majorLen = Math.sqrt(Math.max(0.25, lambda1));
+  const minorLen = Math.sqrt(Math.max(0.25, lambda2));
+  const pcaAspect = majorLen / Math.max(1, minorLen);
+  if (pcaAspect < 2.8) return null;
+
+  let vx;
+  let vy;
+  if (Math.abs(covXY) > 1e-6) {
+    vx = lambda1 - varY;
+    vy = covXY;
+  } else if (varX >= varY) {
+    vx = 1;
+    vy = 0;
+  } else {
+    vx = 0;
+    vy = 1;
+  }
+  const vLen = Math.hypot(vx, vy) || 1;
+  vx /= vLen;
+  vy /= vLen;
+  if (vx < 0 || (Math.abs(vx) < 1e-4 && vy < 0)) {
+    vx = -vx;
+    vy = -vy;
+  }
+  const ox = -vy;
+  const oy = vx;
+
+  // Measure tight extents along principal axes
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (srcData[row + x * 4 + 3] > 32) {
+        const dx = x - cx;
+        const dy = y - cy;
+        const u = dx * vx + dy * vy;
+        const v = dx * ox + dy * oy;
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+    }
+  }
+  const lenU = maxU - minU + 1;
+  const spanV = maxV - minV + 1;
+  if (lenU < 24 || spanV < 4) return null;
+
+  const rotW = Math.max(32, Math.min(1024, Math.ceil(lenU)));
+  const rotH = Math.max(12, Math.min(512, Math.ceil(spanV) + 4));
+  const uStep = lenU / rotW;
+  const vStart = minV - 2;
+  const vStep = (spanV + 4) / rotH;
+
+  // Bilinear sample into horizontally straightened working grid
+  const rotBuf = new Uint8ClampedArray(rotW * rotH * 4);
+  for (let ry = 0; ry < rotH; ry++) {
+    const vCoord = vStart + (ry + 0.5) * vStep;
+    for (let rx = 0; rx < rotW; rx++) {
+      const uCoord = minU + (rx + 0.5) * uStep;
+      const sx = cx + uCoord * vx + vCoord * ox;
+      const sy = cy + uCoord * vy + vCoord * oy;
+      if (sx < 0 || sx >= w - 1 || sy < 0 || sy >= h - 1) continue;
+      const x0 = Math.floor(sx);
+      const y0 = Math.floor(sy);
+      const fx = sx - x0;
+      const fy = sy - y0;
+      const i00 = (y0 * w + x0) * 4;
+      const i10 = i00 + 4;
+      const i01 = i00 + w * 4;
+      const i11 = i01 + 4;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+      const dIdx = (ry * rotW + rx) * 4;
+      rotBuf[dIdx] = Math.round(
+        srcData[i00] * w00 + srcData[i10] * w10 + srcData[i01] * w01 + srcData[i11] * w11
+      );
+      rotBuf[dIdx + 1] = Math.round(
+        srcData[i00 + 1] * w00 + srcData[i10 + 1] * w10 + srcData[i01 + 1] * w01 + srcData[i11 + 1] * w11
+      );
+      rotBuf[dIdx + 2] = Math.round(
+        srcData[i00 + 2] * w00 + srcData[i10 + 2] * w10 + srcData[i01 + 2] * w01 + srcData[i11 + 2] * w11
+      );
+      rotBuf[dIdx + 3] = Math.round(
+        srcData[i00 + 3] * w00 + srcData[i10 + 3] * w10 + srcData[i01 + 3] * w01 + srcData[i11 + 3] * w11
+      );
+    }
+  }
+
+  // Verify each middle slice is a single solid band (not a hollow 3/4 oval cuff hoop)
+  const bounds = new Array(rotW).fill(null);
+  const midSpans = [];
+  let splitLoopCols = 0;
+  let checkedMidCols = 0;
+  const xMid0 = Math.floor(rotW * 0.2);
+  const xMid1 = Math.ceil(rotW * 0.8);
+  const holeThresh = Math.max(4, Math.floor(rotH * 0.16));
+
+  for (let rx = 0; rx < rotW; rx++) {
+    let topY = rotH;
+    let botY = -1;
+    for (let ry = 0; ry < rotH; ry++) {
+      if (rotBuf[(ry * rotW + rx) * 4 + 3] > 36) {
+        if (ry < topY) topY = ry;
+        if (ry > botY) botY = ry;
+      }
+    }
+    if (botY < topY) continue;
+    const span = botY - topY + 1;
+    bounds[rx] = { topY, botY, span, midY: (topY + botY) * 0.5 };
+    if (rx >= xMid0 && rx <= xMid1) {
+      midSpans.push(span);
+      checkedMidCols++;
+      let maxEmptyRun = 0;
+      let curEmpty = 0;
+      for (let ry = topY; ry <= botY; ry++) {
+        if (rotBuf[(ry * rotW + rx) * 4 + 3] <= 36) {
+          curEmpty++;
+          if (curEmpty > maxEmptyRun) maxEmptyRun = curEmpty;
+        } else {
+          curEmpty = 0;
+        }
+      }
+      if (maxEmptyRun >= holeThresh) splitLoopCols++;
+    }
+  }
+
+  if (midSpans.length < 12) return null;
+  if (checkedMidCols > 0 && splitLoopCols / checkedMidCols > 0.25) return null;
+
+  midSpans.sort((a, b) => a - b);
+  const medianSpan = midSpans[Math.floor(midSpans.length * 0.5)];
+  const maxBodyCapSpan = bounds.reduce(
+    (mx, b) => (b && b.span > mx ? b.span : mx),
+    medianSpan
+  );
+  // Allow enough vertical room for slightly flared clasp end-caps without clipping top/bottom
+  const bandThick = Math.max(4, Math.max(medianSpan * 1.24, Math.min(medianSpan * 1.48, maxBodyCapSpan * 1.06)));
+  if (rotW / Math.max(1, medianSpan) < 3.0) return null;
+
+  const minSolidSpan = Math.max(2, medianSpan * 0.14);
+  let trimL = 0;
+  let trimR = rotW - 1;
+  while (trimL < rotW && (!bounds[trimL] || bounds[trimL].span < minSolidSpan)) trimL++;
+  while (trimR > trimL && (!bounds[trimR] || bounds[trimR].span < minSolidSpan)) trimR--;
+  const activeW = trimR - trimL + 1;
+  if (activeW < 16) return null;
+
+  // Smooth vertical centerline along active band so slightly curved bracelets & S-hooks straighten cleanly
+  const smoothedMid = new Float32Array(activeW);
+  for (let i = 0; i < activeW; i++) {
+    let wSum = 0;
+    let ySum = 0;
+    for (let k = -4; k <= 4; k++) {
+      const idx = Math.min(rotW - 1, Math.max(0, trimL + i + k));
+      const b = bounds[idx];
+      if (b) {
+        const wt = b.span >= medianSpan * 0.65 ? 1.0 : 0.35;
+        ySum += b.midY * wt;
+        wSum += wt;
+      }
+    }
+    smoothedMid[i] = wSum > 0 ? ySum / wSum : rotH * 0.5;
+  }
+
+  // Cleanly butt-weld left & right clasp ends at u=0/1 without smearing the S-hook twice
+  const joinOverlapCols = Math.max(1, Math.round(activeW * 0.008));
+  const out = new Uint8ClampedArray(outW * outH * 4);
+  const sampleRotPixel = (ax, oy) => {
+    const colIdx = Math.min(rotW - 1, Math.max(0, Math.round(trimL + ax)));
+    const iSmooth = Math.min(activeW - 1, Math.max(0, Math.round(ax)));
+    const vNorm = oy / Math.max(1, outH - 1);
+    const ry = smoothedMid[iSmooth] + (vNorm - 0.5) * bandThick;
+    const iy = Math.round(ry);
+    if (iy < 0 || iy >= rotH) return [0, 0, 0, 0];
+    const p = (iy * rotW + colIdx) * 4;
+    return [rotBuf[p], rotBuf[p + 1], rotBuf[p + 2], rotBuf[p + 3]];
+  };
+
+  for (let ox = 0; ox < outW; ox++) {
+    const u = ox / outW;
+    // Map u in [0,1) onto activeW shrunk by joinOverlapCols so left & right end-caps interlock at u=0/1 seam
+    const bodySpan = Math.max(4, activeW - joinOverlapCols);
+    const ax = u * bodySpan;
+    const seamZone = Math.min(joinOverlapCols, Math.max(2, bodySpan * 0.04));
+
+    for (let oy = 0; oy < outH; oy++) {
+      const [r0, g0, b0, a0] = sampleRotPixel(ax, oy);
+      let r = r0;
+      let g = g0;
+      let b = b0;
+      let a = a0;
+
+      // In the seam zone near u=0, blend the trailing clasp/S-hook tip from the opposite end underneath/over the cap
+      if (ax < seamZone) {
+        const oppAx = Math.min(activeW - 1, bodySpan + ax);
+        const [r1, g1, b1, a1] = sampleRotPixel(oppAx, oy);
+        if (a1 > 20) {
+          if (a0 <= 20) {
+            r = r1;
+            g = g1;
+            b = b1;
+            a = a1;
+          } else {
+            const blendT = Math.min(1, ax / Math.max(1, seamZone));
+            r = Math.round(r1 * (1 - blendT) + r0 * blendT);
+            g = Math.round(g1 * (1 - blendT) + g0 * blendT);
+            b = Math.round(b1 * (1 - blendT) + b0 * blendT);
+            a = Math.max(a0, a1);
+          }
+        }
+      }
+
+      const dIdx = (oy * outW + ox) * 4;
+      out[dIdx] = r;
+      out[dIdx + 1] = g;
+      out[dIdx + 2] = b;
+      out[dIdx + 3] = a;
+    }
+  }
+
+  return {
+    data: out,
+    width: outW,
+    height: outH,
+    stripAspect: Math.max(3.0, Math.min(18, lenU / Math.max(1, medianSpan))),
+    isOpen: false,
+    isLinear: true,
+  };
+}
+
+/**
+ * Unwraps coiled / spiral bracelets (with overlapping inner+outer coils and clasp/cap ends)
+ * by extracting the distance-transform centerline ridge via two-pass Dijkstra path tracing
+ * and sampling perpendicular cross-sections cleanly without bleeding across coil gaps.
+ */
+export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192) {
+  if (!srcData || w < 24 || h < 24) return null;
+
+  let minX = w;
+  let maxX = -1;
+  let minY = h;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (srcData[row + x * 4 + 3] > 32) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX <= minX + 16 || maxY <= minY + 16) return null;
+
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+  const aspect = bw / Math.max(1, bh);
+  if (aspect < 0.65 || aspect > 1.48) return null;
+
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  const halfMin = Math.min(bw, bh) * 0.5;
+  const halfMax = Math.max(bw, bh) * 0.5;
+  const multiGapThresh = Math.max(5, Math.floor(halfMax * 0.04));
+  let validRays = 0;
+  let multiRunRays = 0;
+  for (let b = 0; b < 120; b++) {
+    const th = (b / 120) * Math.PI * 2;
+    const cosT = Math.cos(th);
+    const sinT = Math.sin(th);
+    let runs = 0;
+    let inFg = false;
+    let gapLen = 0;
+    for (let r = Math.max(2, Math.floor(halfMin * 0.15)); r <= Math.ceil(halfMax * 1.15); r++) {
+      const sx = Math.round(cx + cosT * r);
+      const sy = Math.round(cy + sinT * r);
+      const fg = sx >= 0 && sx < w && sy >= 0 && sy < h && srcData[(sy * w + sx) * 4 + 3] > 32;
+      if (fg && !inFg) {
+        if (runs === 0 || gapLen >= multiGapThresh) runs++;
+        inFg = true;
+        gapLen = 0;
+      } else if (!fg && inFg) {
+        inFg = false;
+        gapLen = 1;
+      } else if (!fg) {
+        gapLen++;
+      }
+    }
+    if (runs > 0) validRays++;
+    if (runs >= 2) multiRunRays++;
+  }
+  if (validRays < 40 || multiRunRays / Math.max(1, validRays) < 0.14) return null;
+
+  // Compact working grid for fast distance transform & ridge path tracing
+  const maxGrid = 180;
+  const scale = Math.min(1, maxGrid / Math.max(bw, bh));
+  const gw = Math.max(24, Math.round(bw * scale));
+  const gh = Math.max(24, Math.round(bh * scale));
+  const nCells = gw * gh;
+  const mask = new Uint8Array(nCells);
+
+  for (let gy = 0; gy < gh; gy++) {
+    const sy0 = Math.floor(minY + (gy / gh) * bh);
+    const sy1 = Math.min(h - 1, Math.floor(minY + ((gy + 1) / gh) * bh));
+    for (let gx = 0; gx < gw; gx++) {
+      const sx0 = Math.floor(minX + (gx / gw) * bw);
+      const sx1 = Math.min(w - 1, Math.floor(minX + ((gx + 1) / gw) * bw));
+      let hasFg = false;
+      for (let sy = sy0; sy <= sy1 && !hasFg; sy++) {
+        for (let sx = sx0; sx <= sx1; sx++) {
+          if (srcData[(sy * w + sx) * 4 + 3] > 36) {
+            hasFg = true;
+            break;
+          }
+        }
+      }
+      if (hasFg) mask[gy * gw + gx] = 1;
+    }
+  }
+
+  // Two-pass Chamfer (3,4) distance transform inside foreground
+  const dist = new Float32Array(nCells);
+  const INF = 1e6;
+  for (let i = 0; i < nCells; i++) dist[i] = mask[i] ? INF : 0;
+  for (let gy = 0; gy < gh; gy++) {
+    for (let gx = 0; gx < gw; gx++) {
+      const i = gy * gw + gx;
+      if (!mask[i]) continue;
+      let d = dist[i];
+      if (gx > 0) d = Math.min(d, dist[i - 1] + 3);
+      if (gy > 0) d = Math.min(d, dist[i - gw] + 3);
+      if (gx > 0 && gy > 0) d = Math.min(d, dist[i - gw - 1] + 4);
+      if (gx < gw - 1 && gy > 0) d = Math.min(d, dist[i - gw + 1] + 4);
+      dist[i] = d;
+    }
+  }
+  for (let gy = gh - 1; gy >= 0; gy--) {
+    for (let gx = gw - 1; gx >= 0; gx--) {
+      const i = gy * gw + gx;
+      if (!mask[i]) continue;
+      let d = dist[i];
+      if (gx < gw - 1) d = Math.min(d, dist[i + 1] + 3);
+      if (gy < gh - 1) d = Math.min(d, dist[i + gw] + 3);
+      if (gx < gw - 1 && gy < gh - 1) d = Math.min(d, dist[i + gw + 1] + 4);
+      if (gx > 0 && gy < gh - 1) d = Math.min(d, dist[i + gw - 1] + 4);
+      dist[i] = d;
+    }
+  }
+
+  // Find ridge reference thickness & deepest seed cell
+  const fgDists = [];
+  let seedIdx = -1;
+  let bestSeedD = -1;
+  for (let i = 0; i < nCells; i++) {
+    if (mask[i]) {
+      fgDists.push(dist[i]);
+      if (dist[i] > bestSeedD) {
+        bestSeedD = dist[i];
+        seedIdx = i;
+      }
+    }
+  }
+  if (fgDists.length < 24 || seedIdx < 0) return null;
+  fgDists.sort((a, b) => a - b);
+  const ridgeRef = Math.max(3, fgDists[Math.floor(fgDists.length * 0.78)]);
+
+  const runDijkstra = (startIdx) => {
+    const cost = new Float64Array(nCells);
+    const prev = new Int32Array(nCells);
+    const closed = new Uint8Array(nCells);
+    cost.fill(1e12);
+    prev.fill(-1);
+    const heapIdx = [];
+    const heapVal = [];
+    const push = (idx, val) => {
+      heapIdx.push(idx);
+      heapVal.push(val);
+      let c = heapIdx.length - 1;
+      while (c > 0) {
+        const p = (c - 1) >> 1;
+        if (heapVal[p] <= heapVal[c]) break;
+        [heapIdx[p], heapIdx[c]] = [heapIdx[c], heapIdx[p]];
+        [heapVal[p], heapVal[c]] = [heapVal[c], heapVal[p]];
+        c = p;
+      }
+    };
+    const pop = () => {
+      const topIdx = heapIdx[0];
+      const topVal = heapVal[0];
+      const lastI = heapIdx.pop();
+      const lastV = heapVal.pop();
+      if (heapIdx.length > 0) {
+        heapIdx[0] = lastI;
+        heapVal[0] = lastV;
+        let p = 0;
+        const len = heapIdx.length;
+        while (true) {
+          let s = p;
+          const l = p * 2 + 1;
+          const r = l + 1;
+          if (l < len && heapVal[l] < heapVal[s]) s = l;
+          if (r < len && heapVal[r] < heapVal[s]) s = r;
+          if (s === p) break;
+          [heapIdx[p], heapIdx[s]] = [heapIdx[s], heapIdx[p]];
+          [heapVal[p], heapVal[s]] = [heapVal[s], heapVal[p]];
+          p = s;
+        }
+      }
+      return [topIdx, topVal];
+    };
+
+    cost[startIdx] = 0;
+    push(startIdx, 0);
+    let farthestIdx = startIdx;
+    let maxReached = 0;
+    const dirs = [
+      [-1, 0, 1],
+      [1, 0, 1],
+      [0, -1, 1],
+      [0, 1, 1],
+      [-1, -1, 1.41421356],
+      [1, -1, 1.41421356],
+      [-1, 1, 1.41421356],
+      [1, 1, 1.41421356],
+    ];
+
+    while (heapIdx.length > 0) {
+      const [uIdx, uCost] = pop();
+      if (closed[uIdx] || uCost > cost[uIdx]) continue;
+      closed[uIdx] = 1;
+      if (uCost > maxReached) {
+        maxReached = uCost;
+        farthestIdx = uIdx;
+      }
+      const ux = uIdx % gw;
+      const uy = (uIdx - ux) / gw;
+      for (const [dx, dy, stepLen] of dirs) {
+        const nx = ux + dx;
+        const ny = uy + dy;
+        if (nx < 0 || nx >= gw || ny < 0 || ny >= gh) continue;
+        const vIdx = ny * gw + nx;
+        if (!mask[vIdx] || closed[vIdx]) continue;
+        const ratio = Math.min(1, dist[vIdx] / ridgeRef);
+        const edgePenalty = 1 + 18 * Math.pow(1 - ratio, 2);
+        const nextCost = uCost + stepLen * edgePenalty;
+        if (nextCost < cost[vIdx]) {
+          cost[vIdx] = nextCost;
+          prev[vIdx] = uIdx;
+          push(vIdx, nextCost);
+        }
+      }
+    }
+    return { farthestIdx, prev };
+  };
+
+  const pass1 = runDijkstra(seedIdx);
+  const endA = pass1.farthestIdx;
+  const pass2 = runDijkstra(endA);
+  const endB = pass2.farthestIdx;
+  if (endA === endB) return null;
+
+  const rawPath = [];
+  let cur = endB;
+  while (cur !== -1) {
+    const gx = cur % gw;
+    const gy = (cur - gx) / gw;
+    rawPath.push({
+      x: minX + ((gx + 0.5) / gw) * bw,
+      y: minY + ((gy + 0.5) / gh) * bh,
+      halfR: (dist[cur] / 3.0) / Math.max(1e-4, scale),
+    });
+    if (cur === endA) break;
+    cur = pass2.prev[cur];
+  }
+  rawPath.reverse();
+  if (rawPath.length < 16) return null;
+
+  // Arc-length parameterization
+  const cumLen = new Float32Array(rawPath.length);
+  for (let i = 1; i < rawPath.length; i++) {
+    cumLen[i] =
+      cumLen[i - 1] +
+      Math.hypot(rawPath[i].x - rawPath[i - 1].x, rawPath[i].y - rawPath[i - 1].y);
+  }
+  const totalArcLen = cumLen[rawPath.length - 1];
+  if (totalArcLen < halfMin * 1.5) return null;
+
+  // Resample to 360 uniform centerline points and smooth staircase discretization
+  const nPts = 360;
+  let pts = [];
+  let seg = 0;
+  for (let i = 0; i < nPts; i++) {
+    const target = (i / (nPts - 1)) * totalArcLen;
+    while (seg < rawPath.length - 2 && cumLen[seg + 1] < target) seg++;
+    const segLen = Math.max(1e-5, cumLen[seg + 1] - cumLen[seg]);
+    const f = Math.min(1, Math.max(0, (target - cumLen[seg]) / segLen));
+    pts.push({
+      x: rawPath[seg].x + (rawPath[seg + 1].x - rawPath[seg].x) * f,
+      y: rawPath[seg].y + (rawPath[seg + 1].y - rawPath[seg].y) * f,
+      halfR: rawPath[seg].halfR + (rawPath[seg + 1].halfR - rawPath[seg].halfR) * f,
+    });
+  }
+  for (let pass = 0; pass < 14; pass++) {
+    const nextPts = pts.map((p) => ({ ...p }));
+    for (let i = 1; i < nPts - 1; i++) {
+      nextPts[i].x = 0.25 * pts[i - 1].x + 0.5 * pts[i].x + 0.25 * pts[i + 1].x;
+      nextPts[i].y = 0.25 * pts[i - 1].y + 0.5 * pts[i].y + 0.25 * pts[i + 1].y;
+    }
+    pts = nextPts;
+  }
+
+  // Estimate chain band thickness cleanly from the middle body half-radii
+  const bodyRadii = pts
+    .slice(Math.floor(nPts * 0.15), Math.ceil(nPts * 0.85))
+    .map((p) => p.halfR * 2)
+    .sort((a, b) => a - b);
+  const medChainThick = Math.max(8, bodyRadii[Math.floor(bodyRadii.length * 0.55)] || (ridgeRef / 3) * 2 / scale);
+  const bandThick = medChainThick * 1.64;
+  const coreGuard = medChainThick * 0.25;
+
+  const sampleBilinear = (sx, sy) => {
+    if (sx < 0 || sx >= w - 1 || sy < 0 || sy >= h - 1) return [0, 0, 0, 0];
+    const x0 = Math.floor(sx);
+    const y0 = Math.floor(sy);
+    const fx = sx - x0;
+    const fy = sy - y0;
+    const i00 = (y0 * w + x0) * 4;
+    const i10 = i00 + 4;
+    const i01 = i00 + w * 4;
+    const i11 = i01 + 4;
+    const w00 = (1 - fx) * (1 - fy);
+    const w10 = fx * (1 - fy);
+    const w01 = (1 - fx) * fy;
+    const w11 = fx * fy;
+    return [
+      Math.round(srcData[i00] * w00 + srcData[i10] * w10 + srcData[i01] * w01 + srcData[i11] * w11),
+      Math.round(srcData[i00 + 1] * w00 + srcData[i10 + 1] * w10 + srcData[i01 + 1] * w01 + srcData[i11 + 1] * w11),
+      Math.round(srcData[i00 + 2] * w00 + srcData[i10 + 2] * w10 + srcData[i01 + 2] * w01 + srcData[i11 + 2] * w11),
+      Math.round(srcData[i00 + 3] * w00 + srcData[i10 + 3] * w10 + srcData[i01 + 3] * w01 + srcData[i11 + 3] * w11),
+    ];
+  };
+
+  // Sample cross-sections along centerline while stopping at transparent gaps so neighboring coils never bleed in
+  const rawOut = new Uint8ClampedArray(outW * outH * 4);
+  const midRow = Math.floor(outH * 0.5);
+  for (let ox = 0; ox < outW; ox++) {
+    const fIdx = (ox / (outW - 1)) * (nPts - 1);
+    const i0 = Math.min(nPts - 2, Math.floor(fIdx));
+    const f = fIdx - i0;
+    const px = pts[i0].x + (pts[i0 + 1].x - pts[i0].x) * f;
+    const py = pts[i0].y + (pts[i0 + 1].y - pts[i0].y) * f;
+
+    const pPrev = pts[Math.max(0, i0 - 3)];
+    const pNext = pts[Math.min(nPts - 1, i0 + 3)];
+    const tx = pNext.x - pPrev.x;
+    const ty = pNext.y - pPrev.y;
+    const tLen = Math.hypot(tx, ty) || 1;
+    const nx = -ty / tLen;
+    const ny = tx / tLen;
+
+    const fillHalf = (stepDir) => {
+      let gapRun = 0;
+      let stopped = false;
+      for (let oy = midRow; oy >= 0 && oy < outH; oy += stepDir) {
+        const dOff = ((oy / Math.max(1, outH - 1)) - 0.5) * bandThick;
+        if (stopped) continue;
+        const [r, g, b, a] = sampleBilinear(px + nx * dOff, py + ny * dOff);
+        if (Math.abs(dOff) > coreGuard) {
+          if (a <= 28) {
+            gapRun++;
+            if (gapRun >= 3) {
+              stopped = true;
+              continue;
+            }
+          } else {
+            gapRun = 0;
+          }
+        }
+        const idx = (oy * outW + ox) * 4;
+        rawOut[idx] = r;
+        rawOut[idx + 1] = g;
+        rawOut[idx + 2] = b;
+        rawOut[idx + 3] = a;
+      }
+    };
+    fillHalf(1);
+    fillHalf(-1);
+  }
+
+  // Trim blank tips and overlap-join the clasp onto the opposite cap seamlessly at u=0/1
+  const colHasFg = new Uint8Array(outW);
+  for (let x = 0; x < outW; x++) {
+    let fg = 0;
+    for (let y = 0; y < outH; y++) {
+      if (rawOut[(y * outW + x) * 4 + 3] > 32) fg++;
+    }
+    if (fg >= 3) colHasFg[x] = 1;
+  }
+  let trimL = 0;
+  let trimR = outW - 1;
+  while (trimL < outW - 1 && !colHasFg[trimL]) trimL++;
+  while (trimR > trimL && !colHasFg[trimR]) trimR--;
+  const activeSpan = Math.max(16, trimR - trimL + 1);
+  const joinCols = Math.max(2, Math.round(activeSpan * 0.022));
+  const bodySpan = Math.max(8, activeSpan - joinCols);
+
+  const out = new Uint8ClampedArray(outW * outH * 4);
+  for (let ox = 0; ox < outW; ox++) {
+    const u = ox / outW;
+    const ax = u * bodySpan;
+    const sx = Math.min(outW - 1, Math.max(0, Math.round(trimL + ax)));
+    for (let oy = 0; oy < outH; oy++) {
+      const sIdx = (oy * outW + sx) * 4;
+      let r = rawOut[sIdx];
+      let g = rawOut[sIdx + 1];
+      let b = rawOut[sIdx + 2];
+      let a = rawOut[sIdx + 3];
+      if (ax < joinCols) {
+        const oppX = Math.min(outW - 1, Math.max(0, Math.round(trimL + bodySpan + ax)));
+        const oIdx = (oy * outW + oppX) * 4;
+        const oa = rawOut[oIdx + 3];
+        if (oa > 24) {
+          if (a <= 24) {
+            r = rawOut[oIdx];
+            g = rawOut[oIdx + 1];
+            b = rawOut[oIdx + 2];
+            a = oa;
+          } else {
+            const blendT = Math.min(1, ax / Math.max(1, joinCols));
+            r = Math.round(rawOut[oIdx] * (1 - blendT) + r * blendT);
+            g = Math.round(rawOut[oIdx + 1] * (1 - blendT) + g * blendT);
+            b = Math.round(rawOut[oIdx + 2] * (1 - blendT) + b * blendT);
+            a = Math.max(a, oa);
+          }
+        }
+      }
+      const dIdx = (oy * outW + ox) * 4;
+      out[dIdx] = r;
+      out[dIdx + 1] = g;
+      out[dIdx + 2] = b;
+      out[dIdx + 3] = a;
+    }
+  }
+
+  return {
+    data: out,
+    width: outW,
+    height: outH,
+    stripAspect: Math.max(4.0, Math.min(13.5, totalArcLen / Math.max(1, medChainThick))),
+    isOpen: false,
+    isLinear: true,
+    isCoiled: true,
   };
 }
 
@@ -1847,7 +2661,7 @@ export async function prepareBraceletTextureStrip(
       ? piece.images[piece.images.length - 1]?.url || null
       : null;
 
-  const cacheKey = `bracelet-v5|${imageUrl}|${backAngleUrl || ''}|${rawImage ? 'raw' : ringView}`;
+  const cacheKey = `bracelet-v8|${imageUrl}|${backAngleUrl || ''}|${rawImage ? 'raw' : ringView}`;
   if (textureCache.has(cacheKey)) {
     return textureCache.get(cacheKey);
   }
@@ -1890,7 +2704,10 @@ export async function prepareBraceletTextureStrip(
 
       const wctx = work.getContext('2d', { willReadFrequently: true });
       const keyed = wctx.getImageData(0, 0, work.width, work.height).data;
-      const unwrapped = polarUnwrapBraceletData(keyed, work.width, work.height, 1024, 192);
+      const unwrapped =
+        polarUnwrapBraceletData(keyed, work.width, work.height, 1024, 192) ||
+        unwrapCoiledBraceletData(keyed, work.width, work.height, 1024, 192) ||
+        unwrapLinearBraceletData(keyed, work.width, work.height, 1024, 192);
       if (unwrapped) {
         const stripCanvas = document.createElement('canvas');
         stripCanvas.width = unwrapped.width;
@@ -1903,6 +2720,7 @@ export async function prepareBraceletTextureStrip(
         );
         return {
           mode: 'polar360',
+          isLinear: Boolean(unwrapped.isLinear),
           strip: {
             canvas: stripCanvas,
             width: unwrapped.width,
