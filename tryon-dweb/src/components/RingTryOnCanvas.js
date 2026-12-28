@@ -923,15 +923,17 @@ function buildPolarBraceletMeshes(
   stripTex.colorSpace = THREE.SRGBColorSpace;
   stripTex.wrapS = THREE.RepeatWrapping;
   stripTex.wrapT = THREE.ClampToEdgeWrapping;
-  stripTex.anisotropy = 8;
+  stripTex.anisotropy = 16;
+  stripTex.minFilter = THREE.LinearMipmapLinearFilter;
+  stripTex.magFilter = THREE.LinearFilter;
+  stripTex.generateMipmaps = true;
   stripTex.needsUpdate = true;
   disposables.push(stripTex);
 
   // Height adapts naturally from bracelet aspect: slim tennis links stay dainty, Cuban links stay bold
   const meanCirc = Math.PI * (0.98 + 0.70);
   const bandH = Math.min(1.05, Math.max(0.26, meanCirc / Math.max(2.6, strip.aspect)));
-  const layers = 5;
-  const baseMetalColor = metalMat.color.clone();
+  const layers = 3;
   let outerMat = null;
 
   for (let l = 0; l < layers; l++) {
@@ -1006,13 +1008,14 @@ function buildTwoSidedBraceletMeshes(
   const innerRx = 0.980;
   const innerRz = 0.900;
   const outerRx = 1.055;
-  const outerRz = 0.720;
-  const halfCirc = Math.PI * (outerRx + outerRz) * 0.5;
-  // Proportional cuff/motif height matching wrist width so floral, infinity & diamond motifs stay crisp
-  const frontBandH = Math.min(0.92, Math.max(0.28, halfCirc / Math.max(2.1, frontEntry.aspect)));
+  const outerRz = 0.970;
+  const frontProjW = 2.0 * outerRx;
+  // Use orthographic front width so diamond halos, infinity loops & crescents stay 1:1 undistorted
+  const frontBandH = Math.min(1.05, Math.max(0.24, frontProjW / Math.max(1.8, frontEntry.aspect)));
   const isHorizontalBand = hasFullHeightBandRim(frontEntry?.canvas);
   const shoulderSpan = measureBandShoulderSpan(frontEntry?.canvas);
-  const layers = 5;
+  const isOpenwork = hasBraceletOpenworkCutout(frontEntry?.canvas);
+  const layers = 3;
   const baseMetalColor = metalMat.color.clone();
 
   const buildArcVolume = (
@@ -1026,7 +1029,10 @@ function buildTwoSidedBraceletMeshes(
   ) => {
     const tex = new THREE.CanvasTexture(entry.canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
+    tex.anisotropy = 16;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
     tex.needsUpdate = true;
     disposables.push(tex);
 
@@ -1035,7 +1041,7 @@ function buildTwoSidedBraceletMeshes(
       const depthFrac = l / (layers - 1);
       const rx = (innerRx + (outerRx - innerRx) * depthFrac) * radiusScale;
       const rz = (innerRz + (outerRz - innerRz) * depthFrac) * radiusScale;
-      const domeDepth = 0.010 + depthFrac * 0.016;
+      const domeDepth = 0.008 + depthFrac * 0.012;
       const geo = createDomedBraceletArcGeometry(
         rx,
         rz,
@@ -1043,7 +1049,7 @@ function buildTwoSidedBraceletMeshes(
         startA,
         endA,
         isFront,
-        48,
+        52,
         6,
         domeDepth
       );
@@ -1059,20 +1065,20 @@ function buildTwoSidedBraceletMeshes(
           envMapIntensity: preservePhotoColor ? 0.48 : 0.65,
           vertexColors: !preservePhotoColor,
           transparent: true,
-          alphaTest: 0.04,
+          alphaTest: 0.06,
           side: THREE.DoubleSide,
           depthTest: true,
           depthWrite: true,
         })
         : new THREE.MeshStandardMaterial({
-          color: new THREE.Color('#ffffff').multiplyScalar(0.85 + 0.15 * depthFrac),
+          color: new THREE.Color('#ffffff').multiplyScalar(0.86 + 0.10 * depthFrac),
           map: tex,
           metalness: preservePhotoColor ? 0.14 : 0.28,
           roughness: 0.46,
           envMapIntensity: preservePhotoColor ? 0.55 : 0.75,
           vertexColors: !preservePhotoColor,
           transparent: true,
-          alphaTest: 0.18,
+          alphaTest: 0.34,
           side: THREE.DoubleSide,
           depthTest: true,
           depthWrite: true,
@@ -1091,32 +1097,34 @@ function buildTwoSidedBraceletMeshes(
   // Front 180° sweep (PI -> 0) facing +Z
   const frontMat = buildArcVolume(frontEntry, Math.PI, 0, true, frontBandH);
 
-  // Solid inner metallic core behind the front band so thin clasps/links never show a see-through gap
-  const coreBandH = Math.max(0.16, frontBandH * shoulderSpan.heightFrac * 0.82);
-  const coreYOffset = shoulderSpan.yOffset * frontBandH;
-  const coreGeo = createDomedBraceletArcGeometry(
-    innerRx * 0.985,
-    innerRz * 0.985,
-    coreBandH,
-    Math.PI,
-    0,
-    true,
-    48,
-    4,
-    0.004
-  );
-  const coreMat = new THREE.MeshStandardMaterial({
-    color: baseMetalColor.clone().multiplyScalar(0.92),
-    metalness: 0.72,
-    roughness: 0.28,
-    envMapIntensity: 0.95,
-    side: THREE.DoubleSide,
-  });
-  disposables.push(coreGeo, coreMat);
-  const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-  coreMesh.position.y = coreYOffset;
-  coreMesh.renderOrder = 2;
-  targetGroup.add(coreMesh);
+  // Only place a solid backing core behind solid bands; keep openwork cutouts (crescents, loops, split arms) 100% open to wrist skin
+  if (!isOpenwork) {
+    const coreBandH = Math.max(0.14, frontBandH * shoulderSpan.heightFrac * 0.78);
+    const coreYOffset = shoulderSpan.yOffset * frontBandH;
+    const coreGeo = createDomedBraceletArcGeometry(
+      innerRx * 0.985,
+      innerRz * 0.985,
+      coreBandH,
+      Math.PI,
+      0,
+      true,
+      48,
+      4,
+      0.004
+    );
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: baseMetalColor.clone().multiplyScalar(0.92),
+      metalness: 0.72,
+      roughness: 0.28,
+      envMapIntensity: 0.95,
+      side: THREE.DoubleSide,
+    });
+    disposables.push(coreGeo, coreMat);
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    coreMesh.position.y = coreYOffset;
+    coreMesh.renderOrder = 2;
+    targetGroup.add(coreMesh);
+  }
 
   // Back 180° sweep overlaps past ±π/0 and aligns to front shoulder height so sides join cleanly
   let backMat = null;
@@ -1351,6 +1359,40 @@ function buildTexturedRingMeshes(
   }
 
   return { frontMat, backMat };
+}
+
+/**
+ * Returns true when a textured bracelet contains interior openwork cutouts
+ * (split shanks, infinity loops, crescent/floral cavities) so the skin remains visible inside.
+ */
+export function hasBraceletOpenworkCutout(canvas) {
+  if (!canvas || typeof canvas.getContext !== 'function') return false;
+  const w = canvas.width || 0;
+  const h = canvas.height || 0;
+  if (w < 16 || h < 16) return false;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return false;
+  const { data } = ctx.getImageData(0, 0, w, h);
+  let cutoutCols = 0;
+  const x0 = Math.floor(w * 0.16);
+  const x1 = Math.ceil(w * 0.84);
+  for (let x = x0; x < x1; x += 2) {
+    let firstFg = -1;
+    let lastFg = -1;
+    for (let y = 0; y < h; y++) {
+      if (data[(y * w + x) * 4 + 3] > 60) {
+        if (firstFg === -1) firstFg = y;
+        lastFg = y;
+      }
+    }
+    if (lastFg - firstFg < 6) continue;
+    let emptyInside = 0;
+    for (let y = firstFg + 1; y < lastFg; y++) {
+      if (data[(y * w + x) * 4 + 3] <= 36) emptyInside++;
+    }
+    if (emptyInside >= 3) cutoutCols++;
+  }
+  return cutoutCols >= 4;
 }
 
 /**

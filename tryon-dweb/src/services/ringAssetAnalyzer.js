@@ -1375,7 +1375,7 @@ export async function prepareRingTextureSet(
       ? piece.images[piece.images.length - 1]?.url || null
       : null;
 
-  const cacheKey = `set-v4|${imageUrl}|${backAngleUrl || ''}|${metalKey}|${
+  const cacheKey = `set-v5|${imageUrl}|${backAngleUrl || ''}|${metalKey}|${
     isGentsRing ? 'g' : 'f'
   }|${rawImage ? 'raw' : 'split'}|${ringView}`;
   if (textureCache.has(cacheKey)) {
@@ -1389,7 +1389,7 @@ export async function prepareRingTextureSet(
     const natH = img.naturalHeight || img.height;
     if (!natW || !natH) return null;
 
-    const maxDim = 768;
+    const maxDim = isBraceletPiece ? 1024 : 768;
     const ratio = Math.min(1, maxDim / Math.max(natW, natH));
     const w = Math.max(32, Math.round(natW * ratio));
     const h = Math.max(32, Math.round(natH * ratio));
@@ -2603,12 +2603,21 @@ export function levelBraceletArcStrip(srcCanvas, { isOpenBack = false } = {}) {
   const maxColH = Math.max(18, Math.round(Math.max(refSpan * (isOpenBack ? 1.32 : 1.04), centerPeak)));
   const edgeMaxColH = Math.max(14, Math.round(refSpan * 1.15));
 
+  // Reference vertical centerline from foreground columns so 2D split arms, halos & crescents keep exact spatial proportions
+  const midYs = [];
+  for (let x = Math.floor(w * 0.12); x <= Math.ceil(w * 0.88); x++) {
+    const b = bounds[x];
+    if (b) midYs.push((b[0] + b[1]) * 0.5);
+  }
+  midYs.sort((a, b) => a - b);
+  const refMidY = midYs.length ? midYs[Math.floor(midYs.length * 0.5)] : h * 0.5;
+
   const objAspect = (objMaxX - objMinX + 1) / Math.max(1, maxColH);
   const trimPct = isOpenBack ? 0.06 : objAspect < 2.4 ? 0.04 : 0.0;
   const trimX0 = Math.max(0, Math.floor(objMinX + (objMaxX - objMinX + 1) * trimPct));
   const trimX1 = Math.min(w, Math.ceil(objMaxX + 1 - (objMaxX - objMinX + 1) * trimPct));
   const outW = Math.max(16, trimX1 - trimX0);
-  const outH = maxColH + 4;
+  const outH = maxColH + 6;
 
   const outCanvas = document.createElement('canvas');
   outCanvas.width = outW;
@@ -2628,8 +2637,62 @@ export function levelBraceletArcStrip(srcCanvas, { isOpenBack = false } = {}) {
     const allowedH = isOuterEdge ? edgeMaxColH : maxColH;
     const copyH = Math.min(span, allowedH);
     const srcStartY = span <= allowedH ? topY : Math.max(topY, botY - copyH + 1);
-    const dstY = Math.round((outH - copyH) * 0.5);
+    const rawDstY = Math.round(outH * 0.5 + (srcStartY - refMidY));
+    const centeredDstY = Math.round((outH - copyH) * 0.5);
+    // Preserve exact 2D layout inside decorative zones; only gently pull far upturned side horns
+    const hornPull = isOpenBack ? 1.0 : isOuterEdge && Math.abs((srcStartY + copyH * 0.5) - refMidY) > refSpan * 0.45 ? 0.65 : 0.0;
+    const dstY = Math.max(0, Math.min(outH - copyH, Math.round(rawDstY * (1 - hornPull) + centeredDstY * hornPull)));
     octx.drawImage(workingCanvas, sx, srcStartY, 1, copyH, ox, dstY, 1, copyH);
+  }
+
+  // Upscale compact product thumbnails cleanly (e.g. 447px female bracelets -> 894px) with crisp facet sharpening
+  if (!isOpenBack && outW < 820 && typeof octx.putImageData === 'function') {
+    const hiW = outW * 2;
+    const hiH = outH * 2;
+    const hiCanvas = document.createElement('canvas');
+    hiCanvas.width = hiW;
+    hiCanvas.height = hiH;
+    const hctx = hiCanvas.getContext('2d', { willReadFrequently: true });
+    if (hctx) {
+      hctx.imageSmoothingEnabled = true;
+      hctx.imageSmoothingQuality = 'high';
+      hctx.drawImage(outCanvas, 0, 0, hiW, hiH);
+      if (typeof hctx.getImageData === 'function' && typeof hctx.putImageData === 'function') {
+        const img = hctx.getImageData(0, 0, hiW, hiH);
+        const src = new Uint8ClampedArray(img.data);
+        const dst = img.data;
+        const amt = 0.36;
+        for (let y = 1; y < hiH - 1; y++) {
+          const row = y * hiW * 4;
+          for (let x = 1; x < hiW - 1; x++) {
+            const i = row + x * 4;
+            if (
+              src[i + 3] < 140 ||
+              src[i - 4 + 3] < 100 ||
+              src[i + 4 + 3] < 100 ||
+              src[i - hiW * 4 + 3] < 100 ||
+              src[i + hiW * 4 + 3] < 100
+            ) {
+              continue;
+            }
+            for (let c = 0; c < 3; c++) {
+              const avg =
+                (src[i - 4 + c] + src[i + 4 + c] + src[i - hiW * 4 + c] + src[i + hiW * 4 + c]) *
+                0.25;
+              const sharp = src[i + c] + (src[i + c] - avg) * amt;
+              dst[i + c] = sharp < 0 ? 0 : sharp > 255 ? 255 : Math.round(sharp);
+            }
+          }
+        }
+        hctx.putImageData(img, 0, 0);
+      }
+      return {
+        canvas: hiCanvas,
+        width: hiW,
+        height: hiH,
+        aspect: hiW / Math.max(1, hiH),
+      };
+    }
   }
 
   return {
@@ -2661,7 +2724,7 @@ export async function prepareBraceletTextureStrip(
       ? piece.images[piece.images.length - 1]?.url || null
       : null;
 
-  const cacheKey = `bracelet-v8|${imageUrl}|${backAngleUrl || ''}|${rawImage ? 'raw' : ringView}`;
+  const cacheKey = `bracelet-v9|${imageUrl}|${backAngleUrl || ''}|${rawImage ? 'raw' : ringView}`;
   if (textureCache.has(cacheKey)) {
     return textureCache.get(cacheKey);
   }
