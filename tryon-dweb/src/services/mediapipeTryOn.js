@@ -1273,7 +1273,7 @@ export function computeFaceAnchors(
 
     // Anchor horizontal X to the outer cheek/tragus edge (234/454) in pixels so aspect ratio never shifts ears
     const yawEarBackPx = (outwardDir) => {
-      const basePx = neutralWidthPx * 0.034;
+      const basePx = neutralWidthPx * 0.052;
       const absYaw = Math.abs(yawOffset);
       if (absYaw < 0.02) return basePx;
       const isFacingEar = outwardDir * yawOffset < 0;
@@ -1330,10 +1330,10 @@ export function computeFaceAnchors(
         2,
         98
       ),
-      y: clamp(toPctY(leftCheek.py * 0.50 + leftJaw.py * 0.50), 6, 94),
+      y: clamp(toPctY(leftCheek.py * 0.38 + leftJaw.py * 0.62), 6, 94),
       scale: earScale * (leftFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
-      rotation: roll * 0.14,
-      rotateX: clamp(pitchDeg * 0.35, -5, 5),
+      rotation: roll * 0.35,
+      rotateX: clamp(pitchDeg * 0.45, -8, 8),
       rotateY: yawDeg,
       opacity: showLeftAnchor ? 1 : 0,
     };
@@ -1348,10 +1348,10 @@ export function computeFaceAnchors(
         2,
         98
       ),
-      y: clamp(toPctY(rightCheek.py * 0.50 + rightJaw.py * 0.50), 6, 94),
+      y: clamp(toPctY(rightCheek.py * 0.38 + rightJaw.py * 0.62), 6, 94),
       scale: earScale * (rightFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
-      rotation: roll * 0.14,
-      rotateX: clamp(pitchDeg * 0.35, -5, 5),
+      rotation: roll * 0.35,
+      rotateX: clamp(pitchDeg * 0.45, -8, 8),
       rotateY: yawDeg,
       opacity: showRightAnchor ? 1 : 0,
     };
