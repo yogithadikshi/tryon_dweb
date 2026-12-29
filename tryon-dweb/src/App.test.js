@@ -31,6 +31,7 @@ import {
   polarUnwrapBraceletData,
   stripRingInnerArchWall,
   unwrapCoiledBraceletData,
+  unwrapEllipticalBraceletData,
   unwrapLinearBraceletData,
 } from './services/ringAssetAnalyzer';
 
@@ -1885,8 +1886,9 @@ test('3D bracelets track wrist pose like rings, polarly unwrap circular bracelet
   expect(strip.height).toBe(48);
   expect(strip.stripAspect).toBeGreaterThan(2.6);
 
-  // Closed 360° oval wrist geometry wraps cleanly outside the wrist occluder
+  // Closed 360° oval wrist geometry wraps cleanly outside the wrist occluder with cylindrical edge shading
   const wrap = computeFullWrapStripVertices(1.05, 0.76, 0.4, 48);
+  expect(wrap.colors.length).toBe(wrap.positions.length);
   const zs = [];
   const xs = [];
   for (let i = 0; i < wrap.positions.length; i += 3) {
@@ -1978,6 +1980,75 @@ test('3D bracelets track wrist pose like rings, polarly unwrap circular bracelet
   expect(coiledStrip.isCoiled).toBe(true);
   expect(coiledStrip.isOpen).toBe(false);
   expect(coiledStrip.stripAspect).toBeGreaterThan(4);
+
+  // Single-turn bypass cuffs with overlapping tips (both open ends on the same side) reject coiled unwrap
+  const bypassData = new Uint8ClampedArray(sw * sh * 4);
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const dx = x - 60;
+      const dy = y - 60;
+      const r = Math.hypot(dx, dy);
+      const ang = Math.atan2(dy, dx);
+      const normAng = ang < 0 ? ang + Math.PI * 2 : ang;
+      const inOuterLoop = r >= 40 && r <= 48 && normAng >= 0.35 && normAng <= Math.PI * 2 - 0.15;
+      const inBypassTip = r >= 27 && r <= 35 && (normAng <= 0.45 || normAng >= Math.PI * 2 - 0.35);
+      if (inOuterLoop || inBypassTip) {
+        const idx = (y * sw + x) * 4;
+        bypassData[idx] = 225;
+        bypassData[idx + 1] = 152;
+        bypassData[idx + 2] = 128;
+        bypassData[idx + 3] = 255;
+      }
+    }
+  }
+  expect(unwrapCoiledBraceletData(bypassData, sw, sh, 256, 48)).toBeNull();
+
+  // 3/4 perspective oval Gents bracelets (both open-top clasp cuffs like GGB001/GBR001 and closed Cuban loops
+  // like GDB001) unwrap seamlessly 360° with real back-side clasp/links instead of synthetic back textures,
+  // while center-crown female cuffs return null to preserve wrap3d.
+  const ew = 220;
+  const eh = 110;
+  const ovalOpenData = new Uint8ClampedArray(ew * eh * 4);
+  for (let y = 0; y < eh; y++) {
+    for (let x = 0; x < ew; x++) {
+      const nx = (x - ew * 0.5) / (ew * 0.44);
+      const ny = (y - eh * 0.5) / (eh * 0.40);
+      const ell = Math.hypot(nx, ny);
+      const ang = Math.atan2(ny, nx);
+      const inTopGap = ang < -1.32 && ang > -1.82;
+      if (ell >= 0.56 && ell <= 1.0 && !inTopGap) {
+        const idx = (y * ew + x) * 4;
+        ovalOpenData[idx] = 224;
+        ovalOpenData[idx + 1] = 172;
+        ovalOpenData[idx + 2] = 126;
+        ovalOpenData[idx + 3] = 255;
+      }
+    }
+  }
+  const ovalOpenStrip = unwrapEllipticalBraceletData(ovalOpenData, ew, eh, 256, 48, {
+    allowWideAspect: true,
+  });
+  expect(ovalOpenStrip).toBeTruthy();
+  expect(ovalOpenStrip.isOpen).toBe(true);
+  expect(ovalOpenStrip.stripAspect).toBeGreaterThan(3.6);
+  // Real front pixels sit at center (u=0.5) and open clasp gap stays transparent at seam (u=0)
+  expect(ovalOpenStrip.data[(24 * 256 + 128) * 4 + 3]).toBeGreaterThan(180);
+  expect(ovalOpenStrip.data[(24 * 256 + 0) * 4 + 3]).toBe(0);
+
+  // Female centerpiece cuff filling the interior oval returns null so wrap3d renders its centerpiece
+  const centerCrownData = new Uint8ClampedArray(ovalOpenData);
+  for (let y = Math.floor(eh * 0.35); y <= Math.ceil(eh * 0.65); y++) {
+    for (let x = Math.floor(ew * 0.40); x <= Math.ceil(ew * 0.60); x++) {
+      const idx = (y * ew + x) * 4;
+      centerCrownData[idx] = 240;
+      centerCrownData[idx + 1] = 232;
+      centerCrownData[idx + 2] = 215;
+      centerCrownData[idx + 3] = 255;
+    }
+  }
+  expect(
+    unwrapEllipticalBraceletData(centerCrownData, ew, eh, 256, 48, { allowWideAspect: false })
+  ).toBeNull();
 
   // Per-user wrist measurement & Front View / Back View switcher in TryOnStudio
   expect(wristPose.wristWidthPx).toBeGreaterThan(0);

@@ -886,16 +886,22 @@ function createContouredShankBandGeometry(
 export function computeFullWrapStripVertices(rx, rz, height, segsX = 72) {
   const positions = [];
   const uvs = [];
+  const colors = [];
   const indices = [];
   const halfH = height * 0.5;
 
   for (let i = 0; i <= segsX; i++) {
     const u = i / segsX;
     const a = -Math.PI * 0.5 + u * Math.PI * 2;
+    const sinA = Math.sin(a);
     const x = rx * Math.cos(a);
-    const z = rz * Math.sin(a);
+    const z = rz * sinA;
+    // Cylindrical wrap shade: full crisp fidelity across front wrist (+Z) tapering gently on left/right sides
+    const facing = Math.abs(sinA);
+    const shade = 0.72 + 0.30 * Math.pow(facing, 0.70);
     positions.push(x, -halfH, z, x, halfH, z);
     uvs.push(u, 0, u, 1);
+    colors.push(shade * 0.96, shade * 0.95, shade * 0.93, shade, shade, shade);
   }
 
   for (let i = 0; i < segsX; i++) {
@@ -907,7 +913,7 @@ export function computeFullWrapStripVertices(rx, rz, height, segsX = 72) {
     indices.push(b0, t0, b1, t0, t1, b1);
   }
 
-  return { positions, uvs, indices };
+  return { positions, uvs, colors, indices };
 }
 
 function buildPolarBraceletMeshes(
@@ -930,70 +936,82 @@ function buildPolarBraceletMeshes(
   stripTex.needsUpdate = true;
   disposables.push(stripTex);
 
-  // Height adapts naturally from bracelet aspect: slim tennis links stay dainty, Cuban links stay bold
-  const meanCirc = Math.PI * (0.98 + 0.70);
-  const bandH = Math.min(1.05, Math.max(0.26, meanCirc / Math.max(2.6, strip.aspect)));
-  const layers = 3;
+  // Use true 3D oval circumference so link aspect matches the studio photo without vertical squishing
+  const meanCirc = Math.PI * (1.055 + 0.970);
+  const bandH = Math.min(1.05, Math.max(0.28, meanCirc / Math.max(2.6, strip.aspect)));
   let outerMat = null;
 
-  for (let l = 0; l < layers; l++) {
-    const depthFrac = l / (layers - 1);
-    // Natural oval wrist ratio (1.055 : 0.72) narrows visibly when rotated sideways
-    const rx = 0.980 + depthFrac * 0.075;
-    const rz = 0.900 + depthFrac * 0.070;
-    const { positions, uvs, indices } = computeFullWrapStripVertices(rx, rz, bandH, 72);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.setIndex(indices);
-    geo.computeVertexNormals();
+  // Inner metallic thickness liner tucked strictly inside outer shell — zero front pixel ghosting
+  const innerWrap = computeFullWrapStripVertices(1.005, 0.922, bandH * 0.88, 72);
+  const innerGeo = new THREE.BufferGeometry();
+  innerGeo.setAttribute('position', new THREE.Float32BufferAttribute(innerWrap.positions, 3));
+  innerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(innerWrap.uvs, 2));
+  innerGeo.setAttribute('color', new THREE.Float32BufferAttribute(innerWrap.colors, 3));
+  innerGeo.setIndex(innerWrap.indices);
+  innerGeo.computeVertexNormals();
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#8f8478'),
+    map: stripTex,
+    vertexColors: true,
+    toneMapped: false,
+    transparent: true,
+    alphaTest: 0.56,
+    side: THREE.DoubleSide,
+    depthTest: true,
+    depthWrite: true,
+  });
+  disposables.push(innerGeo, innerMat);
+  const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+  innerMesh.renderOrder = 3;
+  targetGroup.add(innerMesh);
 
-    const isOuter = l === layers - 1;
-    // Preserve exact original photo metal & gemstone color (Gold, Rose Gold, Silver, Diamond) cleanly
-    const mat = isOuter
-      ? new THREE.MeshStandardMaterial({
-        map: stripTex,
-        emissive: new THREE.Color('#ffffff'),
-        emissiveMap: stripTex,
-        emissiveIntensity: preservePhotoColor ? 0.56 : 0.12,
-        metalness: preservePhotoColor ? 0.08 : 0.24,
-        roughness: preservePhotoColor ? 0.34 : 0.38,
-        envMapIntensity: preservePhotoColor ? 0.48 : 0.65,
-        transparent: true,
-        alphaTest: 0.04,
-        side: THREE.DoubleSide,
-        depthTest: true,
-        depthWrite: true,
-      })
-      : new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#ffffff').multiplyScalar(0.85 + 0.15 * depthFrac),
-        map: stripTex,
-        metalness: preservePhotoColor ? 0.14 : 0.30,
-        roughness: 0.46,
-        envMapIntensity: preservePhotoColor ? 0.55 : 0.75,
-        transparent: true,
-        alphaTest: 0.22,
-        side: THREE.DoubleSide,
-        depthTest: true,
-        depthWrite: true,
-      });
-
-    if (isOuter) outerMat = mat;
-    disposables.push(geo, mat);
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.renderOrder = isOuter ? 4 : 3;
-    targetGroup.add(mesh);
-  }
+  // Single razor-sharp outer shell preserving 100% of fine links, pavé diamonds, and dark crevices
+  const outerWrap = computeFullWrapStripVertices(1.055, 0.970, bandH, 72);
+  const outerGeo = new THREE.BufferGeometry();
+  outerGeo.setAttribute('position', new THREE.Float32BufferAttribute(outerWrap.positions, 3));
+  outerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(outerWrap.uvs, 2));
+  outerGeo.setAttribute('color', new THREE.Float32BufferAttribute(outerWrap.colors, 3));
+  outerGeo.setIndex(outerWrap.indices);
+  outerGeo.computeVertexNormals();
+  outerMat = preservePhotoColor
+    ? new THREE.MeshBasicMaterial({
+      map: stripTex,
+      color: new THREE.Color('#ffffff'),
+      vertexColors: true,
+      toneMapped: false,
+      transparent: true,
+      alphaTest: 0.12,
+      side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: true,
+    })
+    : new THREE.MeshStandardMaterial({
+      map: stripTex,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveMap: stripTex,
+      emissiveIntensity: 0.12,
+      metalness: 0.24,
+      roughness: 0.38,
+      envMapIntensity: 0.65,
+      transparent: true,
+      alphaTest: 0.08,
+      side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: true,
+    });
+  disposables.push(outerGeo, outerMat);
+  const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+  outerMesh.renderOrder = 4;
+  targetGroup.add(outerMesh);
 
   return { frontMat: outerMat, backMat: null, bandH };
 }
 
 /**
  * Builds a crisp, true-to-design 3D oval cuff bracelet wrap from two real product images:
- * - Preserves 100% of the exact original woven gold mesh, colour, and end-cap design
- *   (no synthetic bump blur, no plastic white clearcoat glare blobs)
- * - Hugs the wrist tightly (innerRx=0.935, outerRx=0.985) with subtle domed 3D depth
- *   and natural cylindrical edge shading.
+ * - Preserves 100% of the exact original filigree, pavé crystals, leaf tips, and colour
+ *   using a single high-res outer surface (zero multi-layer ghosting, zero highlight blowout)
+ * - Hugs the wrist tightly with subtle domed 3D depth and natural cylindrical side shading.
  */
 function buildTwoSidedBraceletMeshes(
   targetGroup,
@@ -1001,7 +1019,7 @@ function buildTwoSidedBraceletMeshes(
   backEntry,
   metalMat,
   disposables,
-  { preservePhotoColor = true } = {}
+  { preservePhotoColor = true, hasDedicatedBack = false } = {}
 ) {
   targetGroup.clear();
 
@@ -1015,7 +1033,6 @@ function buildTwoSidedBraceletMeshes(
   const isHorizontalBand = hasFullHeightBandRim(frontEntry?.canvas);
   const shoulderSpan = measureBandShoulderSpan(frontEntry?.canvas);
   const isOpenwork = hasBraceletOpenworkCutout(frontEntry?.canvas);
-  const layers = 3;
   const baseMetalColor = metalMat.color.clone();
 
   const buildArcVolume = (
@@ -1036,69 +1053,88 @@ function buildTwoSidedBraceletMeshes(
     tex.needsUpdate = true;
     disposables.push(tex);
 
-    let outerMat = null;
-    for (let l = 0; l < layers; l++) {
-      const depthFrac = l / (layers - 1);
-      const rx = (innerRx + (outerRx - innerRx) * depthFrac) * radiusScale;
-      const rz = (innerRz + (outerRz - innerRz) * depthFrac) * radiusScale;
-      const domeDepth = 0.008 + depthFrac * 0.012;
-      const geo = createDomedBraceletArcGeometry(
-        rx,
-        rz,
-        bandH,
-        startA,
-        endA,
-        isFront,
-        52,
-        6,
-        domeDepth
-      );
-      const isOuter = l === layers - 1;
-      const mat = isOuter
-        ? new THREE.MeshStandardMaterial({
-          map: tex,
-          emissive: new THREE.Color('#ffffff'),
-          emissiveMap: tex,
-          emissiveIntensity: preservePhotoColor ? 0.56 : 0.12,
-          metalness: preservePhotoColor ? 0.08 : 0.24,
-          roughness: preservePhotoColor ? 0.34 : 0.38,
-          envMapIntensity: preservePhotoColor ? 0.48 : 0.65,
-          vertexColors: !preservePhotoColor,
-          transparent: true,
-          alphaTest: 0.06,
-          side: THREE.DoubleSide,
-          depthTest: true,
-          depthWrite: true,
-        })
-        : new THREE.MeshStandardMaterial({
-          color: new THREE.Color('#ffffff').multiplyScalar(0.86 + 0.10 * depthFrac),
-          map: tex,
-          metalness: preservePhotoColor ? 0.14 : 0.28,
-          roughness: 0.46,
-          envMapIntensity: preservePhotoColor ? 0.55 : 0.75,
-          vertexColors: !preservePhotoColor,
-          transparent: true,
-          alphaTest: 0.34,
-          side: THREE.DoubleSide,
-          depthTest: true,
-          depthWrite: true,
-        });
+    // Subtle inset thickness liner only along edges so fine textures stay crystal clear (zero triple ghosting)
+    const innerGeo = createDomedBraceletArcGeometry(
+      innerRx * radiusScale,
+      innerRz * radiusScale,
+      bandH * 0.90,
+      startA,
+      endA,
+      isFront,
+      52,
+      6,
+      0.008
+    );
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#8f8478'),
+      map: tex,
+      vertexColors: true,
+      toneMapped: false,
+      transparent: true,
+      alphaTest: 0.56,
+      side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: true,
+    });
+    disposables.push(innerGeo, innerMat);
+    const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+    innerMesh.position.y = yOffset;
+    innerMesh.renderOrder = 3;
+    targetGroup.add(innerMesh);
 
-      if (isOuter) outerMat = mat;
-      disposables.push(geo, mat);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.y = yOffset;
-      mesh.renderOrder = isOuter ? 4 : 3;
-      targetGroup.add(mesh);
-    }
+    const outerGeo = createDomedBraceletArcGeometry(
+      outerRx * radiusScale,
+      outerRz * radiusScale,
+      bandH,
+      startA,
+      endA,
+      isFront,
+      52,
+      6,
+      0.020
+    );
+    const outerMat = preservePhotoColor
+      ? new THREE.MeshBasicMaterial({
+        map: tex,
+        color: new THREE.Color('#ffffff'),
+        vertexColors: true,
+        toneMapped: false,
+        transparent: true,
+        alphaTest: 0.12,
+        side: THREE.DoubleSide,
+        depthTest: true,
+        depthWrite: true,
+      })
+      : new THREE.MeshStandardMaterial({
+        map: tex,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap: tex,
+        emissiveIntensity: 0.12,
+        metalness: 0.24,
+        roughness: 0.38,
+        envMapIntensity: 0.65,
+        vertexColors: true,
+        transparent: true,
+        alphaTest: 0.08,
+        side: THREE.DoubleSide,
+        depthTest: true,
+        depthWrite: true,
+      });
+
+    disposables.push(outerGeo, outerMat);
+    const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+    outerMesh.position.y = yOffset;
+    outerMesh.renderOrder = 4;
+    targetGroup.add(outerMesh);
     return outerMat;
   };
 
   // Front 180° sweep (PI -> 0) facing +Z
   const frontMat = buildArcVolume(frontEntry, Math.PI, 0, true, frontBandH);
 
-  // Only place a solid backing core behind solid bands; keep openwork cutouts (crescents, loops, split arms) 100% open to wrist skin
-  if (!isOpenwork) {
+  // Only place a solid backing core when using legacy synthetic shaders; photorealistic textures
+  // already have their own inset inner liner so no flat solid ribbon ever shows through link gaps.
+  if (!isOpenwork && !preservePhotoColor) {
     const coreBandH = Math.max(0.14, frontBandH * shoulderSpan.heightFrac * 0.78);
     const coreYOffset = shoulderSpan.yOffset * frontBandH;
     const coreGeo = createDomedBraceletArcGeometry(
@@ -1126,11 +1162,16 @@ function buildTwoSidedBraceletMeshes(
     targetGroup.add(coreMesh);
   }
 
-  // Back 180° sweep overlaps past ±π/0 and aligns to front shoulder height so sides join cleanly
+  // Back 180° sweep overlaps past ±π/0; real back photos keep full link height instead of shrinking to shoulder dips
   let backMat = null;
   if (backEntry?.canvas) {
-    const backBandH = Math.max(0.18, frontBandH * shoulderSpan.heightFrac * 0.90);
-    const backYOffset = shoulderSpan.yOffset * frontBandH;
+    const backBandH = hasDedicatedBack
+      ? Math.min(
+        frontBandH * 1.12,
+        Math.max(frontBandH * 0.72, frontProjW / Math.max(1.8, backEntry.aspect))
+      )
+      : Math.max(0.18, frontBandH * shoulderSpan.heightFrac * 0.90);
+    const backYOffset = hasDedicatedBack ? 0 : shoulderSpan.yOffset * frontBandH;
     backMat = buildArcVolume(
       backEntry,
       Math.PI * 2 + 0.18,
@@ -2058,7 +2099,10 @@ export default function RingTryOnCanvas({
             braceletAsset.back || null,
             st.metalMat,
             ringDisposablesRef.current,
-            { preservePhotoColor: true }
+            {
+              preservePhotoColor: true,
+              hasDedicatedBack: Boolean(braceletAsset.hasDedicatedBack),
+            }
           );
           st.productRingMat = mats?.frontMat || null;
           st.productBackMat = mats?.backMat || null;
