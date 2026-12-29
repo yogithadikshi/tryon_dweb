@@ -63,6 +63,13 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         int origH = original.Height;
 
         byte[]? origAlpha = CapturePreexistingAlphaIfAny(original, origW * origH);
+        if (origAlpha != null)
+        {
+            // Fast-path: image already has a clean transparent background; skip expensive ONNX inference
+            using var fastImg = SKImage.FromBitmap(original);
+            using var fastData = fastImg.Encode(SKEncodedImageFormat.Png, 100);
+            return fastData.ToArray();
+        }
 
         // STEP 2: High-resolution BEN2 segmentation (zooms into small jewellery in >1350px photos only)
         float[] alpha = await RunMultiScaleSegmentationAsync(
@@ -163,8 +170,8 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
     {
         float[] globalAlpha = await RunSinglePassAsync(session, original, cancellationToken);
 
-        // Run second zoomed 1024x1024 pass only when subject is small inside a large >1350px photo
-        if (Math.Max(origW, origH) >= 1350 &&
+        // Run second zoomed 1024x1024 pass only for very large (>2200px) photos with small subjects
+        if (Math.Max(origW, origH) >= 2200 &&
             TryComputeExpandedForegroundRoi(globalAlpha, origW, origH, out var roi) &&
             roi.Width < origW * 0.44f &&
             roi.Height < origH * 0.44f &&
