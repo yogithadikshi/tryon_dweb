@@ -321,10 +321,10 @@ export function sampleFingerWidthAndLight(
       const orthoY = perpPxX;
       const pts = [
         readAtBoxPx(centerPx, centerPy),
-        readAtBoxPx(centerPx - perpPxX * 3, centerPy - perpPxY * 3),
-        readAtBoxPx(centerPx + perpPxX * 3, centerPy + perpPxY * 3),
-        readAtBoxPx(centerPx - orthoX * 3, centerPy - orthoY * 3),
-        readAtBoxPx(centerPx + orthoX * 3, centerPy + orthoY * 3),
+        readAtBoxPx(centerPx - perpPxX * 5, centerPy - perpPxY * 5),
+        readAtBoxPx(centerPx + perpPxX * 5, centerPy + perpPxY * 5),
+        readAtBoxPx(centerPx - orthoX * 5, centerPy - orthoY * 5),
+        readAtBoxPx(centerPx + orthoX * 5, centerPy + orthoY * 5),
       ].sort((a, b) => a.luma - b.luma);
       const mid = pts.slice(1, 4);
       const r = (mid[0].r + mid[1].r + mid[2].r) / 3;
@@ -337,60 +337,88 @@ export function sampleFingerWidthAndLight(
     const centerCg = centerPxRgb.g / centerSum;
     const centerCb = centerPxRgb.b / centerSum;
 
-    const steps = chromaAware ? 24 : 16;
-    const maxHalfPx = clamp(estWidthPx * (chromaAware ? 1.25 : 0.78), 8, boxW * (chromaAware ? 0.36 : 0.16));
+    const steps = chromaAware ? 32 : 16;
+    const maxHalfPx = clamp(estWidthPx * (chromaAware ? 1.38 : 0.78), 8, boxW * (chromaAware ? 0.38 : 0.16));
+    const alongX = -perpPxY;
+    const alongY = perpPxX;
+
+    const isChromaEdgeAt = (sample, prevLuma, sIdx) => {
+      const sSum = Math.max(18, sample.r + sample.g + sample.b);
+      const chromaDiff = Math.hypot(
+        sample.r / sSum - centerCr,
+        sample.g / sSum - centerCg,
+        sample.b / sSum - centerCb
+      );
+      const darkStep = prevLuma - sample.luma;
+      const brightJump = sample.luma - prevLuma;
+      const absLumaDiff = Math.abs(sample.luma - centerPxRgb.luma);
+      return (
+        chromaDiff > 0.125 ||
+        (chromaDiff > 0.068 && absLumaDiff > 24) ||
+        sample.luma < Math.max(16, centerPxRgb.luma * 0.34) ||
+        sample.luma > Math.min(244, Math.max(198, centerPxRgb.luma * 1.32)) ||
+        (sIdx >= 3 && darkStep > Math.max(30, prevLuma * 0.36) && chromaDiff > 0.055) ||
+        (sIdx >= 3 && brightJump > Math.max(30, prevLuma * 0.24) && sample.luma > 180)
+      );
+    };
 
     const findHalfEdge = (dir) => {
+      if (chromaAware) {
+        // Take the median across 3 parallel wrist cross-sections with 2-step confirmation so
+        // cylindrical forearm curvature, hair, or creases never shrink the wrist short of its outer edges.
+        const rowHits = [-6, 0, 6].map((rowOff) => {
+          const baseX = centerPx + alongX * rowOff;
+          const baseY = centerPy + alongY * rowOff;
+          let prevLuma = centerPxRgb.luma;
+          const startStep = 3;
+          for (let s = startStep; s <= steps; s++) {
+            const distPx = (s / steps) * maxHalfPx;
+            const sample = readAtBoxPx(
+              baseX + perpPxX * dir * distPx,
+              baseY + perpPxY * dir * distPx
+            );
+            if (isChromaEdgeAt(sample, prevLuma, s)) {
+              if (s === steps) return distPx;
+              const nextDist = ((s + 1) / steps) * maxHalfPx;
+              const nextSample = readAtBoxPx(
+                baseX + perpPxX * dir * nextDist,
+                baseY + perpPxY * dir * nextDist
+              );
+              if (isChromaEdgeAt(nextSample, sample.luma, s + 1)) {
+                return distPx;
+              }
+            }
+            prevLuma = sample.luma;
+          }
+          return maxHalfPx;
+        });
+        rowHits.sort((a, b) => a - b);
+        return rowHits[1];
+      }
+
       let prevLuma = centerPxRgb.luma;
-      const startStep = chromaAware ? 2 : 3;
-      for (let s = startStep; s <= steps; s++) {
+      for (let s = 3; s <= steps; s++) {
         const distPx = (s / steps) * maxHalfPx;
         const sample = readAtBoxPx(
           centerPx + perpPxX * dir * distPx,
           centerPy + perpPxY * dir * distPx
         );
-        if (chromaAware) {
-          const sSum = Math.max(18, sample.r + sample.g + sample.b);
-          const chromaDiff = Math.hypot(
-            sample.r / sSum - centerCr,
-            sample.g / sSum - centerCg,
-            sample.b / sSum - centerCb
-          );
-          const lumaDrop = centerPxRgb.luma - sample.luma;
-          const darkStep = prevLuma - sample.luma;
-          const brightJump = sample.luma - prevLuma;
-          if (
-            chromaDiff > 0.118 ||
-            lumaDrop > centerPxRgb.luma * 0.60 ||
-            (s >= 3 &&
-              darkStep > Math.max(28, prevLuma * 0.32) &&
-              (chromaDiff > 0.055 || sample.luma < centerPxRgb.luma * 0.55)) ||
-            (s >= 3 &&
-              ((brightJump > Math.max(34, prevLuma * 0.28) &&
-                sample.luma > 205 &&
-                chromaDiff > 0.045) ||
-                (brightJump > 52 && sample.luma > 225)))
-          ) {
-            return distPx;
-          }
-        } else {
-          const colorDiff = Math.hypot(
-            sample.r - centerPxRgb.r,
-            sample.g - centerPxRgb.g,
-            sample.b - centerPxRgb.b
-          );
-          const lumaDrop = centerPxRgb.luma - sample.luma;
-          // Detect external background edge or dark inter-finger crease while ignoring gentle skin shading
-          if (
-            colorDiff > 62 ||
-            (lumaDrop > centerPxRgb.luma * 0.40 && sample.luma < prevLuma - 7)
-          ) {
-            return distPx;
-          }
+        const colorDiff = Math.hypot(
+          sample.r - centerPxRgb.r,
+          sample.g - centerPxRgb.g,
+          sample.b - centerPxRgb.b
+        );
+        const lumaDrop = centerPxRgb.luma - sample.luma;
+        // Detect external background edge or dark inter-finger crease while ignoring gentle skin shading
+        if (
+          colorDiff > 62 ||
+          (lumaDrop > centerPxRgb.luma * 0.40 && sample.luma < prevLuma - 7)
+        ) {
+          return distPx;
         }
         prevLuma = sample.luma;
       }
-      return chromaAware ? maxHalfPx : estWidthPx * 0.5;
+      return estWidthPx * 0.5;
     };
 
     const leftHalf = findHalfEdge(-1);
@@ -1974,22 +2002,22 @@ export function computeBracelet3DPose(
       centerPy,
       perpPxX,
       perpPxY,
-      wristWidthPx * (isSideMode ? 0.76 + 0.24 * facingFactor : 0.90 + 0.10 * facingFactor),
+      wristWidthPx * (isSideMode ? 0.80 + 0.20 * facingFactor : 0.94 + 0.06 * facingFactor),
       {
         mediaW,
         mediaH,
         boxW,
         boxH,
         mirrored,
-        minScale: 0.70,
-        maxScale: 1.90,
+        minScale: 0.55,
+        maxScale: 2.20,
         chromaAware: true,
       }
     );
     if (sampled) {
       if (isSideMode) {
         // Solve analytically for Z depth scale so projected oblique/side ellipse width matches measured wrist span + snug wrap
-        const targetSpanPx = sampled.widthPx * 1.06;
+        const targetSpanPx = sampled.widthPx * 1.08;
         const desiredRatio = targetSpanPx / Math.max(1, wristWidthPx);
         const xContrib = 1.055 * facingFactor;
         const sinFactor = Math.sqrt(Math.max(0.06, 1 - facingFactor * facingFactor));
@@ -1998,26 +2026,26 @@ export function computeBracelet3DPose(
             ? Math.sqrt(desiredRatio * desiredRatio - xContrib * xContrib) /
               (0.97 * sinFactor)
             : 1.0;
-        const cappedDepth = clamp(neededDepth, 1.0, 1.58);
+        const cappedDepth = clamp(neededDepth, 1.0, 1.62);
         wristDepthScale = 1 + (cappedDepth - 1) * sideBlend;
         // If even max depth scale cannot cover an unusually wide oblique/side wrist, widen base radius cleanly
         const projectedRatioAtCap = Math.hypot(xContrib, 0.97 * cappedDepth * sinFactor);
         if (desiredRatio > projectedRatioAtCap && projectedRatioAtCap > 0.1) {
-          const radiusBoost = clamp(desiredRatio / projectedRatioAtCap, 1.0, 1.40);
+          const radiusBoost = clamp(desiredRatio / projectedRatioAtCap, 1.0, 1.65);
           wristWidthPx = clamp(
             wristWidthPx * (1 + (radiusBoost - 1) * sideBlend),
-            24,
-            boxW * 0.44
+            20,
+            boxW * 0.48
           );
         }
       } else {
-        // Front/Back View: adapt automatically to actual tracked wrist width (+6% wrap margin for innerRx = 0.98)
-        const targetFrontWidth = sampled.widthPx * 1.06;
-        const sampleWeight = 0.82;
+        // Front/Back View: adapt strongly (94%) to each person's real detected wrist pixels (men & women)
+        const targetFrontWidth = sampled.widthPx * 1.09;
+        const sampleWeight = 0.94;
         wristWidthPx = clamp(
           wristWidthPx * (1 - sampleWeight) + targetFrontWidth * sampleWeight,
-          Math.max(22, landmarkWristPx * 0.68),
-          Math.min(boxW * 0.46, Math.max(palmLen3D * 1.35, landmarkWristPx * 1.52))
+          Math.max(18, landmarkWristPx * 0.50),
+          Math.min(boxW * 0.48, Math.max(palmLen3D * 1.60, landmarkWristPx * 1.90))
         );
       }
       // Recenter directly between detected left & right wrist skin boundaries across all views
@@ -2167,11 +2195,11 @@ export function computePoseBracelet3DPose(
       perpPxX,
       perpPxY,
       wristWidthPx,
-      { mediaW, mediaH, boxW, boxH, mirrored, minScale: 0.72, maxScale: 1.85, chromaAware: true }
+      { mediaW, mediaH, boxW, boxH, mirrored, minScale: 0.55, maxScale: 2.20, chromaAware: true }
     );
     if (sampled) {
-      wristWidthPx = clamp(wristWidthPx * 0.35 + sampled.widthPx * 1.06 * 0.65, 22, boxW * 0.36);
-      wristDepthScale = clamp(sampled.widthPx / Math.max(1, wristWidthPx * 0.72), 1.0, 1.50);
+      wristWidthPx = clamp(wristWidthPx * 0.12 + sampled.widthPx * 1.09 * 0.88, 18, boxW * 0.44);
+      wristDepthScale = clamp(sampled.widthPx / Math.max(1, wristWidthPx * 0.72), 1.0, 1.55);
       if (sampled.centerShiftPx) {
         centerPx += perpPxX * sampled.centerShiftPx;
         centerPy += perpPxY * sampled.centerShiftPx;
@@ -2268,7 +2296,7 @@ export function smoothBraceletPose(prev, next) {
     sideLabel === 'Right Side' || sideLabel === 'Left Side'
       ? Math.max(next.fingerRadiusPx, prev.fingerRadiusPx * 0.92)
       : next.fingerRadiusPx;
-  const wristWidthPx = Math.round(lerp(prev.fingerRadiusPx, effectiveNextRadius, 0.32) * 2);
+  const wristWidthPx = Math.round(lerp(prev.fingerRadiusPx, effectiveNextRadius, 0.52) * 2);
 
   return {
     ...next,

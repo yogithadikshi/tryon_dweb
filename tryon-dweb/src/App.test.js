@@ -1865,6 +1865,81 @@ test('3D bracelets track wrist pose like rings, polarly unwrap circular bracelet
   expect(poseWrist).toBeTruthy();
   expect(poseWrist.fingerRadiusPx).toBeGreaterThan(0);
 
+  // Per-person adaptive wrist sizing: adjusts automatically for both slender women's wrists and broad men's wrists
+  // even with curved side-skin shading on the arm
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  try {
+    const fw = 360;
+    const fh = 202;
+    const boxW = 1280;
+    const boxH = 720;
+    const renderSyntheticArm = (armHalfPx, skinRgb, shadeRightRgb, bgRgb) => {
+      const buf = new Uint8ClampedArray(fw * fh * 4);
+      const cxSample = (0.5 * boxW) / (boxW / (fw - 1)); // centered at x=0.5
+      const scaleToSample = fw / boxW;
+      const halfSample = armHalfPx * scaleToSample;
+      for (let y = 0; y < fh; y++) {
+        for (let x = 0; x < fw; x++) {
+          const i = (y * fw + x) * 4;
+          const dx = x - fw * 0.5;
+          if (Math.abs(dx) <= halfSample) {
+            // Cylindrical dark-side shading on right 35% of forearm (same skin hue, dimmer luma)
+            const t = dx > halfSample * 0.45 ? (dx - halfSample * 0.45) / Math.max(1, halfSample * 0.55) : 0;
+            buf[i] = Math.round(skinRgb[0] * (1 - t) + shadeRightRgb[0] * t);
+            buf[i + 1] = Math.round(skinRgb[1] * (1 - t) + shadeRightRgb[1] * t);
+            buf[i + 2] = Math.round(skinRgb[2] * (1 - t) + shadeRightRgb[2] * t);
+            buf[i + 3] = 255;
+          } else {
+            buf[i] = bgRgb[0];
+            buf[i + 1] = bgRgb[1];
+            buf[i + 2] = bgRgb[2];
+            buf[i + 3] = 255;
+          }
+          void cxSample;
+        }
+      }
+      return buf;
+    };
+
+    const samePalmHand = mkHand(0.54, 0.46, 0);
+    // Test 1: Slender woman's wrist (54px wide) -> should slim down around ~58px
+    let activeBuf = renderSyntheticArm(27, [215, 175, 152], [170, 134, 114], [242, 245, 248]);
+    HTMLCanvasElement.prototype.getContext = function () {
+      return {
+        drawImage: jest.fn(),
+        getImageData: () => ({ data: activeBuf }),
+      };
+    };
+    const fakeMedia = { videoWidth: 1280, videoHeight: 720 };
+    const slimPose = computeBracelet3DPose(samePalmHand, {
+      handedness: 'Left',
+      mediaEl: fakeMedia,
+      mediaW: 1280,
+      mediaH: 720,
+      boxW,
+      boxH,
+      mirrored: false,
+    });
+
+    // Test 2: Broad man's shaded wrist (120px wide, blue shirt background, identical palm landmarks) -> expands past 118px
+    activeBuf = renderSyntheticArm(60, [118, 76, 54], [62, 41, 29], [160, 185, 215]);
+    const broadPose = computeBracelet3DPose(samePalmHand, {
+      handedness: 'Left',
+      mediaEl: fakeMedia,
+      mediaW: 1280,
+      mediaH: 720,
+      boxW,
+      boxH,
+      mirrored: false,
+    });
+
+    expect(slimPose.wristWidthPx).toBeLessThan(76);
+    expect(broadPose.wristWidthPx).toBeGreaterThan(118);
+    expect(broadPose.wristWidthPx - slimPose.wristWidthPx).toBeGreaterThan(48);
+  } finally {
+    HTMLCanvasElement.prototype.getContext = origGetContext;
+  }
+
   // Polar unwrap detects circular hollow bracelet (e.g. tennis / Cuban link)
   const size = 120;
   const circleData = new Uint8ClampedArray(size * size * 4);
