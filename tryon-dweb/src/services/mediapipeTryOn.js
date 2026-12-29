@@ -1996,12 +1996,12 @@ export function computeBracelet3DPose(
         const neededDepth =
           desiredRatio > xContrib
             ? Math.sqrt(desiredRatio * desiredRatio - xContrib * xContrib) /
-              (0.72 * sinFactor)
+              (0.97 * sinFactor)
             : 1.0;
         const cappedDepth = clamp(neededDepth, 1.0, 1.58);
         wristDepthScale = 1 + (cappedDepth - 1) * sideBlend;
         // If even max depth scale cannot cover an unusually wide oblique/side wrist, widen base radius cleanly
-        const projectedRatioAtCap = Math.hypot(xContrib, 0.72 * cappedDepth * sinFactor);
+        const projectedRatioAtCap = Math.hypot(xContrib, 0.97 * cappedDepth * sinFactor);
         if (desiredRatio > projectedRatioAtCap && projectedRatioAtCap > 0.1) {
           const radiusBoost = clamp(desiredRatio / projectedRatioAtCap, 1.0, 1.40);
           wristWidthPx = clamp(

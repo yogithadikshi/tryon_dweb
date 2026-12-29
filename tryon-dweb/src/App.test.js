@@ -10,6 +10,7 @@ import {
   computeDomedBraceletArcVertices,
   computeFullWrapStripVertices,
   createCurvedRingWrapGeometry,
+  hasBraceletOpenworkCutout,
   hasFullHeightBandRim,
   measureBandShoulderSpan,
 } from './components/RingTryOnCanvas';
@@ -3054,6 +3055,12 @@ test('levelBraceletArcStrip orients vertical bracelets horizontally and preserve
   expect(leveled.width).toBeGreaterThan(150);
   // Center motif is 51px tall; old refSpan*1.04 would have sliced it down to ~18px
   expect(leveled.height).toBeGreaterThanOrEqual(52);
+
+  // Openwork female bracelets (crescents, split arms) detect interior gaps so no backing plate blocks skin
+  const openCanvas = buildCanvas(60, 40, (x, y) => y <= 8 || y >= 31 || x < 10 || x > 50);
+  const solidCanvas = buildCanvas(60, 40, () => true);
+  expect(hasBraceletOpenworkCutout(openCanvas)).toBe(true);
+  expect(hasBraceletOpenworkCutout(solidCanvas)).toBe(false);
 
   spy.mockRestore();
 });
