@@ -1195,9 +1195,9 @@ function buildTexturedRingMeshes(
 
   // Ring finger dimensions — rounder cross-section than a wrist bracelet
   const innerRx = 0.930;
-  const innerRz = 0.860;
+  const innerRz = 0.930;
   const outerRx = 0.990;
-  const outerRz = 0.910;
+  const outerRz = 0.990;
 
   // Band height from image aspect ratio using projected front width (2 * outerRx)
   // so motifs/flowers stay 1:1 undistorted instead of looking horizontally compressed
