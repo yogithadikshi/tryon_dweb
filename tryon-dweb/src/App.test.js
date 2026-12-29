@@ -3441,3 +3441,101 @@ test('AnimatedContent enables scroll-based vertical reveal across collection hea
   fireEvent.click(screen.getByRole('button', { name: /DIKSHI/i }));
   expect(screen.queryByTestId('opening-showcase-curtain')).not.toBeInTheDocument();
 });
+
+test('unwrapEllipticalBraceletData unwraps 3/4 Cuban links without twisting at corners or shifting centered clasps off-center', () => {
+  const w = 360;
+  const h = 180;
+  const data = new Uint8ClampedArray(w * h * 4);
+  const cx = 180;
+  const cy = 90;
+  const rx = 140;
+  const ry = 50;
+
+  // Paint a 3/4 oval bracelet with diagonal Cuban stripes on front/back and a slightly taller
+  // centered silver box clasp at theta = +90deg (x = cx, bottom arc).
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const ex = (x - cx) / rx;
+      const ey = (y - cy) / ry;
+      const theta = Math.atan2(ey, ex);
+      const bx = cx + Math.cos(theta) * rx;
+      const by = cy + Math.sin(theta) * ry;
+      const isClasp = Math.sin(theta) > 0.85 && Math.abs(x - cx) <= 22;
+      const halfH = isClasp ? 18 : 15;
+      if (Math.abs(x - bx) <= 14 && Math.abs(y - by) <= halfH) {
+        const idx = (y * w + x) * 4;
+        const isFront = Math.sin(theta) >= 0;
+        // True 3D helical Cuban links: front outer wall slopes (+x, +y), back inner wall viewed through
+        // the ring reverses horizontally (-x, +y), so around 360deg u the helix never inverts.
+        const helixX = isFront ? x - cx : -(x - cx);
+        const stripe = isClasp
+          ? (((x + y) % 8) < 4 ? 235 : 195)
+          : (((Math.round(helixX + (y - by) * 0.8) % 16) + 16) % 16 < 8 ? (isFront ? 230 : 185) : (isFront ? 150 : 115));
+        data[idx] = stripe;
+        data[idx + 1] = stripe;
+        data[idx + 2] = stripe;
+        data[idx + 3] = 255;
+      }
+    }
+  }
+
+  const outW = 768;
+  const outH = 128;
+  const res = unwrapEllipticalBraceletData(data, w, h, outW, outH);
+  expect(res).toBeTruthy();
+
+  // Front box clasp must sit right at u = 0.5 (x = outW / 2), brighter than the back half
+  const centerIdx = (Math.floor(outH * 0.5) * outW + Math.floor(outW * 0.5)) * 4;
+  const edgeIdx = (Math.floor(outH * 0.5) * outW + Math.floor(outW * 0.08)) * 4;
+  expect(res.data[centerIdx + 3]).toBeGreaterThan(200);
+  expect(res.data[edgeIdx + 3]).toBeGreaterThan(200);
+  const centerLuma = res.data[centerIdx];
+  const backLuma = res.data[edgeIdx];
+  expect(centerLuma).toBeGreaterThan(backLuma + 5);
+
+  // Measure Gx * Gy correlation (diagonal stripe direction) across front-left, front-right, and back:
+  // all must share the same sign (zero 90deg/180deg twist/inversion)
+  const gradSign = (xStart, xEnd) => {
+    let sxy = 0;
+    for (let y = 16; y < outH - 16; y++) {
+      for (let x = xStart; x < xEnd; x++) {
+        const i = (y * outW + x) * 4;
+        if (res.data[i + 3] < 200) continue;
+        const gx = res.data[i + 4] - res.data[i - 4];
+        const gy = res.data[i + outW * 4] - res.data[i - outW * 4];
+        sxy += gx * gy;
+      }
+    }
+    return sxy;
+  };
+  const sFrontL = gradSign(Math.floor(outW * 0.34), Math.floor(outW * 0.43));
+  const sFrontR = gradSign(Math.floor(outW * 0.57), Math.floor(outW * 0.66));
+  const sBack = gradSign(Math.floor(outW * 0.04), Math.floor(outW * 0.16));
+  expect(Math.sign(sFrontL)).toBe(Math.sign(sFrontR));
+  expect(Math.sign(sFrontL)).toBe(Math.sign(sBack));
+  expect(Math.abs(sFrontL)).toBeGreaterThan(1000);
+
+  // Off-center prominent warm gold medallion (~64deg) must center at u = 0.5
+  const medData = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const ex = (x - cx) / rx;
+      const ey = (y - cy) / ry;
+      const theta = Math.atan2(ey, ex);
+      const bx = cx + Math.cos(theta) * rx;
+      const by = cy + Math.sin(theta) * ry;
+      const isMedallion = Math.hypot(x - (cx + rx * Math.cos(1.1)), y - (cy + ry * Math.sin(1.1))) <= 22;
+      if (isMedallion || (Math.abs(x - bx) <= 12 && Math.abs(y - by) <= 11)) {
+        const idx = (y * w + x) * 4;
+        medData[idx] = isMedallion ? 235 : 185;
+        medData[idx + 1] = isMedallion ? 185 : 185;
+        medData[idx + 2] = isMedallion ? 65 : 185;
+        medData[idx + 3] = 255;
+      }
+    }
+  }
+  const medRes = unwrapEllipticalBraceletData(medData, w, h, outW, outH);
+  expect(medRes).toBeTruthy();
+  const cMid = (Math.floor(outH * 0.5) * outW + Math.floor(outW * 0.5)) * 4;
+  expect(medRes.data[cMid] - medRes.data[cMid + 2]).toBeGreaterThan(80);
+});
