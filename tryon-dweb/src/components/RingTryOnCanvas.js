@@ -958,7 +958,7 @@ function buildPolarBraceletMeshes(targetGroup, strip, metalMat, disposables) {
         depthWrite: true,
       })
       : new THREE.MeshStandardMaterial({
-        color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
+        color: new THREE.Color('#ffffff').multiplyScalar(0.85 + 0.15 * depthFrac),
         map: stripTex,
         metalness: 0.30,
         roughness: 0.46,
@@ -1058,7 +1058,7 @@ function buildTwoSidedBraceletMeshes(
           depthWrite: true,
         })
         : new THREE.MeshStandardMaterial({
-          color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
+          color: new THREE.Color('#ffffff').multiplyScalar(0.85 + 0.15 * depthFrac),
           map: tex,
           metalness: 0.28,
           roughness: 0.46,
@@ -1257,7 +1257,7 @@ function buildTexturedRingMeshes(
           depthWrite: true,
         })
         : new THREE.MeshStandardMaterial({
-          color: baseMetalColor.clone().multiplyScalar(0.80 + 0.16 * depthFrac),
+          color: new THREE.Color('#ffffff').multiplyScalar(0.85 + 0.15 * depthFrac),
           map: tex,
           metalness: 0.30,
           roughness: 0.46,
