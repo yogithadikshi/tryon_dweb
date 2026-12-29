@@ -75,6 +75,7 @@ export default function TryOnStudio({
   const [cameraRetryKey, setCameraRetryKey] = useState(0);
   const [snapshotUrl, setSnapshotUrl] = useState(null);
   const [autoTrack, setAutoTrack] = useState(true);
+  const [naturalGlowEnabled, setNaturalGlowEnabled] = useState(true);
   const [multiWear, setMultiWear] = useState(true);
   const [wornPieces, setWornPieces] = useState(() =>
     selectedPiece ? [selectedPiece] : []
@@ -1276,7 +1277,12 @@ export default function TryOnStudio({
                 ref={imageRef}
                 src={displayImage}
                 alt="Uploaded portrait for jewellery try-on"
-                className="w-full h-full object-contain"
+                className="w-full h-full object-contain transition-[filter] duration-200"
+                style={
+                  naturalGlowEnabled
+                    ? { filter: 'brightness(1.16) contrast(1.02) saturate(1.12) blur(0.45px)' }
+                    : undefined
+                }
               />
             ) : (activeMode === 'camera' || activeMode === 'capture') && !cameraError ? (
               <video
@@ -1284,7 +1290,12 @@ export default function TryOnStudio({
                 autoPlay
                 playsInline
                 muted
-                className="w-full h-full object-cover -scale-x-100"
+                className="w-full h-full object-cover -scale-x-100 transition-[filter] duration-200"
+                style={
+                  naturalGlowEnabled
+                    ? { filter: 'brightness(1.16) contrast(1.02) saturate(1.12) blur(0.45px)' }
+                    : undefined
+                }
               />
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center text-center px-6">
