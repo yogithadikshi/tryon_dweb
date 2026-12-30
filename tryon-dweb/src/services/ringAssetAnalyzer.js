@@ -1677,6 +1677,229 @@ export async function prepareRingProductTexture(
  * Cuban link, bangles) and polarly unwraps them into a flat 360° wrap-around strip.
  * Returns null for 3/4 perspective oval cuffs so callers can fall back to curved wrap mode.
  */
+/**
+ * Shared bracelet locker/clasp closer: given any unwrapped `rawOut` RGBA buffer (`outW x outH`)
+ * where one locker end sits at the left (`x -> trimL`) and the opposite locker end sits at the
+ * right (`x -> trimR`), trims sparse tip fringes, coaxially aligns both ends' vertical centers,
+ * engages both clasp parts cleanly (`box + prongs`, `lobster + bar`, `S-hook`, `fold-over`),
+ * closes any remaining transparent seam slit automatically, and tight-crops vertically 1:1.
+ */
+function lockBraceletEndsIntoStrip(rawData, outW, outH, { rawSpanY = 0, arcSpanPx = 0 } = {}) {
+  const colFg = new Int32Array(outW);
+  const colTop = new Int32Array(outW).fill(outH);
+  const colBot = new Int32Array(outW).fill(-1);
+  const colMidY = new Float32Array(outW).fill(outH * 0.5);
+  const spans = [];
+  let fgTopY = outH;
+  let fgBotY = -1;
+
+  for (let x = 0; x < outW; x++) {
+    let fg = 0;
+    let sumY = 0;
+    for (let y = 0; y < outH; y++) {
+      const a = rawData[(y * outW + x) * 4 + 3];
+      if (a > 28) {
+        fg++;
+        sumY += y;
+        if (y < colTop[x]) colTop[x] = y;
+        if (y > colBot[x]) colBot[x] = y;
+        if (y < fgTopY) fgTopY = y;
+        if (y > fgBotY) fgBotY = y;
+      }
+    }
+    colFg[x] = fg;
+    if (colBot[x] >= colTop[x]) {
+      colMidY[x] = sumY / Math.max(1, fg);
+      spans.push(fg);
+    }
+  }
+  if (spans.length < 12 || fgBotY < fgTopY) return null;
+
+  const midSpans = [];
+  const xMid0 = Math.floor(outW * 0.20);
+  const xMid1 = Math.ceil(outW * 0.80);
+  for (let x = xMid0; x <= xMid1; x++) {
+    if (colFg[x] > 0) midSpans.push(colFg[x]);
+  }
+  const refSpans = (midSpans.length >= 8 ? midSpans : spans).slice().sort((a, b) => a - b);
+  const medSpan = Math.max(4, refSpans[Math.floor(refSpans.length * 0.5)]);
+  const minEndFg = Math.max(3, Math.round(medSpan * 0.14));
+
+  let trimL = 0;
+  let trimR = outW - 1;
+  while (trimL < outW - 1 && colFg[trimL] < minEndFg) trimL++;
+  while (trimR > trimL && colFg[trimR] < minEndFg) trimR--;
+  const activeSpan = Math.max(16, trimR - trimL + 1);
+
+  // Locate where solid lock engagement starts on each end (past split prongs / hollow lobster loops)
+  const solidThresh = Math.max(5, Math.round(medSpan * 0.52));
+  const maxProbe = Math.min(Math.floor(activeSpan * 0.09), 96);
+  let anchorL = trimL;
+  for (let i = 0; i <= maxProbe - 3; i++) {
+    const x = trimL + i;
+    const hitCnt =
+      (colFg[x] >= solidThresh ? 1 : 0) +
+      (colFg[x + 1] >= solidThresh ? 1 : 0) +
+      (colFg[x + 2] >= solidThresh ? 1 : 0) +
+      (x + 3 <= trimR && colFg[x + 3] >= solidThresh ? 1 : 0);
+    if (hitCnt >= 3) {
+      anchorL = x;
+      break;
+    }
+  }
+  let anchorR = trimR;
+  for (let i = 0; i <= maxProbe - 3; i++) {
+    const x = trimR - i;
+    const hitCnt =
+      (colFg[x] >= solidThresh ? 1 : 0) +
+      (colFg[x - 1] >= solidThresh ? 1 : 0) +
+      (colFg[x - 2] >= solidThresh ? 1 : 0) +
+      (x - 3 >= trimL && colFg[x - 3] >= solidThresh ? 1 : 0);
+    if (hitCnt >= 3) {
+      anchorR = x;
+      break;
+    }
+  }
+
+  // Coaxially level left vs right clasp vertical centerlines smoothly over outer 12% so locks meet centered
+  const sampleEndMid = (x0, x1) => {
+    let wSum = 0;
+    let ySum = 0;
+    for (let x = x0; x <= x1; x++) {
+      if (colFg[x] >= minEndFg) {
+        ySum += colMidY[x] * colFg[x];
+        wSum += colFg[x];
+      }
+    }
+    return wSum > 0 ? ySum / wSum : outH * 0.5;
+  };
+  const endBand = Math.max(4, Math.round(activeSpan * 0.055));
+  const leftEndY = sampleEndMid(trimL, Math.min(trimR, trimL + endBand));
+  const rightEndY = sampleEndMid(Math.max(trimL, trimR - endBand), trimR);
+  const maxAlignShift = outH * 0.14;
+  const endHalfDiff = Math.max(-maxAlignShift, Math.min(maxAlignShift, (rightEndY - leftEndY) * 0.5));
+  const alignShiftAtFrac = (uFrac) => {
+    // Taper vertical alignment over outer 12% at both ends: right end shifts -endHalfDiff, left +endHalfDiff
+    if (uFrac < 0.12) {
+      const t = 1 - uFrac / 0.12;
+      return endHalfDiff * t * t * (3 - 2 * t);
+    }
+    if (uFrac > 0.88) {
+      const t = (uFrac - 0.88) / 0.12;
+      return -endHalfDiff * t * t * (3 - 2 * t);
+    }
+    return 0;
+  };
+
+  const vertPad = Math.max(3, Math.round(Math.max(1, fgBotY - fgTopY + 1) * 0.07));
+  const cropTop = Math.max(0, fgTopY - vertPad);
+  const cropBot = Math.min(outH - 1, fgBotY + vertPad);
+  const cropSpanY = Math.max(8, cropBot - cropTop + 1);
+
+  const sampleShifted = (sx, oy) => {
+    const uFrac = (sx - trimL) / Math.max(1, activeSpan - 1);
+    const dy = alignShiftAtFrac(uFrac);
+    const syFloat = cropTop + (oy / Math.max(1, outH - 1)) * (cropSpanY - 1) - dy;
+    const clampedY = Math.max(0, Math.min(outH - 1, syFloat));
+    const sy0 = Math.floor(clampedY);
+    const sy1 = Math.min(outH - 1, sy0 + 1);
+    const fy = clampedY - sy0;
+    const i0 = (sy0 * outW + sx) * 4;
+    const i1 = (sy1 * outW + sx) * 4;
+    return [
+      Math.round(rawData[i0] * (1 - fy) + rawData[i1] * fy),
+      Math.round(rawData[i0 + 1] * (1 - fy) + rawData[i1 + 1] * fy),
+      Math.round(rawData[i0 + 2] * (1 - fy) + rawData[i1 + 2] * fy),
+      Math.round(rawData[i0 + 3] * (1 - fy) + rawData[i1 + 3] * fy),
+    ];
+  };
+
+  const depthL = Math.min(Math.round(activeSpan * 0.055), Math.max(0, anchorL - trimL));
+  const depthR = Math.min(Math.round(activeSpan * 0.055), Math.max(0, trimR - anchorR));
+  let joinCols = Math.max(
+    Math.round(activeSpan * 0.042),
+    Math.min(
+      Math.round(activeSpan * 0.115),
+      Math.round(activeSpan * 0.038) + Math.round((depthL + depthR) * 0.65)
+    )
+  );
+  const maxJoinCols = Math.max(joinCols, Math.round(activeSpan * 0.145));
+
+  // Verify the stronger socket clasp stays foreground-crisp while closing any empty seam column
+  const leftEndDensity = sampleEndMid(trimL, Math.min(trimR, trimL + endBand));
+  void leftEndDensity;
+  const minSeamColFg = Math.max(4, Math.round(medSpan * (outH / Math.max(1, cropSpanY)) * 0.34));
+
+  const out = new Uint8ClampedArray(outW * outH * 4);
+  for (let pass = 0; pass < 4; pass++) {
+    const bodySpan = Math.max(8, activeSpan - joinCols);
+    const featherCols = Math.min(3.0, joinCols * 0.20);
+    const seamColsToCheck = Math.min(outW, joinCols + 6);
+    const seamDeficient = [];
+
+    for (let ox = 0; ox < outW; ox++) {
+      const u = ox / outW;
+      const ax = u * bodySpan;
+      const sx = Math.min(outW - 1, Math.max(0, Math.round(trimL + ax)));
+      let colAlphaCount = 0;
+
+      for (let oy = 0; oy < outH; oy++) {
+        let [r, g, b, a] = sampleShifted(sx, oy);
+        if (ax < joinCols) {
+          const oppX = Math.min(outW - 1, Math.max(0, Math.round(trimL + bodySpan + ax)));
+          const [or, og, ob, oa] = sampleShifted(oppX, oy);
+          if (oa > 24) {
+            if (a <= 24) {
+              r = or;
+              g = og;
+              b = ob;
+              a = oa;
+            } else {
+              const blendStart = joinCols - featherCols;
+              if (ax < blendStart) {
+                r = or;
+                g = og;
+                b = ob;
+                a = oa;
+              } else {
+                const blendT = Math.min(1, (ax - blendStart) / Math.max(0.5, featherCols));
+                r = Math.round(or * (1 - blendT) + r * blendT);
+                g = Math.round(og * (1 - blendT) + g * blendT);
+                b = Math.round(ob * (1 - blendT) + b * blendT);
+                a = Math.max(a, oa);
+              }
+            }
+          }
+        }
+        if (a > 36) colAlphaCount++;
+        const dIdx = (oy * outW + ox) * 4;
+        out[dIdx] = r;
+        out[dIdx + 1] = g;
+        out[dIdx + 2] = b;
+        out[dIdx + 3] = a;
+      }
+
+      if (ox < seamColsToCheck || ox >= outW - 6) {
+        if (colAlphaCount < minSeamColFg) seamDeficient.push(ox);
+      }
+    }
+
+    if (seamDeficient.length === 0 || joinCols >= maxJoinCols) {
+      const effVertFrac = cropSpanY / Math.max(1, outH);
+      const effHorizFrac = bodySpan / Math.max(1, outW);
+      const computedAspect =
+        rawSpanY > 0 && arcSpanPx > 0
+          ? Math.max(3.6, Math.min(15.5, (arcSpanPx * effHorizFrac) / Math.max(4, rawSpanY * effVertFrac)))
+          : null;
+      return { data: out, computedAspect, bodySpan, cropSpanY };
+    }
+    // Pull both locker ends tighter to eliminate empty seam gaps completely
+    joinCols = Math.min(maxJoinCols, joinCols + Math.max(4, seamDeficient.length + 2));
+  }
+
+  return { data: out, computedAspect: null, bodySpan: activeSpan - joinCols, cropSpanY };
+}
+
 export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
   if (!srcData || w < 24 || h < 24) return null;
 
@@ -1788,11 +2011,32 @@ export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
   if (rInList.length < angleBins * 0.35) return null;
   // Coiled / spiral bracelets have overlapping loops along the same radial ray — hand off to centerline tracer
   if (multiRunRays / Math.max(1, rInList.length) >= 0.14) return null;
+  // Detect overlapping open clasp ends (e.g. jump ring + outward lobster claw on the same radial sector)
+  if (multiRunRays >= 1) {
+    const validMids = radiiByBin
+      .filter(Boolean)
+      .map(([a, b]) => (a + b) * 0.5)
+      .sort((a, b) => a - b);
+    const medRad = validMids.length ? validMids[Math.floor(validMids.length * 0.5)] : halfMin;
+    for (let b = 0; b < angleBins; b++) {
+      const rb0 = radiiByBin[b];
+      const rb1 = radiiByBin[(b + 2) % angleBins];
+      if (rb0 && rb1) {
+        const m0 = (rb0[0] + rb0[1]) * 0.5;
+        const m1 = (rb1[0] + rb1[1]) * 0.5;
+        if (Math.abs(m1 - m0) >= medRad * 0.16) return null;
+      }
+    }
+  }
 
   // Locate seam angle (open gap center if open bracelet, otherwise thickest clasp angle)
   let seamAngleRad = -Math.PI / 2;
+  let gapStartBin = -1;
+  let gapEndBin = -1;
   if (maxGapRun >= 3 && maxGapBin >= 0) {
     seamAngleRad = (maxGapBin / angleBins) * Math.PI * 2;
+    gapStartBin = ((maxGapBin - Math.floor(maxGapRun * 0.5)) % angleBins + angleBins) % angleBins;
+    gapEndBin = (gapStartBin + maxGapRun) % angleBins;
   } else {
     let bestBin = 0;
     let bestSpan = -1;
@@ -1814,12 +2058,70 @@ export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
   const maxSpan = sortedSpans.length ? sortedSpans[sortedSpans.length - 1] : medSpan;
   const baseThick = p90Out - p10In;
   const padR = Math.max(2, baseThick * 0.22);
-  const claspCoverThick = Math.min(medSpan * 1.75, maxSpan * 1.14);
+  const claspCoverThick = Math.min(medSpan * 1.90, maxSpan * 1.22);
   const bandThick = Math.max(baseThick + padR * 2, claspCoverThick);
   const minR = Math.max(2, (p10In + p90Out) * 0.5 - bandThick * 0.5);
   const maxR = minR + bandThick;
   const meanR = (minR + maxR) * 0.5;
   const circumference = 2 * Math.PI * meanR;
+
+  const shouldLockOpenGap = maxGapRun >= 3 && maxGapRun <= Math.floor(angleBins * 0.42);
+
+  if (shouldLockOpenGap) {
+    // Sample only the occupied bracelet arc (including both outer clasp tips) and lock ends shut cleanly
+    const occupiedBins = Math.max(12, angleBins - maxGapRun);
+    const padAngle = (2.2 / angleBins) * Math.PI * 2;
+    const occStartRad = (gapEndBin / angleBins) * Math.PI * 2 - padAngle;
+    const occSweepRad = (occupiedBins / angleBins) * Math.PI * 2 + padAngle * 2;
+    const rawOut = new Uint8ClampedArray(outW * outH * 4);
+    for (let ox = 0; ox < outW; ox++) {
+      const u = ox / Math.max(1, outW - 1);
+      const theta = occStartRad + u * occSweepRad;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+
+      const binF =
+        ((((theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2)) *
+        angleBins;
+      const b0 = Math.floor(binF) % angleBins;
+      const b1 = (b0 + 1) % angleBins;
+      const bf = binF - Math.floor(binF);
+      const lb0 = radiiByBin[b0];
+      const lb1 = radiiByBin[b1];
+      const m0 = lb0 ? (lb0[0] + lb0[1]) * 0.5 : lb1 ? (lb1[0] + lb1[1]) * 0.5 : meanR;
+      const m1 = lb1 ? (lb1[0] + lb1[1]) * 0.5 : lb0 ? (lb0[0] + lb0[1]) * 0.5 : meanR;
+      const localMid = m0 * (1 - bf) + m1 * bf;
+      const rayMin = localMid - bandThick * 0.5;
+
+      for (let oy = 0; oy < outH; oy++) {
+        const v = oy / Math.max(1, outH - 1);
+        const r = rayMin + v * bandThick;
+        const [pr, pg, pb, pa] = samplePremulBilinear(srcData, w, h, cx + cosT * r, cy + sinT * r);
+        const dIdx = (oy * outW + ox) * 4;
+        rawOut[dIdx] = pr;
+        rawOut[dIdx + 1] = pg;
+        rawOut[dIdx + 2] = pb;
+        rawOut[dIdx + 3] = pa;
+      }
+    }
+
+    const occArcPx = meanR * occSweepRad;
+    const locked = lockBraceletEndsIntoStrip(rawOut, outW, outH, {
+      rawSpanY: bandThick,
+      arcSpanPx: occArcPx,
+    });
+    if (locked) {
+      enhanceBraceletCrispnessRGBA(locked.data, outW, outH, { sharpen: 0.44, contrast: 1.12 });
+      return {
+        data: locked.data,
+        width: outW,
+        height: outH,
+        stripAspect: locked.computedAspect || Math.max(3.6, Math.min(18, occArcPx / Math.max(1, bandThick))),
+        isOpen: false,
+      };
+    }
+  }
+
   const stripAspect = Math.max(2.6, Math.min(18, circumference / Math.max(1, bandThick)));
 
   // Unwrap radially onto outW x outH; seam (clasp/gap) sits at u=0/1 (palm/inner wrist)
@@ -2079,22 +2381,8 @@ export function unwrapLinearBraceletData(srcData, w, h, outW = 1024, outH = 192)
     smoothedMid[i] = wSum > 0 ? ySum / wSum : rotH * 0.5;
   }
 
-  // Interlock opposite clasp ends cleanly (3.2% overlap when ends have clasp prongs, box notches, or S-hooks)
-  // so unlatched lockers lock completely shut with crisp foreground detail and zero empty gap.
-  const endWindow = Math.max(4, Math.floor(activeW * 0.05));
-  let minEndSpan = medianSpan;
-  for (let i = 0; i < endWindow; i++) {
-    const bL = bounds[trimL + i];
-    const bR = bounds[trimR - i];
-    if (bL && bL.span < minEndSpan) minEndSpan = bL.span;
-    if (bR && bR.span < minEndSpan) minEndSpan = bR.span;
-  }
-  const hasNotchedOrHookClasp = minEndSpan < medianSpan * 0.88;
-  const joinOverlapCols = Math.max(
-    1,
-    Math.round(activeW * (hasNotchedOrHookClasp ? 0.032 : 0.012))
-  );
-  const out = new Uint8ClampedArray(outW * outH * 4);
+  // Sample straight strap onto rawOut and lock both clasp ends coaxially with zero empty seam gap
+  const rawOut = new Uint8ClampedArray(outW * outH * 4);
   const sampleDirectPixel = (ax, oyIdx) => {
     const i0 = Math.min(activeW - 1, Math.max(0, Math.floor(ax)));
     const i1 = Math.min(activeW - 1, i0 + 1);
@@ -2110,63 +2398,29 @@ export function unwrapLinearBraceletData(srcData, w, h, outW = 1024, outH = 192)
   };
 
   for (let oxIdx = 0; oxIdx < outW; oxIdx++) {
-    const u = oxIdx / outW;
-    // Map u in [0,1) onto activeW shrunk by joinOverlapCols so left & right end-caps interlock at u=0/1 seam
-    const bodySpan = Math.max(4, activeW - joinOverlapCols);
-    const ax = u * bodySpan;
-    const seamZone = Math.min(joinOverlapCols, Math.max(2, bodySpan * 0.05));
-    const featherZone = Math.min(2.5, seamZone * 0.22);
-
+    const ax = (oxIdx / Math.max(1, outW - 1)) * (activeW - 1);
     for (let oyIdx = 0; oyIdx < outH; oyIdx++) {
-      const [r0, g0, b0, a0] = sampleDirectPixel(ax, oyIdx);
-      let r = r0;
-      let g = g0;
-      let b = b0;
-      let a = a0;
-
-      // Interlock trailing clasp/hook pixels crisply inside open notches without smudging across the whole locker
-      if (ax < seamZone) {
-        const oppAx = Math.min(activeW - 1, bodySpan + ax);
-        const [r1, g1, b1, a1] = sampleDirectPixel(oppAx, oyIdx);
-        if (a1 > 20) {
-          if (a0 <= 20) {
-            r = r1;
-            g = g1;
-            b = b1;
-            a = a1;
-          } else {
-            const blendStart = seamZone - featherZone;
-            if (ax < blendStart) {
-              r = r1;
-              g = g1;
-              b = b1;
-              a = a1;
-            } else {
-              const blendT = Math.min(1, (ax - blendStart) / Math.max(0.5, featherZone));
-              r = Math.round(r1 * (1 - blendT) + r0 * blendT);
-              g = Math.round(g1 * (1 - blendT) + g0 * blendT);
-              b = Math.round(b1 * (1 - blendT) + b0 * blendT);
-              a = Math.max(a0, a1);
-            }
-          }
-        }
-      }
-
+      const [r, g, b, a] = sampleDirectPixel(ax, oyIdx);
       const dIdx = (oyIdx * outW + oxIdx) * 4;
-      out[dIdx] = r;
-      out[dIdx + 1] = g;
-      out[dIdx + 2] = b;
-      out[dIdx + 3] = a;
+      rawOut[dIdx] = r;
+      rawOut[dIdx + 1] = g;
+      rawOut[dIdx + 2] = b;
+      rawOut[dIdx + 3] = a;
     }
   }
 
+  const locked = lockBraceletEndsIntoStrip(rawOut, outW, outH, {
+    rawSpanY: bandThick * vStep,
+    arcSpanPx: activeW * uStep,
+  });
+  const out = locked ? locked.data : rawOut;
   enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.46, contrast: 1.12 });
 
   return {
     data: out,
     width: outW,
     height: outH,
-    stripAspect: Math.max(3.0, Math.min(18, lenU / Math.max(1, medianSpan))),
+    stripAspect: locked?.computedAspect || Math.max(3.0, Math.min(18, lenU / Math.max(1, medianSpan))),
     isOpen: false,
     isLinear: true,
   };
@@ -2177,7 +2431,14 @@ export function unwrapLinearBraceletData(srcData, w, h, outW = 1024, outH = 192)
  * by extracting the distance-transform centerline ridge via two-pass Dijkstra path tracing
  * and sampling perpendicular cross-sections cleanly without bleeding across coil gaps.
  */
-export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192) {
+function unwrapAlongCenterlineRidge(
+  srcData,
+  w,
+  h,
+  outW = 1024,
+  outH = 192,
+  { allowSingleTurnOpen = false, allowClosedLoopClasp = false } = {}
+) {
   if (!srcData || w < 24 || h < 24) return null;
 
   let minX = w;
@@ -2200,44 +2461,49 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
   const bw = maxX - minX + 1;
   const bh = maxY - minY + 1;
   const aspect = bw / Math.max(1, bh);
-  if (aspect < 0.65 || aspect > 1.48) return null;
-
-  const cx = (minX + maxX) * 0.5;
-  const cy = (minY + maxY) * 0.5;
   const halfMin = Math.min(bw, bh) * 0.5;
   const halfMax = Math.max(bw, bh) * 0.5;
-  const multiGapThresh = Math.max(5, Math.floor(halfMax * 0.04));
-  let validRays = 0;
-  let multiRunRays = 0;
-  for (let b = 0; b < 120; b++) {
-    const th = (b / 120) * Math.PI * 2;
-    const cosT = Math.cos(th);
-    const sinT = Math.sin(th);
-    let runs = 0;
-    let inFg = false;
-    let gapLen = 0;
-    for (let r = Math.max(2, Math.floor(halfMin * 0.15)); r <= Math.ceil(halfMax * 1.15); r++) {
-      const sx = Math.round(cx + cosT * r);
-      const sy = Math.round(cy + sinT * r);
-      const fg = sx >= 0 && sx < w && sy >= 0 && sy < h && srcData[(sy * w + sx) * 4 + 3] > 32;
-      if (fg && !inFg) {
-        if (runs === 0 || gapLen >= multiGapThresh) runs++;
-        inFg = true;
-        gapLen = 0;
-      } else if (!fg && inFg) {
-        inFg = false;
-        gapLen = 1;
-      } else if (!fg) {
-        gapLen++;
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+
+  if (!allowSingleTurnOpen) {
+    if (aspect < 0.65 || aspect > 1.48) return null;
+
+    const multiGapThresh = Math.max(5, Math.floor(halfMax * 0.04));
+    let validRays = 0;
+    let multiRunRays = 0;
+    for (let b = 0; b < 120; b++) {
+      const th = (b / 120) * Math.PI * 2;
+      const cosT = Math.cos(th);
+      const sinT = Math.sin(th);
+      let runs = 0;
+      let inFg = false;
+      let gapLen = 0;
+      for (let r = Math.max(2, Math.floor(halfMin * 0.15)); r <= Math.ceil(halfMax * 1.15); r++) {
+        const sx = Math.round(cx + cosT * r);
+        const sy = Math.round(cy + sinT * r);
+        const fg = sx >= 0 && sx < w && sy >= 0 && sy < h && srcData[(sy * w + sx) * 4 + 3] > 32;
+        if (fg && !inFg) {
+          if (runs === 0 || gapLen >= multiGapThresh) runs++;
+          inFg = true;
+          gapLen = 0;
+        } else if (!fg && inFg) {
+          inFg = false;
+          gapLen = 1;
+        } else if (!fg) {
+          gapLen++;
+        }
       }
+      if (runs > 0) validRays++;
+      if (runs >= 2) multiRunRays++;
     }
-    if (runs > 0) validRays++;
-    if (runs >= 2) multiRunRays++;
+    if (validRays < 40 || multiRunRays / Math.max(1, validRays) < 0.14) return null;
+  } else {
+    if (aspect < 0.22 || aspect > 5.5) return null;
   }
-  if (validRays < 40 || multiRunRays / Math.max(1, validRays) < 0.14) return null;
 
   // Compact working grid for fast distance transform & ridge path tracing
-  const maxGrid = 180;
+  const maxGrid = 200;
   const scale = Math.min(1, maxGrid / Math.max(bw, bh));
   const gw = Math.max(24, Math.round(bw * scale));
   const gh = Math.max(24, Math.round(bh * scale));
@@ -2261,6 +2527,25 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
       }
       if (hasFg) mask[gy * gw + gx] = 1;
     }
+  }
+
+  // Bridge isolated 1-cell BG-removal link pinholes cleanly without merging separate bracelet coils
+  if (allowSingleTurnOpen) {
+    const dilated = new Uint8Array(nCells);
+    for (let gy = 0; gy < gh; gy++) {
+      for (let gx = 0; gx < gw; gx++) {
+        const i = gy * gw + gx;
+        if (mask[i]) {
+          dilated[i] = 1;
+          continue;
+        }
+        let oppPair =
+          (gx > 0 && gx < gw - 1 && mask[i - 1] && mask[i + 1]) ||
+          (gy > 0 && gy < gh - 1 && mask[i - gw] && mask[i + gw]);
+        if (oppPair) dilated[i] = 1;
+      }
+    }
+    mask.set(dilated);
   }
 
   // Two-pass Chamfer (3,4) distance transform inside foreground
@@ -2358,6 +2643,7 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
     push(startIdx, 0);
     let farthestIdx = startIdx;
     let maxReached = 0;
+    let reachedCount = 0;
     const dirs = [
       [-1, 0, 1],
       [1, 0, 1],
@@ -2373,6 +2659,7 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
       const [uIdx, uCost] = pop();
       if (closed[uIdx] || uCost > cost[uIdx]) continue;
       closed[uIdx] = 1;
+      reachedCount++;
       if (uCost > maxReached) {
         maxReached = uCost;
         farthestIdx = uIdx;
@@ -2386,7 +2673,7 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
         const vIdx = ny * gw + nx;
         if (!mask[vIdx] || closed[vIdx]) continue;
         const ratio = Math.min(1, dist[vIdx] / ridgeRef);
-        const edgePenalty = 1 + 18 * Math.pow(1 - ratio, 2);
+        const edgePenalty = 1 + 14 * Math.pow(1 - ratio, 2);
         const nextCost = uCost + stepLen * edgePenalty;
         if (nextCost < cost[vIdx]) {
           cost[vIdx] = nextCost;
@@ -2395,10 +2682,11 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
         }
       }
     }
-    return { farthestIdx, prev };
+    return { farthestIdx, prev, reachedCount };
   };
 
   const pass1 = runDijkstra(seedIdx);
+  if (pass1.reachedCount / Math.max(1, fgDists.length) < 0.65) return null;
   const endA = pass1.farthestIdx;
   const pass2 = runDijkstra(endA);
   const endB = pass2.farthestIdx;
@@ -2428,17 +2716,37 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
       Math.hypot(rawPath[i].x - rawPath[i - 1].x, rawPath[i].y - rawPath[i - 1].y);
   }
   const totalArcLen = cumLen[rawPath.length - 1];
-  if (totalArcLen < halfMin * 1.5) return null;
+  if (totalArcLen < halfMin * 1.4) return null;
 
-  // Reject single-turn open/bypass cuffs (both open tips sit on the same side with < ~1 turn length);
-  // keep true multi-turn spiral bracelets (> 1.15 turns or opposing ends) in coiled 360° strip mode.
+  // Reject single-turn open rigid bypass cuffs (both finials close on the same side around an empty oval hole)
+  // while accepting open flat-lay chains (S-curves, C-curves, U-curves) whose clasps sit well apart.
+  const endDist = Math.hypot(
+    rawPath[rawPath.length - 1].x - rawPath[0].x,
+    rawPath[rawPath.length - 1].y - rawPath[0].y
+  );
+  const maxDim = Math.max(bw, bh);
   const vAx = rawPath[0].x - cx;
   const vAy = rawPath[0].y - cy;
   const vBx = rawPath[rawPath.length - 1].x - cx;
   const vBy = rawPath[rawPath.length - 1].y - cy;
   const endNorm = Math.max(1, Math.hypot(vAx, vAy) * Math.hypot(vBx, vBy));
   const endDot = (vAx * vBx + vAy * vBy) / endNorm;
-  if (endDot > 0.15 && totalArcLen / halfMax < 6.4) return null;
+  if (!allowSingleTurnOpen) {
+    if (endDot > 0.15 && totalArcLen / halfMax < 6.4) return null;
+  } else if (!allowClosedLoopClasp) {
+    if (endDist < maxDim * 0.45 && endDot > 0.15 && totalArcLen / halfMax < 6.4) return null;
+  }
+
+  // Ensure canonical left-to-right orientation for horizontal-ish straps so front clasps read intuitively
+  if (rawPath[rawPath.length - 1].x < rawPath[0].x && aspect >= 1.15) {
+    rawPath.reverse();
+    cumLen[0] = 0;
+    for (let i = 1; i < rawPath.length; i++) {
+      cumLen[i] =
+        cumLen[i - 1] +
+        Math.hypot(rawPath[i].x - rawPath[i - 1].x, rawPath[i].y - rawPath[i - 1].y);
+    }
+  }
 
   // Resample to 360 uniform centerline points and smooth staircase discretization
   const nPts = 360;
@@ -2455,7 +2763,7 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
       halfR: rawPath[seg].halfR + (rawPath[seg + 1].halfR - rawPath[seg].halfR) * f,
     });
   }
-  for (let pass = 0; pass < 14; pass++) {
+  for (let pass = 0; pass < 16; pass++) {
     const nextPts = pts.map((p) => ({ ...p }));
     for (let i = 1; i < nPts - 1; i++) {
       nextPts[i].x = 0.25 * pts[i - 1].x + 0.5 * pts[i].x + 0.25 * pts[i + 1].x;
@@ -2464,17 +2772,19 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
     pts = nextPts;
   }
 
-  // Estimate chain band thickness from body while leaving enough width for wide lobster clasps & jump rings
+  // Estimate chain band thickness from body while leaving enough width for wide clasps & jump rings
   const bodyRadii = pts
     .slice(Math.floor(nPts * 0.15), Math.ceil(nPts * 0.85))
     .map((p) => p.halfR * 2)
     .sort((a, b) => a - b);
+  const allRadii = pts.map((p) => p.halfR * 2).sort((a, b) => a - b);
+  const maxBodyThick = allRadii[Math.min(allRadii.length - 1, Math.floor(allRadii.length * 0.96))] || 12;
   const medChainThick = Math.max(8, bodyRadii[Math.floor(bodyRadii.length * 0.55)] || (ridgeRef / 3) * 2 / scale);
-  const bandThick = medChainThick * 1.94;
-  const coreGuard = medChainThick * 0.62;
+  if (allowSingleTurnOpen && totalArcLen / Math.max(1, medChainThick) < 4.5) return null;
+  const bandThick = Math.max(medChainThick * 2.15, maxBodyThick * 1.50);
+  const coreGuard = Math.max(medChainThick * 0.62, maxBodyThick * 0.42);
 
-  // Sample cross-sections along centerline; keep hollow jump-ring & lobster-clasp interior loops intact
-  // while stopping outside coreGuard before neighboring coil loops bleed in.
+  // Sample perpendicular cross-sections cleanly; stabilize clasp-end tangents against corner attraction
   const rawOut = new Uint8ClampedArray(outW * outH * 4);
   const midRow = Math.floor(outH * 0.5);
   for (let ox = 0; ox < outW; ox++) {
@@ -2484,8 +2794,10 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
     const px = pts[i0].x + (pts[i0 + 1].x - pts[i0].x) * f;
     const py = pts[i0].y + (pts[i0 + 1].y - pts[i0].y) * f;
 
-    const pPrev = pts[Math.max(0, i0 - 3)];
-    const pNext = pts[Math.min(nPts - 1, i0 + 3)];
+    // Inside the first/last 4% (clasp heads), anchor tangent to the stable adjacent link neck
+    const tCenter = Math.max(14, Math.min(nPts - 15, i0));
+    const pPrev = pts[Math.max(0, tCenter - 6)];
+    const pNext = pts[Math.min(nPts - 1, tCenter + 6)];
     const tx = pNext.x - pPrev.x;
     const ty = pNext.y - pPrev.y;
     const tLen = Math.hypot(tx, ty) || 1;
@@ -2521,81 +2833,47 @@ export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192)
     fillHalf(-1);
   }
 
-  // Trim blank tips and overlap-join the lobster clasp onto the opposite barrel cap crisply without 50% smear
-  const colHasFg = new Uint8Array(outW);
-  for (let x = 0; x < outW; x++) {
-    let fg = 0;
-    for (let y = 0; y < outH; y++) {
-      if (rawOut[(y * outW + x) * 4 + 3] > 32) fg++;
-    }
-    if (fg >= 3) colHasFg[x] = 1;
-  }
-  let trimL = 0;
-  let trimR = outW - 1;
-  while (trimL < outW - 1 && !colHasFg[trimL]) trimL++;
-  while (trimR > trimL && !colHasFg[trimR]) trimR--;
-  const activeSpan = Math.max(16, trimR - trimL + 1);
-  const joinCols = Math.max(2, Math.round(activeSpan * 0.030));
-  const featherCols = Math.min(2.5, joinCols * 0.22);
-  const bodySpan = Math.max(8, activeSpan - joinCols);
+  const locked = lockBraceletEndsIntoStrip(rawOut, outW, outH, {
+    rawSpanY: bandThick,
+    arcSpanPx: totalArcLen,
+  });
+  const out = locked ? locked.data : rawOut;
 
-  const out = new Uint8ClampedArray(outW * outH * 4);
-  for (let ox = 0; ox < outW; ox++) {
-    const u = ox / outW;
-    const ax = u * bodySpan;
-    const sx = Math.min(outW - 1, Math.max(0, Math.round(trimL + ax)));
-    for (let oy = 0; oy < outH; oy++) {
-      const sIdx = (oy * outW + sx) * 4;
-      let r = rawOut[sIdx];
-      let g = rawOut[sIdx + 1];
-      let b = rawOut[sIdx + 2];
-      let a = rawOut[sIdx + 3];
-      if (ax < joinCols) {
-        const oppX = Math.min(outW - 1, Math.max(0, Math.round(trimL + bodySpan + ax)));
-        const oIdx = (oy * outW + oppX) * 4;
-        const oa = rawOut[oIdx + 3];
-        if (oa > 24) {
-          if (a <= 24) {
-            r = rawOut[oIdx];
-            g = rawOut[oIdx + 1];
-            b = rawOut[oIdx + 2];
-            a = oa;
-          } else {
-            const blendStart = joinCols - featherCols;
-            if (ax < blendStart) {
-              r = rawOut[oIdx];
-              g = rawOut[oIdx + 1];
-              b = rawOut[oIdx + 2];
-              a = oa;
-            } else {
-              const blendT = Math.min(1, (ax - blendStart) / Math.max(0.5, featherCols));
-              r = Math.round(rawOut[oIdx] * (1 - blendT) + r * blendT);
-              g = Math.round(rawOut[oIdx + 1] * (1 - blendT) + g * blendT);
-              b = Math.round(rawOut[oIdx + 2] * (1 - blendT) + b * blendT);
-              a = Math.max(a, oa);
-            }
-          }
-        }
-      }
-      const dIdx = (oy * outW + ox) * 4;
-      out[dIdx] = r;
-      out[dIdx + 1] = g;
-      out[dIdx + 2] = b;
-      out[dIdx + 3] = a;
-    }
-  }
-
-  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.42, contrast: 1.10 });
+  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.46, contrast: 1.10 });
 
   return {
     data: out,
     width: outW,
     height: outH,
-    stripAspect: Math.max(4.0, Math.min(13.5, totalArcLen / Math.max(1, medChainThick))),
+    stripAspect: locked?.computedAspect || Math.max(3.6, Math.min(15.0, totalArcLen / Math.max(1, medChainThick))),
     isOpen: false,
     isLinear: true,
-    isCoiled: true,
+    isCoiled: !allowSingleTurnOpen,
   };
+}
+
+export function unwrapCoiledBraceletData(srcData, w, h, outW = 1024, outH = 192) {
+  return unwrapAlongCenterlineRidge(srcData, w, h, outW, outH, {
+    allowSingleTurnOpen: false,
+  });
+}
+
+/**
+ * Unwraps any curved, S-shaped, C-shaped, U-shaped, or wavy open bracelet photo into a straight,
+ * full-resolution horizontal 360° strip so newly uploaded curved chains wrap cleanly around the wrist.
+ */
+export function unwrapCurvedStrapBraceletData(
+  srcData,
+  w,
+  h,
+  outW = 1024,
+  outH = 192,
+  { allowClosedLoopClasp = false } = {}
+) {
+  return unwrapAlongCenterlineRidge(srcData, w, h, outW, outH, {
+    allowSingleTurnOpen: true,
+    allowClosedLoopClasp,
+  });
 }
 
 /**
@@ -3216,9 +3494,11 @@ export function unwrapEllipticalBraceletData(
   const angleBins = 180;
   const sInBins = new Float32Array(angleBins);
   const sOutBins = new Float32Array(angleBins);
+  const sMidBins = new Float32Array(angleBins);
   const validBins = new Uint8Array(angleBins);
   const normalThicks = [];
   let validCount = 0;
+  let interiorGapRays = 0;
 
   let curGapRun = 0;
   let maxGapRun = 0;
@@ -3232,24 +3512,39 @@ export function unwrapEllipticalBraceletData(
 
     let sIn = -1;
     let sOut = -1;
+    let runs = 0;
+    let inFg = false;
+    let emptyRun = 0;
     if (b < angleBins) {
       for (let s = 0.18; s <= 1.18; s += 0.008) {
         const sx = Math.round(cx + cosT * rx * s);
         const sy = Math.round(cy + sinT * ry * s);
-        if (
+        const fg =
           sx >= 0 &&
           sx < workW &&
           sy >= 0 &&
           sy < workH &&
-          workData[(sy * workW + sx) * 4 + 3] > 36
-        ) {
+          workData[(sy * workW + sx) * 4 + 3] > 36;
+        if (fg && !inFg) {
+          if (runs === 0 || emptyRun >= 3) runs++;
+          inFg = true;
+          emptyRun = 0;
+        } else if (!fg && inFg) {
+          inFg = false;
+          emptyRun = 1;
+        } else if (!fg) {
+          emptyRun++;
+        }
+        if (fg) {
           if (sIn < 0) sIn = s;
           sOut = s;
         }
       }
+      if (runs >= 2) interiorGapRays++;
       if (sIn >= 0 && sOut > sIn) {
         sInBins[bi] = sIn;
         sOutBins[bi] = sOut;
+        sMidBins[bi] = (sIn + sOut) * 0.5;
         validBins[bi] = 1;
         validCount++;
 
@@ -3272,6 +3567,19 @@ export function unwrapEllipticalBraceletData(
     } else {
       curGapRun = 0;
     }
+  }
+
+  // Detect radial clasp overlaps / open loop discontinuities (e.g. unlatched lobster claw + jump ring)
+  // and hand off to centerline ridge tracing + seam locking so both ends connect cleanly.
+  if (interiorGapRays >= 1) {
+    let maxStepJump = 0;
+    for (let bi = 0; bi < angleBins; bi++) {
+      const b2 = (bi + 2) % angleBins;
+      if (validBins[bi] && validBins[b2]) {
+        maxStepJump = Math.max(maxStepJump, Math.abs(sMidBins[b2] - sMidBins[bi]));
+      }
+    }
+    if (maxStepJump >= 0.16) return null;
   }
 
   if (validCount < angleBins * 0.62 || normalThicks.length < 24) return null;
@@ -3583,6 +3891,9 @@ export async function prepareBraceletTextureStrip(
         unwrapLinearBraceletData(keyed, work.width, work.height, 1536, 256) ||
         unwrapEllipticalBraceletData(keyed, work.width, work.height, 1536, 256, {
           allowWideAspect: isGents,
+        }) ||
+        unwrapCurvedStrapBraceletData(keyed, work.width, work.height, 1536, 256, {
+          allowClosedLoopClasp: isGents,
         });
       if (unwrapped) {
         const stripCanvas = document.createElement('canvas');

@@ -31,6 +31,7 @@ import {
   polarUnwrapBraceletData,
   stripRingInnerArchWall,
   unwrapCoiledBraceletData,
+  unwrapCurvedStrapBraceletData,
   unwrapEllipticalBraceletData,
   unwrapLinearBraceletData,
 } from './services/ringAssetAnalyzer';
@@ -3573,4 +3574,110 @@ test('unwrapEllipticalBraceletData unwraps 3/4 Cuban links without twisting at c
   expect(medRes).toBeTruthy();
   const cMid = (Math.floor(outH * 0.5) * outW + Math.floor(outW * 0.5)) * 4;
   expect(medRes.data[cMid] - medRes.data[cMid + 2]).toBeGreaterThan(80);
+});
+
+test('unwrapCurvedStrapBraceletData straightens arbitrary S-curved open chains while rejecting closed bypass cuffs', () => {
+  const w = 360;
+  const h = 200;
+  const sCurveData = new Uint8ClampedArray(w * h * 4);
+  for (let x = 24; x <= 336; x++) {
+    const t = (x - 24) / (336 - 24);
+    const cy = 100 + Math.sin(t * Math.PI * 2) * 58;
+    const isClasp = t < 0.08;
+    const halfThick = isClasp ? 16 : 12;
+    for (let y = Math.max(0, Math.floor(cy - 22)); y <= Math.min(h - 1, Math.ceil(cy + 22)); y++) {
+      // Rough tangent perpendicular distance
+      const dyDt = Math.cos(t * Math.PI * 2) * 58 * Math.PI * 2;
+      const slope = dyDt / (336 - 24);
+      const perpDist = Math.abs(y - cy) / Math.hypot(1, slope);
+      if (perpDist <= halfThick) {
+        const idx = (y * w + x) * 4;
+        const stripe = isClasp ? 238 : (((Math.round(t * 24) + (y > cy ? 1 : 0)) % 2) ? 225 : 145);
+        sCurveData[idx] = stripe;
+        sCurveData[idx + 1] = stripe;
+        sCurveData[idx + 2] = stripe;
+        sCurveData[idx + 3] = 255;
+      }
+    }
+  }
+
+  const outW = 768;
+  const outH = 128;
+  const res = unwrapCurvedStrapBraceletData(sCurveData, w, h, outW, outH);
+  expect(res).toBeTruthy();
+  expect(res.isOpen).toBe(false);
+  expect(res.stripAspect).toBeGreaterThan(5);
+
+  // Straightened S-curve must stay centered horizontally across the full strip (center row opaque, outer edge rows clear)
+  let midFg = 0;
+  for (let x = 0; x < outW; x++) {
+    if (res.data[(Math.floor(outH * 0.5) * outW + x) * 4 + 3] > 180) midFg++;
+  }
+  expect(midFg / outW).toBeGreaterThan(0.92);
+
+  // Reject a rigid 3/4 oval open bypass cuff whose finials meet near one side around an empty loop
+  const bypassW = 240;
+  const bypassH = 260;
+  const bypassData = new Uint8ClampedArray(bypassW * bypassH * 4);
+  for (let y = 0; y < bypassH; y++) {
+    for (let x = 0; x < bypassW; x++) {
+      const dx = x - 120;
+      const dy = y - 135;
+      const th = Math.atan2(dy, dx);
+      // Gap near upper-left (-2.3 rad)
+      const diff = Math.abs(Math.atan2(Math.sin(th + 2.3), Math.cos(th + 2.3)));
+      const r = Math.hypot(dx, dy);
+      if (diff > 0.35 && r >= 82 && r <= 98) {
+        const idx = (y * bypassW + x) * 4;
+        bypassData[idx] = 210;
+        bypassData[idx + 1] = 165;
+        bypassData[idx + 2] = 120;
+        bypassData[idx + 3] = 255;
+      }
+    }
+  }
+  expect(unwrapCurvedStrapBraceletData(bypassData, bypassW, bypassH, 768, 128)).toBeNull();
+});
+
+test('circular and overlapping open-clasp gents bracelets lock both clasp ends coaxially with zero seam gap', () => {
+  const w = 280;
+  const h = 280;
+  const openCirc = new Uint8ClampedArray(w * h * 4);
+  const cx = 140;
+  const cy = 140;
+  const rMid = 96;
+
+  // Top-down circular chain with an unlatched ~38deg clasp gap at the top (box clasp on left, prong on right)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const r = Math.hypot(dx, dy);
+      const th = Math.atan2(dy, dx);
+      const distFromTopGap = Math.abs(Math.atan2(Math.sin(th + Math.PI * 0.5), Math.cos(th + Math.PI * 0.5)));
+      if (distFromTopGap > 0.34 && r >= rMid - 12 && r <= rMid + 12) {
+        const idx = (y * w + x) * 4;
+        openCirc[idx] = distFromTopGap < 0.55 ? 235 : 210;
+        openCirc[idx + 1] = 175;
+        openCirc[idx + 2] = 120;
+        openCirc[idx + 3] = 255;
+      }
+    }
+  }
+
+  const outW = 768;
+  const outH = 128;
+  const lockedPolar = polarUnwrapBraceletData(openCirc, w, h, outW, outH);
+  expect(lockedPolar).toBeTruthy();
+  expect(lockedPolar.isOpen).toBe(false);
+
+  // Seam columns right around u=0 / u=1 must be solidly locked with zero empty skin gap
+  for (let dx = -12; dx <= 12; dx++) {
+    const sx = ((dx % outW) + outW) % outW;
+    let colFg = 0;
+    for (let y = 0; y < outH; y++) {
+      if (lockedPolar.data[(y * outW + sx) * 4 + 3] > 32) colFg++;
+    }
+    expect(colFg).toBeGreaterThan(10);
+  }
 });
