@@ -973,7 +973,7 @@ export function createUnified360RingCanvas(frontCanvas, backCanvas = null) {
     };
   };
 
-  const sampleW = Math.max(2, Math.min(8, Math.floor(fw * 0.04)));
+  const sampleW = Math.max(2, Math.min(4, Math.floor(fw * 0.02)));
   const leftEdge = inspectEdge(0, sampleW - 1);
   const rightEdge = inspectEdge(fw - sampleW, fw - 1);
 
@@ -1543,11 +1543,11 @@ function buildTexturedRingMeshes(
     metalMat.color.set(matchedBand.metalHex);
   }
 
-  // Finger-hugging cross-section — wraps snugly right outside finger occluder (~0.89)
-  const innerRx = 0.915;
-  const innerRz = 0.875;
-  const outerRx = 0.955;
-  const outerRz = 0.915;
+  // Finger-hugging cross-section — wraps snugly right outside finger occluder (~0.89 / 0.80 Z)
+  const innerRx = 0.905;
+  const innerRz = 0.845;
+  const outerRx = 0.945;
+  const outerRz = 0.885;
 
   // Band height from image aspect ratio using projected front width (2 * outerRx)
   // so motifs/diamonds stay 1:1 undistorted instead of looking horizontally compressed

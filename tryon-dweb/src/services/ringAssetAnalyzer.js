@@ -969,8 +969,9 @@ function splitRingFrontAndBackCanvas(canvas, { isBracelet = false } = {}) {
   };
 
   if (holeColCount < Math.max(8, Math.floor(w * 0.16))) {
-    const trimmed = trimAlphaCanvas(canvas);
-    return { frontCanvas: trimmed, backCanvas: trimmed, hasDistinctBack: false };
+    const trimmed = trimAlphaCanvas(canvas, 0, 2);
+    const preppedFront = isBracelet ? trimmed : normalizeRingOuterShoulderEdges(trimmed);
+    return { frontCanvas: preppedFront, backCanvas: preppedFront, hasDistinctBack: false };
   }
 
   const topBackRatio = totalBelowTopGap / Math.max(1, totalAboveTopGap);
@@ -1367,11 +1368,15 @@ export function normalizeRingOuterShoulderEdges(srcCanvas) {
   const out = outImg.data;
 
   const pickSideRef = (xFrom, xTo) => {
-    const samples = [];
+    const dense = [];
+    const sparse = [];
     for (let x = xFrom; x <= xTo; x++) {
       const c = colBounds(x);
-      if (c && c.fillRatio >= 0.72) samples.push(c);
+      if (!c) continue;
+      if (c.fillRatio >= 0.72) dense.push(c);
+      if (c.fillRatio >= 0.42) sparse.push(c);
     }
+    const samples = dense.length >= 2 ? dense : sparse;
     if (!samples.length) return null;
     const sortedSpans = samples.map((c) => c.span).sort((a, b) => a - b);
     const targetSpan = sortedSpans[Math.floor(sortedSpans.length * 0.5)];
@@ -1389,43 +1394,65 @@ export function normalizeRingOuterShoulderEdges(srcCanvas) {
     return { ...best, targetSpan };
   };
 
-  const fillColumnFromRef = (x, ref) => {
+  const fillColumnFromRef = (x, ref, isLeft, outerMarginPx) => {
     const existing = colBounds(x);
-    const isSeverelyPinched = !existing || existing.span < ref.span * 0.88;
+    const isOuterSeamBand = isLeft ? x < outerMarginPx : x >= w - outerMarginPx;
+    const isPinchedOrTilted =
+      !existing ||
+      existing.span < ref.span * 0.90 ||
+      existing.minY > ref.minY + 3 ||
+      existing.maxY < ref.maxY - 3;
+    // Mirror-reflect real textured columns adjacent to ref so diamonds/filigree continue naturally without flat streaks
+    const dist = Math.abs(ref.x - x);
+    const mirrorRaw = isLeft ? ref.x + dist : ref.x - dist;
+    const minZone = isLeft ? ref.x : Math.ceil(w * 0.76);
+    const maxZone = isLeft ? Math.floor(w * 0.24) : ref.x;
+    const mirrorX = Math.max(minZone, Math.min(maxZone, mirrorRaw));
+    const mirrorCol = colBounds(mirrorX);
+    const srcCol =
+      mirrorCol && mirrorCol.fillRatio >= 0.55 && Math.abs(mirrorCol.span - ref.span) <= ref.span * 0.25
+        ? mirrorCol
+        : ref;
+
     for (let oy = ref.minY; oy <= ref.maxY; oy++) {
       const frac = ref.span > 1 ? (oy - ref.minY) / (ref.span - 1) : 0.5;
-      const sy = Math.min(h - 1, Math.max(0, Math.round(ref.minY + frac * (ref.span - 1))));
-      const rIdx = (sy * w + ref.x) * 4;
+      const sy = Math.min(h - 1, Math.max(0, Math.round(srcCol.minY + frac * (srcCol.span - 1))));
+      const rIdx = (sy * w + srcCol.x) * 4;
       const dIdx = (oy * w + x) * 4;
       const curA = out[dIdx + 3];
-      if (curA < 190 || (isSeverelyPinched && curA < 235)) {
+      const needFill =
+        curA < 210 ||
+        (isOuterSeamBand && curA < 245) ||
+        (isPinchedOrTilted && data[rIdx + 3] > 200 && curA < 240);
+      if (needFill) {
         out[dIdx] = data[rIdx];
         out[dIdx + 1] = data[rIdx + 1];
         out[dIdx + 2] = data[rIdx + 2];
-        out[dIdx + 3] = Math.max(curA, data[rIdx + 3], 245);
+        out[dIdx + 3] = 255;
       }
     }
-    if (isSeverelyPinched) {
+    if (isPinchedOrTilted || isOuterSeamBand) {
       for (let y = 0; y < ref.minY; y++) out[(y * w + x) * 4 + 3] = 0;
       for (let y = ref.maxY + 1; y < h; y++) out[(y * w + x) * 4 + 3] = 0;
     }
   };
 
-  const l0 = Math.min(w - 1, objMinX + Math.max(2, Math.floor(objW * 0.08)));
-  const l1 = Math.min(w - 1, objMinX + Math.max(4, Math.floor(objW * 0.16)));
+  const outerSeamPx = Math.max(4, Math.min(12, Math.floor(objW * 0.05)));
+  const l0 = Math.min(w - 1, objMinX + Math.max(3, Math.floor(objW * 0.08)));
+  const l1 = Math.min(w - 1, objMinX + Math.max(5, Math.floor(objW * 0.17)));
   const leftRef = pickSideRef(l0, l1);
   if (leftRef) {
     for (let x = 0; x < leftRef.x; x++) {
-      fillColumnFromRef(x, leftRef);
+      fillColumnFromRef(x, leftRef, true, outerSeamPx);
     }
   }
 
-  const r0 = Math.max(0, objMaxX - Math.max(4, Math.floor(objW * 0.16)));
-  const r1 = Math.max(0, objMaxX - Math.max(2, Math.floor(objW * 0.08)));
+  const r0 = Math.max(0, objMaxX - Math.max(5, Math.floor(objW * 0.17)));
+  const r1 = Math.max(0, objMaxX - Math.max(3, Math.floor(objW * 0.08)));
   const rightRef = pickSideRef(r0, r1);
   if (rightRef) {
     for (let x = rightRef.x + 1; x < w; x++) {
-      fillColumnFromRef(x, rightRef);
+      fillColumnFromRef(x, rightRef, false, outerSeamPx);
     }
   }
 
@@ -1443,7 +1470,11 @@ function levelUniformPerspectiveBandCanvas(frontCanvas) {
   const bounds = new Array(w).fill(null);
   const centerSpans = [];
   const edgeMids = [];
+  const edgeTops = [];
+  const edgeBots = [];
   const centerMids = [];
+  const centerTops = [];
+  const centerBots = [];
 
   for (let x = 0; x < w; x++) {
     let minY = h;
@@ -1461,9 +1492,16 @@ function levelUniformPerspectiveBandCanvas(frontCanvas) {
       const mid = (minY + maxY) * 0.5;
       bounds[x] = { minY, maxY, span, mid };
       if (x >= w * 0.15 && x <= w * 0.85) centerSpans.push(span);
-      if (x >= w * 0.06 && x <= w * 0.20) edgeMids.push(mid);
-      if (x >= w * 0.80 && x <= w * 0.94) edgeMids.push(mid);
-      if (x >= w * 0.40 && x <= w * 0.60) centerMids.push(mid);
+      if ((x >= w * 0.06 && x <= w * 0.20) || (x >= w * 0.80 && x <= w * 0.94)) {
+        edgeMids.push(mid);
+        edgeTops.push(minY);
+        edgeBots.push(maxY);
+      }
+      if (x >= w * 0.40 && x <= w * 0.60) {
+        centerMids.push(mid);
+        centerTops.push(minY);
+        centerBots.push(maxY);
+      }
     }
   }
 
@@ -1473,21 +1511,37 @@ function levelUniformPerspectiveBandCanvas(frontCanvas) {
 
   const sortedSpans = centerSpans.slice().sort((a, b) => a - b);
   const medianSpan = sortedSpans[Math.floor(sortedSpans.length * 0.5)];
+  const p65Span = sortedSpans[Math.min(sortedSpans.length - 1, Math.floor(sortedSpans.length * 0.65))];
   const p92Span = sortedSpans[Math.min(sortedSpans.length - 1, Math.floor(sortedSpans.length * 0.92))];
-  // Skip raised solitaire/floral/crossover rings whose center crown is significantly taller than band thickness
-  if (p92Span / Math.max(1, medianSpan) > 1.48) {
+
+  const avgEdgeTop = edgeTops.reduce((a, b) => a + b, 0) / edgeTops.length;
+  const avgEdgeBot = edgeBots.reduce((a, b) => a + b, 0) / edgeBots.length;
+  const avgCenterTop = centerTops.reduce((a, b) => a + b, 0) / centerTops.length;
+  const avgCenterBot = centerBots.reduce((a, b) => a + b, 0) / centerBots.length;
+  const sameDirBow =
+    (avgCenterTop - avgEdgeTop > 3 && avgCenterBot - avgEdgeBot > 3) ||
+    (avgEdgeTop - avgCenterTop > 3 && avgEdgeBot - avgCenterBot > 3);
+
+  // Skip raised solitaire/floral/gemstone crowns (sudden central height spike above thin shoulders)
+  if (!sameDirBow && p92Span / Math.max(1, medianSpan) > 1.48) {
+    return frontCanvas;
+  }
+  if (p92Span / Math.max(1, p65Span) > 1.42) {
     return frontCanvas;
   }
 
   const avgEdgeMid = edgeMids.reduce((a, b) => a + b, 0) / edgeMids.length;
   const avgCenterMid = centerMids.reduce((a, b) => a + b, 0) / centerMids.length;
   const sag = Math.abs(avgCenterMid - avgEdgeMid);
-  // Only un-bow if significant perspective U-sag exists across the band
-  if (sag < Math.max(6, medianSpan * 0.22)) {
+  // Only un-bow if perspective U-sag exists across the band (lower bar when top & bottom bow in same direction)
+  const minSag = sameDirBow
+    ? Math.max(4, medianSpan * 0.08)
+    : Math.max(5, medianSpan * 0.12);
+  if (sag < minSag) {
     return frontCanvas;
   }
 
-  const outH = Math.max(16, Math.round(p92Span) + 6);
+  const outH = Math.max(16, Math.round(p92Span));
   const out = document.createElement('canvas');
   out.width = w;
   out.height = outH;
@@ -1496,10 +1550,9 @@ function levelUniformPerspectiveBandCanvas(frontCanvas) {
 
   for (let x = 0; x < w; x++) {
     const b = bounds[x];
-    if (!b) continue;
-    const srcSpan = Math.min(outH, b.span);
-    const dstY = Math.round((outH - srcSpan) * 0.5);
-    octx.drawImage(frontCanvas, x, b.minY, 1, srcSpan, x, dstY, 1, srcSpan);
+    if (!b || b.span < Math.max(4, medianSpan * 0.35)) continue;
+    // Normalize foreshortened columns smoothly to full horizontal band height [0..outH]
+    octx.drawImage(frontCanvas, x, b.minY, 1, b.span, x, 0, 1, outH);
   }
   return out;
 }
@@ -2203,7 +2256,7 @@ export async function prepareRingTextureSet(
       ? piece.images[piece.images.length - 1]?.url || null
       : null;
 
-  const cacheKey = `set-v9|${imageUrl}|${backAngleUrl || ''}|${metalKey}|${
+  const cacheKey = `set-v13|${imageUrl}|${backAngleUrl || ''}|${metalKey}|${
     isGentsRing ? 'g' : 'f'
   }|${rawImage ? 'raw' : 'split'}|${ringView}`;
   if (textureCache.has(cacheKey)) {
