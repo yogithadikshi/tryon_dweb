@@ -75,27 +75,6 @@ export default function TryOnStudio({
   const [cameraRetryKey, setCameraRetryKey] = useState(0);
   const [snapshotUrl, setSnapshotUrl] = useState(null);
   const [autoTrack, setAutoTrack] = useState(true);
-  const [naturalGlowEnabled, setNaturalGlowEnabled] = useState(true);
-  const [beautyPreset, setBeautyPreset] = useState('beauty');
-  const [beautyIntensity, setBeautyIntensity] = useState(75);
-
-  const beautyFilterStyle = useMemo(() => {
-    if (!naturalGlowEnabled || beautyPreset === 'original' || beautyIntensity <= 0) {
-      return undefined;
-    }
-    const t = Math.max(0, Math.min(1, beautyIntensity / 100));
-    const presets = {
-      natural: { b: 0.08, c: 0.03, s: 0.08, blur: 0.3 },
-      beauty: { b: 0.15, c: 0.03, s: 0.12, blur: 0.45 },
-      studio: { b: 0.22, c: 0.05, s: 0.16, blur: 0.55 },
-    };
-    const p = presets[beautyPreset] || presets.beauty;
-    const b = (1 + p.b * t).toFixed(3);
-    const c = (1 + p.c * t).toFixed(3);
-    const s = (1 + p.s * t).toFixed(3);
-    const bl = (p.blur * t).toFixed(2);
-    return { filter: `brightness(${b}) contrast(${c}) saturate(${s}) blur(${bl}px)` };
-  }, [naturalGlowEnabled, beautyPreset, beautyIntensity]);
   const [multiWear, setMultiWear] = useState(true);
   const [wornPieces, setWornPieces] = useState(() =>
     selectedPiece ? [selectedPiece] : []
@@ -1297,8 +1276,7 @@ export default function TryOnStudio({
                 ref={imageRef}
                 src={displayImage}
                 alt="Uploaded portrait for jewellery try-on"
-                className="w-full h-full object-contain transition-[filter] duration-200"
-                style={beautyFilterStyle}
+                className="w-full h-full object-contain"
               />
             ) : (activeMode === 'camera' || activeMode === 'capture') && !cameraError ? (
               <video
@@ -1306,8 +1284,7 @@ export default function TryOnStudio({
                 autoPlay
                 playsInline
                 muted
-                className="w-full h-full object-cover -scale-x-100 transition-[filter] duration-200"
-                style={beautyFilterStyle}
+                className="w-full h-full object-cover -scale-x-100"
               />
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center text-center px-6">
