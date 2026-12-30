@@ -1280,10 +1280,10 @@ function buildPolarBraceletMeshes(
       map: stripTex,
       emissive: new THREE.Color('#ffffff'),
       emissiveMap: stripTex,
-      emissiveIntensity: 0.12,
-      metalness: 0.24,
-      roughness: 0.38,
-      envMapIntensity: 0.65,
+      emissiveIntensity: 0.22,
+      metalness: 0.20,
+      roughness: 0.28,
+      envMapIntensity: 0.72,
       transparent: true,
       alphaTest: 0.08,
       side: THREE.DoubleSide,
@@ -2195,7 +2195,7 @@ export default function RingTryOnCanvas({
         st.currentViewRotY = isBracelet
           ? st.currentViewRotY + (targetFlipRad - st.currentViewRotY) * 0.22
           : targetFlipRad;
-        st.ringGroup.rotation.y = st.currentViewRotY;
+        st.ringGroup.rotation.y = st.currentViewRotY + (st.womensBraceletFlipY || 0);
 
         // Match scene brightness gently while preserving the exact metal color from the uploaded image
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
@@ -2342,6 +2342,11 @@ export default function RingTryOnCanvas({
         st.productRingMat = null;
         st.productBackMat = null;
         st.gemShadowMesh.visible = false;
+
+        const isWomensBraceletItem = /\b(women|ladies|female|girl|bride|bridal)/i.test(
+          `${piece?.audience || ''} ${piece?.category || ''} ${piece?.genderName || ''} ${piece?.categoryName || ''} ${piece?.gender || ''}`
+        );
+        st.womensBraceletFlipY = isWomensBraceletItem ? Math.PI : 0;
 
         if (braceletAsset?.mode === 'polar360' && braceletAsset.strip?.canvas) {
           st.preserveOriginalPhotoColor = true;
