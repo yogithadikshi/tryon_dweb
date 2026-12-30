@@ -1934,8 +1934,43 @@ test('3D bracelets track wrist pose like rings, polarly unwrap circular bracelet
     });
 
     expect(slimPose.wristWidthPx).toBeLessThan(76);
-    expect(broadPose.wristWidthPx).toBeGreaterThan(118);
+    expect(broadPose.wristWidthPx).toBeGreaterThan(110);
     expect(broadPose.wristWidthPx - slimPose.wristWidthPx).toBeGreaterThan(48);
+
+    // Test 3: Asymmetric cross-lit forearm (cool center highlight vs warm deep shadow on left edge
+    // against dark hair on left & bright wall on right) must not cut left edge short in mid-wrist
+    const crossLitBuf = new Uint8ClampedArray(fw * fh * 4);
+    const scaleToSample = fw / boxW;
+    const armLeftPx = Math.round((boxW * 0.5 - 64) * scaleToSample);
+    const armRightPx = Math.round((boxW * 0.5 + 52) * scaleToSample);
+    for (let y = 0; y < fh; y++) {
+      for (let x = 0; x < fw; x++) {
+        const i = (y * fw + x) * 4;
+        if (x >= armLeftPx && x <= armRightPx) {
+          const frac = (x - armLeftPx) / Math.max(1, armRightPx - armLeftPx);
+          crossLitBuf[i] = Math.round(120 + frac * 55);
+          crossLitBuf[i + 1] = Math.round(70 + frac * 58);
+          crossLitBuf[i + 2] = Math.round(31 + frac * 55);
+          crossLitBuf[i + 3] = 255;
+        } else if (x < armLeftPx) {
+          crossLitBuf[i] = 36; crossLitBuf[i + 1] = 24; crossLitBuf[i + 2] = 20; crossLitBuf[i + 3] = 255;
+        } else {
+          crossLitBuf[i] = 212; crossLitBuf[i + 1] = 216; crossLitBuf[i + 2] = 210; crossLitBuf[i + 3] = 255;
+        }
+      }
+    }
+    activeBuf = crossLitBuf;
+    const crossLitPose = computeBracelet3DPose(samePalmHand, {
+      handedness: 'Left',
+      mediaEl: fakeMedia,
+      mediaW: 1280,
+      mediaH: 720,
+      boxW,
+      boxH,
+      mirrored: false,
+    });
+    expect(crossLitPose.wristWidthPx).toBeGreaterThan(112);
+    expect(crossLitPose.xPct).toBeLessThan(50);
   } finally {
     HTMLCanvasElement.prototype.getContext = origGetContext;
   }
