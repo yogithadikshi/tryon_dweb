@@ -313,13 +313,17 @@ export function normalizeBackendProduct(product, genderCategories = []) {
 
   const normalizedImages = (product.images || []).map((img) => ({
     ...img,
-    url: resolveImageUrl(img.imagePath),
+    url: resolveImageUrl(img.imagePath, img.imageId),
   }));
+
+  const primaryImgObj =
+    product.images?.find((img) => img.isPrimary) ||
+    product.images?.[0] ||
+    null;
 
   const fallbackPrimaryPath =
     product.primaryImage ||
-    product.images?.find((img) => img.isPrimary)?.imagePath ||
-    product.images?.[0]?.imagePath ||
+    primaryImgObj?.imagePath ||
     null;
 
   return {
@@ -336,7 +340,10 @@ export function normalizeBackendProduct(product, genderCategories = []) {
     metalType: product.metalType,
     karat: `${product.metalType}${product.itemCode ? ` · ${product.itemCode}` : ''}`,
     description: product.description || '',
-    primaryImageUrl: resolveImageUrl(fallbackPrimaryPath),
+    primaryImageUrl: resolveImageUrl(
+      fallbackPrimaryPath,
+      primaryImgObj?.imageId
+    ),
     images: normalizedImages,
     tryOnZone: getTryOnZoneForCategory(categoryName),
     defaultPos: getDefaultPosForCategory(categoryName),

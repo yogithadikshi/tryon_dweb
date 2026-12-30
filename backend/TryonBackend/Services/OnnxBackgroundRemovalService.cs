@@ -1,18 +1,20 @@
+using System.Buffers;
+using System.Runtime.InteropServices;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using SkiaSharp;
-using System.Runtime.InteropServices;
 
 namespace TryonBackend.Services;
 
 /// <summary>
 /// Fast commercial background removal pipeline powered by IS-Net (<c>isnet-general-use.onnx</c>)
-/// with BEN2 fallback, enclosed cavity/link hole clearing, 3x3 Guided Filter edge locking,
-/// isolated dust cleanup, and multi-threaded matte color unmixing (&lt; 5s per photo on CPU).
+/// with BEN2 fallback, ROI-scoped enclosed cavity/link hole clearing, 3x3 Guided Filter edge locking,
+/// isolated dust cleanup, matte color unmixing, and fast Sub-filtered PNG encoding.
 /// </summary>
 public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, IDisposable
 {
     private const int ModelSize = 1024;
+    private const int MaxWorkingDim = 1536;
     private const string PrimaryModelFileName = "isnet-general-use.onnx";
     private const string FallbackModelFileName = "BEN2_Base.onnx";
     private const string PrimaryModelDownloadUrl =
@@ -27,6 +29,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
     private readonly SemaphoreSlim _inferenceLock = new(1, 1);
     private InferenceSession? _session;
     private bool _useCenterNorm = true;
+    private bool _warmedUp;
     private string _inputName = string.Empty;
     private string _outputName = string.Empty;
 
@@ -42,7 +45,23 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
     {
         try
         {
-            await GetOrCreateSessionAsync(cancellationToken);
+            var session = await GetOrCreateSessionAsync(cancellationToken);
+            if (_warmedUp) return;
+
+            // Run one tiny synthetic bitmap through the full pipeline (ONNX + post-proc + PNG encode)
+            // so ORT arena buffers, thread pools, and JIT methods are warm before the first upload.
+            using var dummy = new SKBitmap(new SKImageInfo(128, 128, SKColorType.Rgba8888, SKAlphaType.Opaque));
+            using (var canvas = new SKCanvas(dummy))
+            {
+                canvas.Clear(SKColors.White);
+                using var paint = new SKPaint { Color = SKColors.Goldenrod, IsAntialias = true };
+                canvas.DrawCircle(64, 64, 28, paint);
+            }
+
+            float[] warmAlpha = await RunSinglePassAsync(session, dummy, cancellationToken);
+            _ = FinalizeAndEncodePng(dummy, warmAlpha, null, 128, 128, _useCenterNorm);
+            _warmedUp = true;
+
             _logger.LogInformation("ONNX background removal model pre-warmed and ready.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -61,7 +80,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         await imageStream.CopyToAsync(buffer, cancellationToken);
         var inputBytes = buffer.ToArray();
 
-        // STEP 1: Decode preserving original resolution & EXIF orientation (unpremultiplied RGBA)
+        // STEP 1: Fast decode preserving EXIF orientation, capped to MaxWorkingDim (1536px)
         using var original = DecodeAndOrientBitmap(inputBytes);
         int origW = original.Width;
         int origH = original.Height;
@@ -69,28 +88,29 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         byte[]? origAlpha = CapturePreexistingAlphaIfAny(original, origW * origH);
         if (origAlpha != null)
         {
-            // Fast-path: image already has a clean transparent background; skip expensive ONNX inference
-            using var fastImg = SKImage.FromBitmap(original);
-            using var fastData = fastImg.Encode(SKEncodedImageFormat.Png, 100);
-            return fastData.ToArray();
+            return EncodeFastPng(original);
         }
 
-        // STEP 2: High-resolution BEN2 segmentation (zooms into small jewellery in >1350px photos only)
-        float[] alpha = await RunMultiScaleSegmentationAsync(
+        // STEP 2: Single high-resolution 1024x1024 segmentation pass (with tiny-subject zoom rescue only)
+        float[] alpha = await RunSegmentationAsync(
             session,
             original,
             origW,
             origH,
             cancellationToken);
 
-        // STEP 3-5: Enclosed cavity hole cleanup, crystal-lock matting, dust cleanup, unmixing & PNG encode
+        // STEP 3-5: ROI-scoped cavity clearing, 3x3 Guided Filter, dust cleanup, unmixing & fast PNG encode
         return FinalizeAndEncodePng(original, alpha, origAlpha, origW, origH, _useCenterNorm);
     }
 
-    private static byte[]? CapturePreexistingAlphaIfAny(SKBitmap original, int pixelCount)
+    private static byte[] EncodeFastPng(SKBitmap bitmap)
     {
-        var span = original.GetPixelSpan();
-        return HasMeaningfulTransparency(span) ? ExtractAlphaChannel(span, pixelCount) : null;
+        using var skImage = SKImage.FromBitmap(bitmap);
+        using var pixmap = skImage.PeekPixels();
+        using var encoded = pixmap?.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.Sub, 3))
+            ?? skImage.Encode(SKEncodedImageFormat.Png, 100)
+            ?? throw new InvalidOperationException("Failed to encode transparent PNG output.");
+        return encoded.ToArray();
     }
 
     private static byte[] FinalizeAndEncodePng(
@@ -102,32 +122,92 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         bool clearCavities)
     {
         var rgbaSpan = original.GetPixelSpan();
-        byte[] workRgba = rgbaSpan.ToArray();
+        int totalPixels = origW * origH;
 
-        // Clear enclosed ring/bracelet/link background pockets matching the studio backdrop color
-        if (clearCavities)
+        if (!TryGetTightForegroundRoi(alpha, origW, origH, pad: 10, out var roi))
         {
-            ClearEnclosedBackgroundCavities(workRgba, alpha, origW, origH);
+            // Keep validation failure behavior identical when subject is completely absent
+            byte[] emptyRgba = new byte[totalPixels * 4];
+            emptyRgba.CopyTo(rgbaSpan);
+            byte[] emptyPng = EncodeFastPng(original);
+            ValidateProcessedOutput(rgbaSpan, emptyPng, origW, origH);
+            return emptyPng;
         }
 
-        // Edge-aware 3x3 Guided Filter + enclosed pearl/diamond interior lock + S-curve crispness
-        RefineAlphaGeminiGrade(workRgba, alpha, origW, origH);
+        int rw = roi.Width;
+        int rh = roi.Height;
+        int rn = rw * rh;
 
-        // Strip tiny isolated floating dust specks without touching hanging beads/studs
-        RemoveIsolatedDustSpecks(alpha, origW, origH);
+        float[] roiAlpha = ArrayPool<float>.Shared.Rent(rn);
+        byte[] roiSrcRgba = ArrayPool<byte>.Shared.Rent(rn * 4);
+        byte[]? roiOrigAlpha = origAlpha != null ? ArrayPool<byte>.Shared.Rent(rn) : null;
+        bool[] extBg = ArrayPool<bool>.Shared.Rent(rn);
+        int[] bfsQueue = ArrayPool<int>.Shared.Rent(rn);
 
-        // Multi-threaded matte color unmixing (I = alpha*F + (1-alpha)*B_local)
-        UnmixEdgeColorsParallel(workRgba, alpha, origAlpha, origW, origH);
+        try
+        {
+            // Copy tightly cropped ROI slices
+            int srcByteLen = totalPixels * 4;
+            byte[] fullSrc = ArrayPool<byte>.Shared.Rent(srcByteLen);
+            byte[] fullDst = ArrayPool<byte>.Shared.Rent(srcByteLen);
+            try
+            {
+                rgbaSpan.CopyTo(fullSrc);
+                Array.Clear(fullDst, 0, srcByteLen);
 
-        workRgba.CopyTo(rgbaSpan);
+                for (int ry = 0; ry < rh; ry++)
+                {
+                    int fullRow = (roi.Top + ry) * origW + roi.Left;
+                    int roiRow = ry * rw;
+                    Array.Copy(alpha, fullRow, roiAlpha, roiRow, rw);
+                    Buffer.BlockCopy(fullSrc, fullRow * 4, roiSrcRgba, roiRow * 4, rw * 4);
+                    if (roiOrigAlpha != null && origAlpha != null)
+                    {
+                        Buffer.BlockCopy(origAlpha, fullRow, roiOrigAlpha, roiRow, rw);
+                    }
+                }
 
-        using var skImage = SKImage.FromBitmap(original);
-        using var encoded = skImage.Encode(SKEncodedImageFormat.Png, 100)
-            ?? throw new InvalidOperationException("Failed to encode transparent PNG output.");
-        byte[] pngBytes = encoded.ToArray();
+                // Shared exterior background flood fill on ROI (reused by cavity clearing & crystal lock)
+                Array.Clear(extBg, 0, rn);
+                int qTail = ComputeExteriorBackgroundMask(roiAlpha, rw, rh, extBg, bfsQueue);
 
+                if (clearCavities)
+                {
+                    ClearEnclosedBackgroundCavitiesRoi(roiSrcRgba, roiAlpha, rw, rh, extBg, bfsQueue, qTail);
+                }
+
+                RefineAlphaGeminiGradeRoi(roiSrcRgba, roiAlpha, rw, rh, extBg);
+                RemoveIsolatedDustSpecksRoi(roiAlpha, rw, rh, bfsQueue);
+                UnmixEdgeColorsRoi(roiSrcRgba, roiAlpha, roiOrigAlpha, rw, rh, fullDst, origW, roi.Left, roi.Top);
+
+                fullDst.AsSpan(0, srcByteLen).CopyTo(rgbaSpan);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(fullSrc);
+                ArrayPool<byte>.Shared.Return(fullDst);
+            }
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(roiAlpha);
+            ArrayPool<byte>.Shared.Return(roiSrcRgba);
+            if (roiOrigAlpha != null) ArrayPool<byte>.Shared.Return(roiOrigAlpha);
+            ArrayPool<bool>.Shared.Return(extBg);
+            ArrayPool<int>.Shared.Return(bfsQueue);
+        }
+
+        byte[] pngBytes = EncodeFastPng(original);
         ValidateProcessedOutput(rgbaSpan, pngBytes, origW, origH);
         return pngBytes;
+    }
+
+    private static byte[]? CapturePreexistingAlphaIfAny(SKBitmap original, int pixelCount)
+    {
+        var initialSpan = original.GetPixelSpan();
+        return HasMeaningfulTransparency(initialSpan)
+            ? ExtractAlphaChannel(initialSpan, pixelCount)
+            : null;
     }
 
     private async Task<InferenceSession> GetOrCreateSessionAsync(CancellationToken cancellationToken)
@@ -161,14 +241,18 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                 await remoteStream.CopyToAsync(fileStream, cancellationToken);
             }
 
-            // Disable CPU MemArena & MemoryPattern to avoid >1GB pagefile thrashing on 8GB machines
             var options = new Microsoft.ML.OnnxRuntime.SessionOptions
             {
                 GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
                 EnableCpuMemArena = false,
                 EnableMemoryPattern = false,
-                IntraOpNumThreads = Math.Max(2, Environment.ProcessorCount)
+                IntraOpNumThreads = Math.Max(2, Environment.ProcessorCount),
+                InterOpNumThreads = 1,
+                ExecutionMode = ExecutionMode.ORT_SEQUENTIAL
             };
+            options.AddSessionConfigEntry("session.set_denormal_as_zero", "1");
+            options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
+
             _session = new InferenceSession(chosenPath, options);
             _useCenterNorm = Path.GetFileName(chosenPath)
                 .Contains("isnet", StringComparison.OrdinalIgnoreCase);
@@ -192,7 +276,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         }
     }
 
-    private async Task<float[]> RunMultiScaleSegmentationAsync(
+    private async Task<float[]> RunSegmentationAsync(
         InferenceSession session,
         SKBitmap original,
         int origW,
@@ -201,28 +285,35 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
     {
         float[] globalAlpha = await RunSinglePassAsync(session, original, cancellationToken);
 
-        // Run second zoomed 1024x1024 pass only for very large (>2200px) photos with small subjects
-        if (Math.Max(origW, origH) >= 2200 &&
-            TryComputeExpandedForegroundRoi(globalAlpha, origW, origH, out var roi) &&
-            roi.Width < origW * 0.44f &&
-            roi.Height < origH * 0.44f &&
-            roi.Width >= 96 &&
-            roi.Height >= 96)
+        // Safety fallback only if subject looks tiny (< 0.6%) in a large frame so quality validation won't miss small pieces
+        if (Math.Max(origW, origH) >= 1200)
         {
-            using var cropBmp = new SKBitmap(
-                new SKImageInfo(roi.Width, roi.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul));
-            using (var canvas = new SKCanvas(cropBmp))
-            using (var srcImg = SKImage.FromBitmap(original))
+            int fgPixels = 0;
+            for (int i = 0; i < globalAlpha.Length; i += 4)
             {
-                canvas.DrawImage(
-                    srcImg,
-                    new SKRect(roi.Left, roi.Top, roi.Right, roi.Bottom),
-                    new SKRect(0, 0, roi.Width, roi.Height),
-                    new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+                if (globalAlpha[i] >= 0.5f) fgPixels++;
             }
 
-            float[] roiAlpha = await RunSinglePassAsync(session, cropBmp, cancellationToken);
-            MergeRoiAlpha(globalAlpha, roiAlpha, origW, roi);
+            double approxRatio = (double)(fgPixels * 4) / globalAlpha.Length;
+            if (approxRatio < 0.008 &&
+                TryComputeExpandedForegroundRoi(globalAlpha, origW, origH, out var roi) &&
+                roi.Width >= 96 && roi.Height >= 96)
+            {
+                using var cropped = new SKBitmap(
+                    new SKImageInfo(roi.Width, roi.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+                using (var canvas = new SKCanvas(cropped))
+                using (var srcImg = SKImage.FromBitmap(original))
+                {
+                    canvas.DrawImage(
+                        srcImg,
+                        new SKRect(roi.Left, roi.Top, roi.Right, roi.Bottom),
+                        new SKRect(0, 0, roi.Width, roi.Height),
+                        new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+                }
+
+                float[] roiAlpha = await RunSinglePassAsync(session, cropped, cancellationToken);
+                MergeRoiAlpha(globalAlpha, roiAlpha, origW, roi);
+            }
         }
 
         return globalAlpha;
@@ -236,24 +327,42 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         int srcW = source.Width;
         int srcH = source.Height;
 
-        float[] modelMask = new float[ModelSize * ModelSize];
-        DenseTensor<float> inputTensor;
+        float scale = Math.Min((float)ModelSize / srcW, (float)ModelSize / srcH);
+        int contentW = Math.Clamp((int)MathF.Round(srcW * scale), 1, ModelSize);
+        int contentH = Math.Clamp((int)MathF.Round(srcH * scale), 1, ModelSize);
+        int ox = (ModelSize - contentW) / 2;
+        int oy = (ModelSize - contentH) / 2;
 
-        if (srcW == srcH)
+        SKBitmap? resized = null;
+        SKBitmap feedBitmap = source;
+        if (srcW != contentW || srcH != contentH)
         {
-            using var direct = srcW == ModelSize
-                ? source.Copy()
-                : source.Resize(
-                    new SKImageInfo(ModelSize, ModelSize, SKColorType.Rgba8888, SKAlphaType.Unpremul),
-                    new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
-                  ?? throw new InvalidOperationException("Failed to resize square input bitmap.");
-            inputTensor = BuildNormalizedTensor(direct, _useCenterNorm);
+            resized = source.Resize(
+                new SKImageInfo(contentW, contentH, SKColorType.Rgba8888, SKAlphaType.Unpremul),
+                new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear))
+                ?? throw new InvalidOperationException("Failed to resize input bitmap.");
+            feedBitmap = resized;
         }
-        else
+
+        int plane = ModelSize * ModelSize;
+        int tensorLen = 3 * plane;
+        int srcByteCount = contentW * contentH * 4;
+
+        float[] tensorData = ArrayPool<float>.Shared.Rent(tensorLen);
+        byte[] feedBytes = ArrayPool<byte>.Shared.Rent(srcByteCount);
+        float[] modelMask = ArrayPool<float>.Shared.Rent(plane);
+
+        try
         {
-            using var letterbox = CreateClampLetterboxBitmap(
-                source, ModelSize, out float padLeft, out float padTop, out float contentW, out float contentH);
-            inputTensor = BuildNormalizedTensor(letterbox, _useCenterNorm);
+            feedBitmap.GetPixelSpan().CopyTo(feedBytes);
+            resized?.Dispose();
+            resized = null;
+
+            FillClampLetterboxTensor(feedBytes, contentW, contentH, ox, oy, _useCenterNorm, tensorData);
+
+            var inputTensor = new DenseTensor<float>(
+                tensorData.AsMemory(0, tensorLen),
+                [1, 3, ModelSize, ModelSize]);
 
             await _inferenceLock.WaitAsync(cancellationToken);
             try
@@ -262,101 +371,95 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                 using var results = session.Run(
                     [NamedOnnxValue.CreateFromTensor(_inputName, inputTensor)],
                     [_outputName]);
-                ExtractProbabilityGrid(results[0], modelMask);
+                _warmedUp = true;
+                ExtractProbabilityGrid(results[0], modelMask, plane);
             }
             finally
             {
                 _inferenceLock.Release();
             }
 
-            return ResampleRegionBilinear(
-                modelMask, ModelSize, ModelSize, padLeft, padTop, contentW, contentH, srcW, srcH);
-        }
+            if (contentW == ModelSize && contentH == ModelSize && srcW == ModelSize && srcH == ModelSize)
+            {
+                float[] exact = new float[plane];
+                Array.Copy(modelMask, 0, exact, 0, plane);
+                return exact;
+            }
 
-        await _inferenceLock.WaitAsync(cancellationToken);
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var results = session.Run(
-                [NamedOnnxValue.CreateFromTensor(_inputName, inputTensor)],
-                [_outputName]);
-            ExtractProbabilityGrid(results[0], modelMask);
+            return ResampleRegionBilinear(
+                modelMask, ModelSize, ModelSize, ox, oy, contentW, contentH, srcW, srcH);
         }
         finally
         {
-            _inferenceLock.Release();
+            resized?.Dispose();
+            ArrayPool<float>.Shared.Return(tensorData);
+            ArrayPool<byte>.Shared.Return(feedBytes);
+            ArrayPool<float>.Shared.Return(modelMask);
         }
-
-        if (srcW == ModelSize && srcH == ModelSize)
-        {
-            return modelMask;
-        }
-
-        return ResampleRegionBilinear(modelMask, ModelSize, ModelSize, 0f, 0f, ModelSize, ModelSize, srcW, srcH);
     }
 
-    private static SKBitmap CreateClampLetterboxBitmap(
-        SKBitmap source,
-        int targetSize,
-        out float padLeft,
-        out float padTop,
-        out float contentW,
-        out float contentH)
+    private static void FillClampLetterboxTensor(
+        byte[] bytes,
+        int pw,
+        int ph,
+        int ox,
+        int oy,
+        bool useCenterNorm,
+        float[] dst)
     {
-        int srcW = source.Width;
-        int srcH = source.Height;
-        float scale = Math.Min((float)targetSize / srcW, (float)targetSize / srcH);
-        contentW = srcW * scale;
-        contentH = srcH * scale;
-        padLeft = (targetSize - contentW) * 0.5f;
-        padTop = (targetSize - contentH) * 0.5f;
-
-        var dst = new SKBitmap(new SKImageInfo(targetSize, targetSize, SKColorType.Rgba8888, SKAlphaType.Unpremul));
-        using var canvas = new SKCanvas(dst);
-        using var srcImg = SKImage.FromBitmap(source);
-
-        var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
-        var matrix = SKMatrix.CreateScaleTranslation(scale, scale, padLeft, padTop);
-        using var paint = new SKPaint
-        {
-            Shader = srcImg.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, matrix)
-        };
-        canvas.DrawRect(0, 0, targetSize, targetSize, paint);
-
-        return dst;
-    }
-
-    private static DenseTensor<float> BuildNormalizedTensor(SKBitmap image, bool useCenterNorm)
-    {
-        var tensor = new DenseTensor<float>([1, 3, ModelSize, ModelSize]);
-        var bytes = image.GetPixelSpan().ToArray();
         int plane = ModelSize * ModelSize;
-
         float meanR = useCenterNorm ? 0.5f : ImageNetMean[0];
         float meanG = useCenterNorm ? 0.5f : ImageNetMean[1];
         float meanB = useCenterNorm ? 0.5f : ImageNetMean[2];
-        float stdR = useCenterNorm ? 1.0f : ImageNetStd[0];
-        float stdG = useCenterNorm ? 1.0f : ImageNetStd[1];
-        float stdB = useCenterNorm ? 1.0f : ImageNetStd[2];
+        float invStdR = useCenterNorm ? 1f : 1f / ImageNetStd[0];
+        float invStdG = useCenterNorm ? 1f : 1f / ImageNetStd[1];
+        float invStdB = useCenterNorm ? 1f : 1f / ImageNetStd[2];
+        const float inv255 = 1f / 255f;
 
         Parallel.For(0, ModelSize, y =>
         {
-            var dst = tensor.Buffer.Span;
-            int row = y * ModelSize;
-            int pxRow = row * 4;
-            for (int x = 0; x < ModelSize; x++)
+            int sy = y < oy ? 0 : (y >= oy + ph ? ph - 1 : y - oy);
+            int srcRow = sy * pw * 4;
+            int dstRow = y * ModelSize;
+
+            // Clamp left margin
+            if (ox > 0)
             {
-                int idx = pxRow + x * 4;
-                dst[row + x] = (bytes[idx] / 255f - meanR) / stdR;
-                dst[plane + row + x] = (bytes[idx + 1] / 255f - meanG) / stdG;
-                dst[2 * plane + row + x] = (bytes[idx + 2] / 255f - meanB) / stdB;
+                float r0 = (bytes[srcRow] * inv255 - meanR) * invStdR;
+                float g0 = (bytes[srcRow + 1] * inv255 - meanG) * invStdG;
+                float b0 = (bytes[srcRow + 2] * inv255 - meanB) * invStdB;
+                dst.AsSpan(dstRow, ox).Fill(r0);
+                dst.AsSpan(plane + dstRow, ox).Fill(g0);
+                dst.AsSpan(2 * plane + dstRow, ox).Fill(b0);
+            }
+
+            // Content pixels
+            for (int x = 0; x < pw; x++)
+            {
+                int si = srcRow + x * 4;
+                int di = dstRow + ox + x;
+                dst[di] = (bytes[si] * inv255 - meanR) * invStdR;
+                dst[plane + di] = (bytes[si + 1] * inv255 - meanG) * invStdG;
+                dst[2 * plane + di] = (bytes[si + 2] * inv255 - meanB) * invStdB;
+            }
+
+            // Clamp right margin
+            int rightStart = ox + pw;
+            int rightCount = ModelSize - rightStart;
+            if (rightCount > 0)
+            {
+                int lastIdx = srcRow + (pw - 1) * 4;
+                float rL = (bytes[lastIdx] * inv255 - meanR) * invStdR;
+                float gL = (bytes[lastIdx + 1] * inv255 - meanG) * invStdG;
+                float bL = (bytes[lastIdx + 2] * inv255 - meanB) * invStdB;
+                dst.AsSpan(dstRow + rightStart, rightCount).Fill(rL);
+                dst.AsSpan(plane + dstRow + rightStart, rightCount).Fill(gL);
+                dst.AsSpan(2 * plane + dstRow + rightStart, rightCount).Fill(bL);
             }
         });
-
-        return tensor;
     }
 
-    private static void ExtractProbabilityGrid(DisposableNamedOnnxValue outputValue, float[] dest)
+    private static void ExtractProbabilityGrid(DisposableNamedOnnxValue outputValue, float[] dest, int length)
     {
         float min = float.MaxValue;
         float max = float.MinValue;
@@ -364,13 +467,25 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         if (outputValue.ElementType == TensorElementType.Float16)
         {
             var t16 = outputValue.AsTensor<Float16>();
-            for (int y = 0; y < ModelSize; y++)
+            if (t16 is DenseTensor<Float16> dt16)
             {
-                int row = y * ModelSize;
-                for (int x = 0; x < ModelSize; x++)
+                var span = dt16.Buffer.Span;
+                for (int i = 0; i < length; i++)
                 {
-                    float v = (float)t16[0, 0, y, x];
-                    dest[row + x] = v;
+                    float v = (float)span[i];
+                    dest[i] = v;
+                    if (v < min) min = v;
+                    if (v > max) max = v;
+                }
+            }
+            else
+            {
+                int k = 0;
+                foreach (var val in t16)
+                {
+                    if (k >= length) break;
+                    float v = (float)val;
+                    dest[k++] = v;
                     if (v < min) min = v;
                     if (v > max) max = v;
                 }
@@ -379,21 +494,30 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         else
         {
             var t32 = outputValue.AsTensor<float>();
-            for (int y = 0; y < ModelSize; y++)
+            if (t32 is DenseTensor<float> dt32)
             {
-                int row = y * ModelSize;
-                for (int x = 0; x < ModelSize; x++)
+                dt32.Buffer.Span.Slice(0, length).CopyTo(dest);
+            }
+            else
+            {
+                int k = 0;
+                foreach (float v in t32)
                 {
-                    float v = t32[0, 0, y, x];
-                    dest[row + x] = v;
-                    if (v < min) min = v;
-                    if (v > max) max = v;
+                    if (k >= length) break;
+                    dest[k++] = v;
                 }
+            }
+
+            for (int i = 0; i < length; i++)
+            {
+                float v = dest[i];
+                if (v < min) min = v;
+                if (v > max) max = v;
             }
         }
 
         bool isLogits = min < -0.02f || max > 1.02f;
-        for (int i = 0; i < dest.Length; i++)
+        for (int i = 0; i < length; i++)
         {
             float raw = dest[i];
             dest[i] = isLogits
@@ -444,11 +568,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         return dst;
     }
 
-    private static bool TryComputeExpandedForegroundRoi(
-        float[] alpha,
-        int w,
-        int h,
-        out SKRectI roi)
+    private static bool TryGetTightForegroundRoi(float[] alpha, int w, int h, int pad, out SKRectI roi)
     {
         int minX = w, maxX = -1, minY = h, maxY = -1;
         for (int y = 0; y < h; y++)
@@ -456,7 +576,7 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
             int row = y * w;
             for (int x = 0; x < w; x++)
             {
-                if (alpha[row + x] > 0.12f)
+                if (alpha[row + x] >= 0.02f)
                 {
                     if (x < minX) minX = x;
                     if (x > maxX) maxX = x;
@@ -466,20 +586,38 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
             }
         }
 
-        if (maxX <= minX || maxY <= minY)
+        if (maxX < minX || maxY < minY)
         {
             roi = default;
             return false;
         }
 
-        int bw = maxX - minX + 1;
-        int bh = maxY - minY + 1;
-        int pad = Math.Max(24, (int)(Math.Max(bw, bh) * 0.14f));
         roi = new SKRectI(
             Math.Max(0, minX - pad),
             Math.Max(0, minY - pad),
             Math.Min(w, maxX + 1 + pad),
             Math.Min(h, maxY + 1 + pad));
+        return true;
+    }
+
+    private static bool TryComputeExpandedForegroundRoi(
+        float[] alpha,
+        int w,
+        int h,
+        out SKRectI roi)
+    {
+        if (!TryGetTightForegroundRoi(alpha, w, h, pad: 0, out var tight))
+        {
+            roi = default;
+            return false;
+        }
+
+        int pad = Math.Max(24, (int)(Math.Max(tight.Width, tight.Height) * 0.14f));
+        roi = new SKRectI(
+            Math.Max(0, tight.Left - pad),
+            Math.Max(0, tight.Top - pad),
+            Math.Min(w, tight.Right + pad),
+            Math.Min(h, tight.Bottom + pad));
         return true;
     }
 
@@ -513,19 +651,13 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         });
     }
 
-    /// <summary>
-    /// Clears enclosed background pockets (e.g., center ring/bracelet holes and chain link gaps)
-    /// that salient-object models keep opaque, while protecting bright faceted diamonds and pearls.
-    /// </summary>
-    private static void ClearEnclosedBackgroundCavities(
-        byte[] rgba,
+    private static int ComputeExteriorBackgroundMask(
         float[] alpha,
         int w,
-        int h)
+        int h,
+        bool[] extBg,
+        int[] queue)
     {
-        int n = w * h;
-        var extBg = new bool[n];
-        var queue = new int[n];
         int qHead = 0, qTail = 0;
 
         void TrySeedExt(int idx)
@@ -559,15 +691,32 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
             if (cy < h - 1) TrySeedExt(cur + w);
         }
 
-        if (qTail < 16) return;
+        return qTail;
+    }
 
+    /// <summary>
+    /// Clears enclosed background pockets inside ROI (ring holes, chain links) matching the studio backdrop,
+    /// while preserving bright faceted diamonds and pearls.
+    /// </summary>
+    private static void ClearEnclosedBackgroundCavitiesRoi(
+        byte[] rgba,
+        float[] alpha,
+        int w,
+        int h,
+        bool[] extBg,
+        int[] extQueue,
+        int extCount)
+    {
+        if (extCount < 16) return;
+
+        int n = w * h;
         double sr = 0, sg = 0, sb = 0;
-        int step = Math.Max(1, qTail / 4096);
+        int step = Math.Max(1, extCount / 4096);
         int samples = 0;
         byte minR = 255, minG = 255, minB = 255, maxR = 0, maxG = 0, maxB = 0;
-        for (int k = 0; k < qTail; k += step)
+        for (int k = 0; k < extCount; k += step)
         {
-            int px = queue[k] * 4;
+            int px = extQueue[k] * 4;
             byte r = rgba[px], g = rgba[px + 1], b = rgba[px + 2];
             sr += r; sg += g; sb += b; samples++;
             if (r < minR) minR = r; if (r > maxR) maxR = r;
@@ -588,309 +737,295 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         float bMinB = minB - 14f, bMaxB = maxB + 14f;
         int maxGradSum = brightBackdrop ? 24 : 32;
 
-        var candidate = new bool[n];
-        Parallel.For(1, h - 1, y =>
+        bool[] candidate = ArrayPool<bool>.Shared.Rent(n);
+        bool[] visited = ArrayPool<bool>.Shared.Rent(n);
+        bool[] clearedMask = ArrayPool<bool>.Shared.Rent(n);
+        int[] cq = ArrayPool<int>.Shared.Rent(n);
+
+        try
         {
-            int row = y * w;
-            for (int x = 1; x < w - 1; x++)
-            {
-                int idx = row + x;
-                if (extBg[idx] || alpha[idx] < 0.08f) continue;
-                int px = idx * 4;
-                float r = rgba[px], g = rgba[px + 1], b = rgba[px + 2];
-                if (r < bMinR || r > bMaxR || g < bMinG || g > bMaxG || b < bMinB || b > bMaxB) continue;
-                if (Math.Abs(r - bgR) > tol || Math.Abs(g - bgG) > tol || Math.Abs(b - bgB) > tol) continue;
+            Array.Clear(candidate, 0, n);
+            Array.Clear(visited, 0, n);
+            Array.Clear(clearedMask, 0, n);
 
-                int pxL = px - 4, pxR = px + 4, pxU = (idx - w) * 4, pxD = (idx + w) * 4;
-                int gx = Math.Abs(rgba[pxR] - rgba[pxL]) + Math.Abs(rgba[pxR + 1] - rgba[pxL + 1]) + Math.Abs(rgba[pxR + 2] - rgba[pxL + 2]);
-                int gy = Math.Abs(rgba[pxD] - rgba[pxU]) + Math.Abs(rgba[pxD + 1] - rgba[pxU + 1]) + Math.Abs(rgba[pxD + 2] - rgba[pxU + 2]);
-                if (gx + gy <= maxGradSum)
+            Parallel.For(1, h - 1, y =>
+            {
+                int row = y * w;
+                for (int x = 1; x < w - 1; x++)
                 {
-                    candidate[idx] = true;
+                    int idx = row + x;
+                    if (extBg[idx] || alpha[idx] < 0.08f) continue;
+                    int px = idx * 4;
+                    float r = rgba[px], g = rgba[px + 1], b = rgba[px + 2];
+                    if (r < bMinR || r > bMaxR || g < bMinG || g > bMaxG || b < bMinB || b > bMaxB) continue;
+                    if (Math.Abs(r - bgR) > tol || Math.Abs(g - bgG) > tol || Math.Abs(b - bgB) > tol) continue;
+
+                    int pxL = px - 4, pxR = px + 4, pxU = (idx - w) * 4, pxD = (idx + w) * 4;
+                    int gx = Math.Abs(rgba[pxR] - rgba[pxL]) + Math.Abs(rgba[pxR + 1] - rgba[pxL + 1]) + Math.Abs(rgba[pxR + 2] - rgba[pxL + 2]);
+                    int gy = Math.Abs(rgba[pxD] - rgba[pxU]) + Math.Abs(rgba[pxD + 1] - rgba[pxU + 1]) + Math.Abs(rgba[pxD + 2] - rgba[pxU + 2]);
+                    if (gx + gy <= maxGradSum)
+                    {
+                        candidate[idx] = true;
+                    }
+                }
+            });
+
+            int minHoleArea = Math.Max(brightBackdrop ? 32 : 16, (int)(n / (1024f * 1024f) * (brightBackdrop ? 32f : 18f)));
+
+            for (int i = 0; i < n; i++)
+            {
+                if (!candidate[i] || visited[i]) continue;
+                int cHead = 0, cTail = 0;
+                cq[cTail++] = i;
+                visited[i] = true;
+                double sumGrad = 0;
+                int flatCore = 0;
+
+                while (cHead < cTail)
+                {
+                    int cur = cq[cHead++];
+                    int cx = cur % w, cy = cur / w;
+                    if (cx > 1 && cx < w - 2 && cy > 1 && cy < h - 2)
+                    {
+                        int px = cur * 4, pxL = px - 4, pxR = px + 4;
+                        int g = Math.Abs(rgba[pxR] - rgba[pxL]) + Math.Abs(rgba[pxR + 1] - rgba[pxL + 1]) + Math.Abs(rgba[pxR + 2] - rgba[pxL + 2]);
+                        sumGrad += g;
+                        if (g <= 12) flatCore++;
+                    }
+                    if (cx > 0 && candidate[cur - 1] && !visited[cur - 1]) { visited[cur - 1] = true; cq[cTail++] = cur - 1; }
+                    if (cx < w - 1 && candidate[cur + 1] && !visited[cur + 1]) { visited[cur + 1] = true; cq[cTail++] = cur + 1; }
+                    if (cy > 0 && candidate[cur - w] && !visited[cur - w]) { visited[cur - w] = true; cq[cTail++] = cur - w; }
+                    if (cy < h - 1 && candidate[cur + w] && !visited[cur + w]) { visited[cur + w] = true; cq[cTail++] = cur + w; }
+                }
+
+                if (cTail >= minHoleArea && flatCore >= cTail * 0.45 && (sumGrad / Math.Max(1, cTail)) < 15.0)
+                {
+                    for (int k = 0; k < cTail; k++)
+                    {
+                        int idx = cq[k];
+                        alpha[idx] = 0f;
+                        clearedMask[idx] = true;
+                    }
                 }
             }
-        });
 
-        int minHoleArea = Math.Max(brightBackdrop ? 32 : 16, (int)((w * h) / (1024f * 1024f) * (brightBackdrop ? 32f : 18f)));
-        var visited = new bool[n];
-        var comp = new List<int>(256);
-        var cq = new Queue<int>(256);
-        var clearedMask = new bool[n];
-
-        for (int i = 0; i < n; i++)
-        {
-            if (!candidate[i] || visited[i]) continue;
-            comp.Clear();
-            cq.Enqueue(i);
-            visited[i] = true;
-            double sumGrad = 0;
-            int flatCore = 0;
-
-            while (cq.Count > 0)
+            Parallel.For(1, h - 1, y =>
             {
-                int cur = cq.Dequeue();
-                comp.Add(cur);
-                int cx = cur % w, cy = cur / w;
-                if (cx > 1 && cx < w - 2 && cy > 1 && cy < h - 2)
+                int row = y * w;
+                for (int x = 1; x < w - 1; x++)
                 {
-                    int px = cur * 4, pxL = px - 4, pxR = px + 4;
-                    int g = Math.Abs(rgba[pxR] - rgba[pxL]) + Math.Abs(rgba[pxR + 1] - rgba[pxL + 1]) + Math.Abs(rgba[pxR + 2] - rgba[pxL + 2]);
-                    sumGrad += g;
-                    if (g <= 12) flatCore++;
+                    int idx = row + x;
+                    if (clearedMask[idx] || alpha[idx] <= 0f) continue;
+                    if (!(clearedMask[idx - 1] || clearedMask[idx + 1] || clearedMask[idx - w] || clearedMask[idx + w])) continue;
+                    int px = idx * 4;
+                    float dist = (Math.Abs(rgba[px] - bgR) + Math.Abs(rgba[px + 1] - bgG) + Math.Abs(rgba[px + 2] - bgB)) / 3f;
+                    if (dist < tol * 0.9f)
+                    {
+                        alpha[idx] = Math.Min(alpha[idx], Math.Clamp((dist - 4f) / Math.Max(8f, tol), 0f, 0.38f));
+                    }
                 }
-                if (cx > 0 && candidate[cur - 1] && !visited[cur - 1]) { visited[cur - 1] = true; cq.Enqueue(cur - 1); }
-                if (cx < w - 1 && candidate[cur + 1] && !visited[cur + 1]) { visited[cur + 1] = true; cq.Enqueue(cur + 1); }
-                if (cy > 0 && candidate[cur - w] && !visited[cur - w]) { visited[cur - w] = true; cq.Enqueue(cur - w); }
-                if (cy < h - 1 && candidate[cur + w] && !visited[cur + w]) { visited[cur + w] = true; cq.Enqueue(cur + w); }
-            }
-
-            if (comp.Count >= minHoleArea && flatCore >= comp.Count * 0.45 && (sumGrad / Math.Max(1, comp.Count)) < 15.0)
-            {
-                for (int k = 0; k < comp.Count; k++)
-                {
-                    int idx = comp[k];
-                    alpha[idx] = 0f;
-                    clearedMask[idx] = true;
-                }
-            }
+            });
         }
-
-        Parallel.For(1, h - 1, y =>
+        finally
         {
-            int row = y * w;
-            for (int x = 1; x < w - 1; x++)
-            {
-                int idx = row + x;
-                if (clearedMask[idx] || alpha[idx] <= 0f) continue;
-                if (!(clearedMask[idx - 1] || clearedMask[idx + 1] || clearedMask[idx - w] || clearedMask[idx + w])) continue;
-                int px = idx * 4;
-                float dist = (Math.Abs(rgba[px] - bgR) + Math.Abs(rgba[px + 1] - bgG) + Math.Abs(rgba[px + 2] - bgB)) / 3f;
-                if (dist < tol * 0.9f)
-                {
-                    alpha[idx] = Math.Min(alpha[idx], Math.Clamp((dist - 4f) / Math.Max(8f, tol), 0f, 0.38f));
-                }
-            }
-        });
+            ArrayPool<bool>.Shared.Return(candidate);
+            ArrayPool<bool>.Shared.Return(visited);
+            ArrayPool<bool>.Shared.Return(clearedMask);
+            ArrayPool<int>.Shared.Return(cq);
+        }
     }
 
     /// <summary>
-    /// Applies tight 3x3 Guided Filter edge locking, encloses semi-transparent white pearls/diamonds
-    /// surrounded by solid metal bezels/prongs, and sharpens the outer transition band like studio cutouts.
+    /// Encloses semi-transparent diamonds/pearls inside metal bezels and applies ROI-scoped
+    /// 3x3 Guided Filter edge locking + studio transition crispness using pooled buffers.
     /// </summary>
-    private static void RefineAlphaGeminiGrade(
+    private static void RefineAlphaGeminiGradeRoi(
         byte[] rgba,
         float[] alpha,
         int w,
-        int h)
+        int h,
+        bool[] exteriorBg)
     {
         int n = w * h;
         EstimateBorderBackgroundColor(rgba, w, h, out float bgR, out float bgG, out float bgB);
 
-        // 1. Exterior BFS flood fill on confident background (a < 0.14) to distinguish open background
-        // holes from enclosed translucent white diamonds/pearls inside bezel/claw frames.
-        var exteriorBg = new bool[n];
-        var queue = new int[n];
-        int qHead = 0, qTail = 0;
+        float[] snapshot = ArrayPool<float>.Shared.Rent(n);
+        float[] guide = ArrayPool<float>.Shared.Rent(n);
+        float[] temp = ArrayPool<float>.Shared.Rent(n);
+        float[] meanI = ArrayPool<float>.Shared.Rent(n);
+        float[] meanP = ArrayPool<float>.Shared.Rent(n);
+        float[] corrII = ArrayPool<float>.Shared.Rent(n);
+        float[] corrIp = ArrayPool<float>.Shared.Rent(n);
+        float[] meanA = ArrayPool<float>.Shared.Rent(n);
+        float[] meanB = ArrayPool<float>.Shared.Rent(n);
 
-        void TrySeed(int idx)
+        try
         {
-            if (!exteriorBg[idx] && alpha[idx] < 0.14f)
+            Array.Copy(alpha, 0, snapshot, 0, n);
+
+            Parallel.For(1, h - 1, y =>
             {
-                exteriorBg[idx] = true;
-                queue[qTail++] = idx;
-            }
-        }
-
-        for (int x = 0; x < w; x++)
-        {
-            TrySeed(x);
-            TrySeed((h - 1) * w + x);
-        }
-        for (int y = 1; y < h - 1; y++)
-        {
-            TrySeed(y * w);
-            TrySeed(y * w + w - 1);
-        }
-
-        while (qHead < qTail)
-        {
-            int cur = queue[qHead++];
-            int cx = cur % w;
-            int cy = cur / w;
-
-            if (cx > 0) TrySeed(cur - 1);
-            if (cx < w - 1) TrySeed(cur + 1);
-            if (cy > 0) TrySeed(cur - w);
-            if (cy < h - 1) TrySeed(cur + w);
-        }
-
-        // 2. Solidify white crystal/diamond/pearl interiors enclosed inside metal bezels/prongs
-        var snapshot = (float[])alpha.Clone();
-        Parallel.For(1, h - 1, y =>
-        {
-            int row = y * w;
-            for (int x = 1; x < w - 1; x++)
-            {
-                int idx = row + x;
-                float a = snapshot[idx];
-
-                // Case A: Small specular pinhole surrounded closely by dense foreground
-                if (a < 0.85f)
+                int row = y * w;
+                for (int x = 1; x < w - 1; x++)
                 {
-                    int highCount = 0;
-                    float sumHigh = 0f;
-                    for (int dy = -1; dy <= 1; dy++)
+                    int idx = row + x;
+                    float a = snapshot[idx];
+                    if (a < 0.85f)
                     {
-                        int nRow = (y + dy) * w;
-                        for (int dx = -1; dx <= 1; dx++)
+                        int highCount = 0;
+                        float sumHigh = 0f;
+                        for (int dy = -1; dy <= 1; dy++)
                         {
-                            if (dx == 0 && dy == 0) continue;
-                            float na = snapshot[nRow + x + dx];
-                            if (na >= 0.88f)
+                            int nRow = (y + dy) * w;
+                            for (int dx = -1; dx <= 1; dx++)
                             {
-                                highCount++;
-                                sumHigh += na;
+                                if (dx == 0 && dy == 0) continue;
+                                float na = snapshot[nRow + x + dx];
+                                if (na >= 0.88f)
+                                {
+                                    highCount++;
+                                    sumHigh += na;
+                                }
                             }
                         }
-                    }
 
-                    if (highCount >= 6)
-                    {
-                        int px = idx * 4;
-                        float dR = rgba[px] - bgR;
-                        float dG = rgba[px + 1] - bgG;
-                        float dB = rgba[px + 2] - bgB;
-                        if ((dR * dR + dG * dG + dB * dB) / 3f > 16f * 16f)
+                        if (highCount >= 6)
                         {
-                            alpha[idx] = sumHigh / highCount;
-                            continue;
+                            int px = idx * 4;
+                            float dR = rgba[px] - bgR;
+                            float dG = rgba[px + 1] - bgG;
+                            float dB = rgba[px + 2] - bgB;
+                            if ((dR * dR + dG * dG + dB * dB) / 3f > 16f * 16f)
+                            {
+                                alpha[idx] = sumHigh / highCount;
+                                continue;
+                            }
+                        }
+
+                        if (!exteriorBg[idx] && a >= 0.42f)
+                        {
+                            alpha[idx] = Math.Max(a, 0.96f);
                         }
                     }
-
-                    // Case B: Enclosed translucent stone/pearl NOT touching exterior background
-                    if (!exteriorBg[idx] && a >= 0.42f)
-                    {
-                        alpha[idx] = Math.Max(a, 0.96f);
-                    }
                 }
-            }
-        });
+            });
 
-        // 3. Tight 3x3 Guided Filter (radius=1, eps=0.0005) locks edge transitions cleanly to real RGB edges
-        var guide = new float[n];
-        Parallel.For(0, n, i =>
-        {
-            int px = i * 4;
-            guide[i] = (0.299f * rgba[px] + 0.587f * rgba[px + 1] + 0.114f * rgba[px + 2]) / 255f;
-        });
-
-        const int radius = 1;
-        const float eps = 0.0005f;
-
-        float[] meanI = BoxFilter(guide, w, h, radius);
-        float[] meanP = BoxFilter(alpha, w, h, radius);
-
-        var corrIIInput = new float[n];
-        var corrIpInput = new float[n];
-        Parallel.For(0, n, i =>
-        {
-            corrIIInput[i] = guide[i] * guide[i];
-            corrIpInput[i] = guide[i] * alpha[i];
-        });
-
-        float[] corrII = BoxFilter(corrIIInput, w, h, radius);
-        float[] corrIp = BoxFilter(corrIpInput, w, h, radius);
-
-        var coefA = new float[n];
-        var coefB = new float[n];
-        Parallel.For(0, n, i =>
-        {
-            float varI = Math.Max(0f, corrII[i] - meanI[i] * meanI[i]);
-            float covIp = corrIp[i] - meanI[i] * meanP[i];
-            float a = covIp / (varI + eps);
-            coefA[i] = a;
-            coefB[i] = meanP[i] - a * meanI[i];
-        });
-
-        float[] meanA = BoxFilter(coefA, w, h, radius);
-        float[] meanB = BoxFilter(coefB, w, h, radius);
-
-        // 4. Crisp transition tightening on boundary pixels: strips soft studio halo while keeping smooth antialiasing
-        Parallel.For(0, n, i =>
-        {
-            float raw = alpha[i];
-            float refined = raw;
-            if (raw > 0.03f && raw < 0.94f)
+            // Reuse snapshot as corrIIInput and meanA as corrIpInput before overwriting them with box filter outputs
+            const float inv255 = 1f / 255f;
+            Parallel.For(0, n, i =>
             {
-                float guided = Math.Clamp(meanA[i] * guide[i] + meanB[i], 0f, 1f);
-                refined = Math.Clamp(0.40f * raw + 0.60f * guided, 0f, 1f);
-            }
+                int px = i * 4;
+                float g = (0.299f * rgba[px] + 0.587f * rgba[px + 1] + 0.114f * rgba[px + 2]) * inv255;
+                guide[i] = g;
+                snapshot[i] = g * g;
+                meanA[i] = g * alpha[i];
+            });
 
-            // Crisp ramp eliminates 2px hazy background veil around chains & pearls
-            if (refined <= 0.055f)
+            const int radius = 1;
+            const float eps = 0.0005f;
+
+            BoxFilterInto(guide, meanI, temp, w, h, radius);
+            BoxFilterInto(alpha, meanP, temp, w, h, radius);
+            BoxFilterInto(snapshot, corrII, temp, w, h, radius);
+            BoxFilterInto(meanA, corrIp, temp, w, h, radius);
+
+            // Reuse snapshot as coefA and corrII as coefB
+            Parallel.For(0, n, i =>
             {
-                alpha[i] = 0f;
-            }
-            else if (refined >= 0.91f)
+                float mI = meanI[i];
+                float varI = Math.Max(0f, corrII[i] - mI * mI);
+                float covIp = corrIp[i] - mI * meanP[i];
+                float a = covIp / (varI + eps);
+                snapshot[i] = a;
+                corrII[i] = meanP[i] - a * mI;
+            });
+
+            BoxFilterInto(snapshot, meanA, temp, w, h, radius);
+            BoxFilterInto(corrII, meanB, temp, w, h, radius);
+
+            Parallel.For(0, n, i =>
             {
-                alpha[i] = 1f;
-            }
-            else
-            {
-                float t = (refined - 0.055f) / (0.91f - 0.055f);
-                // Mild S-curve preserves delicate anti-aliased edge while crisp-locking edges
-                alpha[i] = t * t * (3f - 2f * t);
-            }
-        });
-    }
-
-    /// <summary>
-    /// Removes tiny disconnected dust specks (<= 10px) while keeping all genuine beads,
-    /// hanging drops, and delicate earring pieces intact.
-    /// </summary>
-    private static void RemoveIsolatedDustSpecks(float[] alpha, int w, int h)
-    {
-        int n = w * h;
-        var visited = new bool[n];
-        var comp = new List<int>(64);
-        var q = new Queue<int>(64);
-
-        for (int i = 0; i < n; i++)
-        {
-            if (visited[i] || alpha[i] < 0.12f) continue;
-
-            comp.Clear();
-            q.Enqueue(i);
-            visited[i] = true;
-
-            while (q.Count > 0)
-            {
-                int cur = q.Dequeue();
-                comp.Add(cur);
-                int cx = cur % w;
-                int cy = cur / w;
-
-                if (cx > 0 && !visited[cur - 1] && alpha[cur - 1] >= 0.12f) { visited[cur - 1] = true; q.Enqueue(cur - 1); }
-                if (cx < w - 1 && !visited[cur + 1] && alpha[cur + 1] >= 0.12f) { visited[cur + 1] = true; q.Enqueue(cur + 1); }
-                if (cy > 0 && !visited[cur - w] && alpha[cur - w] >= 0.12f) { visited[cur - w] = true; q.Enqueue(cur - w); }
-                if (cy < h - 1 && !visited[cur + w] && alpha[cur + w] >= 0.12f) { visited[cur + w] = true; q.Enqueue(cur + w); }
-            }
-
-            if (comp.Count <= 10)
-            {
-                for (int k = 0; k < comp.Count; k++)
+                float raw = alpha[i];
+                float refined = raw;
+                if (raw > 0.03f && raw < 0.94f)
                 {
-                    alpha[comp[k]] = 0f;
+                    float guided = Math.Clamp(meanA[i] * guide[i] + meanB[i], 0f, 1f);
+                    refined = Math.Clamp(0.40f * raw + 0.60f * guided, 0f, 1f);
                 }
-            }
+
+                if (refined <= 0.055f)
+                {
+                    alpha[i] = 0f;
+                }
+                else if (refined >= 0.91f)
+                {
+                    alpha[i] = 1f;
+                }
+                else
+                {
+                    float t = (refined - 0.055f) / (0.91f - 0.055f);
+                    alpha[i] = t * t * (3f - 2f * t);
+                }
+            });
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(snapshot);
+            ArrayPool<float>.Shared.Return(guide);
+            ArrayPool<float>.Shared.Return(temp);
+            ArrayPool<float>.Shared.Return(meanI);
+            ArrayPool<float>.Shared.Return(meanP);
+            ArrayPool<float>.Shared.Return(corrII);
+            ArrayPool<float>.Shared.Return(corrIp);
+            ArrayPool<float>.Shared.Return(meanA);
+            ArrayPool<float>.Shared.Return(meanB);
         }
     }
 
-    private static float[] BoxFilter(float[] src, int w, int h, int radius)
+    private static void RemoveIsolatedDustSpecksRoi(float[] alpha, int w, int h, int[] q)
     {
-        var temp = new float[w * h];
-        var dst = new float[w * h];
+        int n = w * h;
+        bool[] visited = ArrayPool<bool>.Shared.Rent(n);
+        try
+        {
+            Array.Clear(visited, 0, n);
+            for (int i = 0; i < n; i++)
+            {
+                if (visited[i] || alpha[i] < 0.12f) continue;
 
+                int head = 0, tail = 0;
+                q[tail++] = i;
+                visited[i] = true;
+
+                while (head < tail)
+                {
+                    int cur = q[head++];
+                    int cx = cur % w;
+                    int cy = cur / w;
+
+                    if (cx > 0 && !visited[cur - 1] && alpha[cur - 1] >= 0.12f) { visited[cur - 1] = true; q[tail++] = cur - 1; }
+                    if (cx < w - 1 && !visited[cur + 1] && alpha[cur + 1] >= 0.12f) { visited[cur + 1] = true; q[tail++] = cur + 1; }
+                    if (cy > 0 && !visited[cur - w] && alpha[cur - w] >= 0.12f) { visited[cur - w] = true; q[tail++] = cur - w; }
+                    if (cy < h - 1 && !visited[cur + w] && alpha[cur + w] >= 0.12f) { visited[cur + w] = true; q[tail++] = cur + w; }
+                }
+
+                if (tail <= 10)
+                {
+                    for (int k = 0; k < tail; k++)
+                    {
+                        alpha[q[k]] = 0f;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<bool>.Shared.Return(visited);
+        }
+    }
+
+    private static void BoxFilterInto(float[] src, float[] dst, float[] temp, int w, int h, int radius)
+    {
         Parallel.For(0, h, y =>
         {
             int row = y * w;
@@ -935,132 +1070,120 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
                 dst[y * w + x] = sum / count;
             }
         });
-
-        return dst;
     }
 
-    /// <summary>
-    /// Strips dark/colored/white background rim halos via parallel alpha-matte color unmixing:
-    ///   F = clamp((I - (1 - alpha) * B_local) / alpha)
-    /// </summary>
-    private static void UnmixEdgeColorsParallel(
-        byte[] rgba,
-        float[] alpha,
-        byte[]? origInputAlpha,
-        int w,
-        int h)
+    private static void UnmixEdgeColorsRoi(
+        byte[] roiSrcRgba,
+        float[] roiAlpha,
+        byte[]? roiOrigAlpha,
+        int rw,
+        int rh,
+        byte[] fullDstRgba,
+        int fullW,
+        int roiLeft,
+        int roiTop)
     {
-        int total = w * h;
-        byte[] origRgb = new byte[total * 3];
-        Parallel.For(0, total, i =>
-        {
-            int px = i * 4;
-            int rgb = i * 3;
-            origRgb[rgb] = rgba[px];
-            origRgb[rgb + 1] = rgba[px + 1];
-            origRgb[rgb + 2] = rgba[px + 2];
-        });
+        EstimateBorderBackgroundColor(roiSrcRgba, rw, rh, out float globalBgR, out float globalBgG, out float globalBgB);
 
-        EstimateBorderBackgroundColor(rgba, w, h, out float globalBgR, out float globalBgG, out float globalBgB);
-
-        Parallel.For(0, h, y =>
+        Parallel.For(0, rh, ry =>
         {
-            int row = y * w;
-            for (int x = 0; x < w; x++)
+            int rRow = ry * rw;
+            int fRow = (roiTop + ry) * fullW + roiLeft;
+
+            for (int rx = 0; rx < rw; rx++)
             {
-                int i = row + x;
-                int px = i * 4;
-                float a = alpha[i];
-
-                if (origInputAlpha != null && origInputAlpha[i] < 255)
+                int ri = rRow + rx;
+                float a = roiAlpha[ri];
+                if (roiOrigAlpha != null && roiOrigAlpha[ri] < 255)
                 {
-                    a *= origInputAlpha[i] / 255f;
+                    a *= roiOrigAlpha[ri] / 255f;
                 }
 
                 byte outAlpha = (byte)Math.Clamp((int)MathF.Round(a * 255f), 0, 255);
-                if (outAlpha == 0)
+                if (outAlpha == 0) continue;
+
+                int rPx = ri * 4;
+                int fPx = (fRow + rx) * 4;
+
+                if (outAlpha >= 248)
                 {
-                    rgba[px] = 0;
-                    rgba[px + 1] = 0;
-                    rgba[px + 2] = 0;
-                    rgba[px + 3] = 0;
+                    fullDstRgba[fPx] = roiSrcRgba[rPx];
+                    fullDstRgba[fPx + 1] = roiSrcRgba[rPx + 1];
+                    fullDstRgba[fPx + 2] = roiSrcRgba[rPx + 2];
+                    fullDstRgba[fPx + 3] = outAlpha;
                     continue;
                 }
 
-                if (outAlpha < 248)
+                float sumFgW = 0f, sumFgR = 0f, sumFgG = 0f, sumFgB = 0f;
+                float sumBgW = 0f, sumBgR = 0f, sumBgG = 0f, sumBgB = 0f;
+
+                int yMin = Math.Max(0, ry - 4);
+                int yMax = Math.Min(rh - 1, ry + 4);
+                int xMin = Math.Max(0, rx - 4);
+                int xMax = Math.Min(rw - 1, rx + 4);
+
+                for (int ny = yMin; ny <= yMax; ny++)
                 {
-                    float sumFgW = 0f, sumFgR = 0f, sumFgG = 0f, sumFgB = 0f;
-                    float sumBgW = 0f, sumBgR = 0f, sumBgG = 0f, sumBgB = 0f;
-
-                    int yMin = Math.Max(0, y - 4);
-                    int yMax = Math.Min(h - 1, y + 4);
-                    int xMin = Math.Max(0, x - 4);
-                    int xMax = Math.Min(w - 1, x + 4);
-
-                    for (int ny = yMin; ny <= yMax; ny++)
+                    int dy = ny - ry;
+                    int nRow = ny * rw;
+                    for (int nx = xMin; nx <= xMax; nx++)
                     {
-                        int dy = ny - y;
-                        int nRow = ny * w;
-                        for (int nx = xMin; nx <= xMax; nx++)
+                        int nIdx = nRow + nx;
+                        float na = roiAlpha[nIdx];
+                        int dx = nx - rx;
+                        float distW = 1f / (1f + dx * dx + dy * dy);
+                        int nPx = nIdx * 4;
+
+                        if (na >= 0.92f)
                         {
-                            int nIdx = nRow + nx;
-                            float na = alpha[nIdx];
-                            int dx = nx - x;
-                            float distW = 1f / (1f + dx * dx + dy * dy);
-                            int nRgb = nIdx * 3;
-
-                            if (na >= 0.92f)
-                            {
-                                float wFg = na * distW;
-                                sumFgW += wFg;
-                                sumFgR += wFg * origRgb[nRgb];
-                                sumFgG += wFg * origRgb[nRgb + 1];
-                                sumFgB += wFg * origRgb[nRgb + 2];
-                            }
-                            else if (na <= 0.02f && (origInputAlpha == null || origInputAlpha[nIdx] > 200))
-                            {
-                                sumBgW += distW;
-                                sumBgR += distW * origRgb[nRgb];
-                                sumBgG += distW * origRgb[nRgb + 1];
-                                sumBgB += distW * origRgb[nRgb + 2];
-                            }
+                            float wFg = na * distW;
+                            sumFgW += wFg;
+                            sumFgR += wFg * roiSrcRgba[nPx];
+                            sumFgG += wFg * roiSrcRgba[nPx + 1];
+                            sumFgB += wFg * roiSrcRgba[nPx + 2];
                         }
-                    }
-
-                    int cRgb = i * 3;
-                    float obsR = origRgb[cRgb];
-                    float obsG = origRgb[cRgb + 1];
-                    float obsB = origRgb[cRgb + 2];
-
-                    float bR = sumBgW > 1e-4f ? sumBgR / sumBgW : globalBgR;
-                    float bG = sumBgW > 1e-4f ? sumBgG / sumBgW : globalBgG;
-                    float bB = sumBgW > 1e-4f ? sumBgB / sumBgW : globalBgB;
-
-                    float alphaSafe = Math.Max(a, 0.28f);
-                    float unmixR = Math.Clamp((obsR - (1f - a) * bR) / alphaSafe, 0f, 255f);
-                    float unmixG = Math.Clamp((obsG - (1f - a) * bG) / alphaSafe, 0f, 255f);
-                    float unmixB = Math.Clamp((obsB - (1f - a) * bB) / alphaSafe, 0f, 255f);
-
-                    if (sumFgW > 1e-5f)
-                    {
-                        float fR = sumFgR / sumFgW;
-                        float fG = sumFgG / sumFgW;
-                        float fB = sumFgB / sumFgW;
-
-                        float unmixWeight = Math.Clamp((a - 0.14f) / 0.56f, 0.18f, 0.85f);
-                        rgba[px] = (byte)Math.Clamp((int)MathF.Round(unmixR * unmixWeight + fR * (1f - unmixWeight)), 0, 255);
-                        rgba[px + 1] = (byte)Math.Clamp((int)MathF.Round(unmixG * unmixWeight + fG * (1f - unmixWeight)), 0, 255);
-                        rgba[px + 2] = (byte)Math.Clamp((int)MathF.Round(unmixB * unmixWeight + fB * (1f - unmixWeight)), 0, 255);
-                    }
-                    else
-                    {
-                        rgba[px] = (byte)MathF.Round(unmixR);
-                        rgba[px + 1] = (byte)MathF.Round(unmixG);
-                        rgba[px + 2] = (byte)MathF.Round(unmixB);
+                        else if (na <= 0.02f && (roiOrigAlpha == null || roiOrigAlpha[nIdx] > 200))
+                        {
+                            sumBgW += distW;
+                            sumBgR += distW * roiSrcRgba[nPx];
+                            sumBgG += distW * roiSrcRgba[nPx + 1];
+                            sumBgB += distW * roiSrcRgba[nPx + 2];
+                        }
                     }
                 }
 
-                rgba[px + 3] = outAlpha;
+                float obsR = roiSrcRgba[rPx];
+                float obsG = roiSrcRgba[rPx + 1];
+                float obsB = roiSrcRgba[rPx + 2];
+
+                float bR = sumBgW > 1e-4f ? sumBgR / sumBgW : globalBgR;
+                float bG = sumBgW > 1e-4f ? sumBgG / sumBgW : globalBgG;
+                float bB = sumBgW > 1e-4f ? sumBgB / sumBgW : globalBgB;
+
+                float alphaSafe = Math.Max(a, 0.28f);
+                float unmixR = Math.Clamp((obsR - (1f - a) * bR) / alphaSafe, 0f, 255f);
+                float unmixG = Math.Clamp((obsG - (1f - a) * bG) / alphaSafe, 0f, 255f);
+                float unmixB = Math.Clamp((obsB - (1f - a) * bB) / alphaSafe, 0f, 255f);
+
+                if (sumFgW > 1e-5f)
+                {
+                    float fR = sumFgR / sumFgW;
+                    float fG = sumFgG / sumFgW;
+                    float fB = sumFgB / sumFgW;
+
+                    float unmixWeight = Math.Clamp((a - 0.14f) / 0.56f, 0.18f, 0.85f);
+                    fullDstRgba[fPx] = (byte)Math.Clamp((int)MathF.Round(unmixR * unmixWeight + fR * (1f - unmixWeight)), 0, 255);
+                    fullDstRgba[fPx + 1] = (byte)Math.Clamp((int)MathF.Round(unmixG * unmixWeight + fG * (1f - unmixWeight)), 0, 255);
+                    fullDstRgba[fPx + 2] = (byte)Math.Clamp((int)MathF.Round(unmixB * unmixWeight + fB * (1f - unmixWeight)), 0, 255);
+                }
+                else
+                {
+                    fullDstRgba[fPx] = (byte)MathF.Round(unmixR);
+                    fullDstRgba[fPx + 1] = (byte)MathF.Round(unmixG);
+                    fullDstRgba[fPx + 2] = (byte)MathF.Round(unmixB);
+                }
+
+                fullDstRgba[fPx + 3] = outAlpha;
             }
         });
     }
@@ -1127,12 +1250,26 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         using var codec = SKCodec.Create(data)
             ?? throw new InvalidDataException("Uploaded file could not be decoded as a valid image.");
 
-        var info = new SKImageInfo(
-            codec.Info.Width,
-            codec.Info.Height,
-            SKColorType.Rgba8888,
-            SKAlphaType.Unpremul);
+        int srcW = codec.Info.Width;
+        int srcH = codec.Info.Height;
+        int maxSrc = Math.Max(srcW, srcH);
 
+        int decW = srcW;
+        int decH = srcH;
+        if (maxSrc > MaxWorkingDim)
+        {
+            float desiredScale = (float)MaxWorkingDim / maxSrc;
+            var scaledSize = codec.GetScaledDimensions(desiredScale);
+            if (Math.Max(scaledSize.Width, scaledSize.Height) >= MaxWorkingDim &&
+                scaledSize.Width <= srcW &&
+                scaledSize.Height <= srcH)
+            {
+                decW = scaledSize.Width;
+                decH = scaledSize.Height;
+            }
+        }
+
+        var info = new SKImageInfo(decW, decH, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         var bitmap = new SKBitmap(info);
         var result = codec.GetPixels(info, bitmap.GetPixels());
         if (result != SKCodecResult.Success && result != SKCodecResult.IncompleteInput)
@@ -1141,7 +1278,25 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
             throw new InvalidDataException($"Failed to decode image pixels ({result}).");
         }
 
-        return ApplyExifOrientation(bitmap, codec.EncodedOrigin);
+        var oriented = ApplyExifOrientation(bitmap, codec.EncodedOrigin);
+        int maxOriented = Math.Max(oriented.Width, oriented.Height);
+        if (maxOriented <= MaxWorkingDim)
+        {
+            return oriented;
+        }
+
+        double ratio = (double)MaxWorkingDim / maxOriented;
+        int targetW = Math.Max(1, (int)Math.Round(oriented.Width * ratio));
+        int targetH = Math.Max(1, (int)Math.Round(oriented.Height * ratio));
+        var resized = oriented.Resize(
+            new SKImageInfo(targetW, targetH, SKColorType.Rgba8888, SKAlphaType.Unpremul),
+            new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        if (resized != null)
+        {
+            oriented.Dispose();
+            return resized;
+        }
+        return oriented;
     }
 
     private static SKBitmap ApplyExifOrientation(SKBitmap bitmap, SKEncodedOrigin origin)

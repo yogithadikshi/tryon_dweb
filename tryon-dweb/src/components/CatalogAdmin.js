@@ -1991,7 +1991,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                       </span>
                     ) : (
                       <img
-                        src={resolveImageUrl(img.imagePath)}
+                        src={resolveImageUrl(img.imagePath, img.imageId)}
                         alt={`${imageManagerProduct.productName} - ${viewTag}`}
                         onError={() =>
                           setBrokenImageIds((prev) => ({ ...prev, [img.imageId]: true }))
@@ -3160,7 +3160,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                                 </span>
                               ) : (
                                 <img
-                                  src={resolveImageUrl(img.imagePath)}
+                                  src={resolveImageUrl(img.imagePath, img.imageId)}
                                   alt={productForm.productName || 'Product'}
                                   onError={() =>
                                     setBrokenImageIds((prev) => ({

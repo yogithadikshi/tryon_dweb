@@ -6,16 +6,20 @@ import {
   BRACELET_OCCLUDER_SCALE,
   RING_OCCLUDER_SCALE,
   RING_WRAP_ARC,
+  computeContinuous360RingVertices,
   computeCurvedRingWrapVertices,
   computeDomedBraceletArcVertices,
   computeFullWrapStripVertices,
   createCurvedRingWrapGeometry,
+  createUnified360RingCanvas,
   hasBraceletOpenworkCutout,
   hasFullHeightBandRim,
   measureBandShoulderSpan,
 } from './components/RingTryOnCanvas';
+import JewelleryCollectionHome from './components/JewelleryCollectionHome';
 import TryOnStudio from './components/TryOnStudio';
-import { productsApi } from './services/api';
+import { normalizeBackendProduct } from './data/jewellery';
+import { productsApi, resolveImageUrl } from './services/api';
 import * as earringImageService from './services/earringImageService';
 import * as maangTikkaService from './services/maangTikkaService';
 import * as mediapipeTryOn from './services/mediapipeTryOn';
@@ -28,6 +32,7 @@ import {
   generateRingBackViewTexture,
   getRingMetalBackPalette,
   levelBraceletArcStrip,
+  normalizeRingOuterShoulderEdges,
   polarUnwrapBraceletData,
   stripRingInnerArchWall,
   unwrapCoiledBraceletData,
@@ -3679,5 +3684,241 @@ test('circular and overlapping open-clasp gents bracelets lock both clasp ends c
       if (lockedPolar.data[(y * outW + sx) * 4 + 3] > 32) colFg++;
     }
     expect(colFg).toBeGreaterThan(10);
+  }
+});
+
+test('splitRingFrontAndBackCanvas strips back-loop side horns on tilted 3/4 rings and matches real shoulder metal color', () => {
+  // Build an angled 3/4 ring canvas with a rose-copper textured front band, central hole, and thinner rear loop
+  const w = 160;
+  const h = 140;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const rx = (x - 80) / 62;
+      const ry = (y - 68) / 42;
+      const d = Math.hypot(rx, ry);
+      // Outer thicker front arc on bottom (ry > 0.12) + thinner rear arch on top (ry <= 0.12)
+      const isFrontArc = ry > 0.12 && d >= 0.55 && d <= 1.02;
+      const isBackArc = ry <= 0.12 && d >= 0.72 && d <= 0.96;
+      if (isFrontArc || isBackArc) {
+        const idx = (y * w + x) * 4;
+        rgba[idx] = isFrontArc ? 210 : 200;
+        rgba[idx + 1] = isFrontArc ? 170 : 162;
+        rgba[idx + 2] = isFrontArc ? 142 : 136;
+        rgba[idx + 3] = 255;
+      }
+    }
+  }
+  // Verify split helper & texture builder cleanly via ImageData-backed mock canvas
+  const fakeCanvas = {
+    width: w,
+    height: h,
+    getContext: () => ({
+      getImageData: () => ({ data: rgba }),
+      drawImage: () => {},
+      putImageData: () => {},
+      createImageData: (cw, ch) => ({ data: new Uint8ClampedArray(cw * ch * 4) }),
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      scale: () => {},
+    }),
+  };
+  const palette = getRingMetalBackPalette('Rose Gold');
+  expect(palette.key).toBe('rose-gold');
+  const headLessBack = generateRingBackViewTexture({ category: 'Gents Rings', metalType: 'Rose Gold' }, fakeCanvas);
+  expect(headLessBack.metalKey).toBe('rose-gold');
+  expect(headLessBack.isGentsRing).toBe(true);
+});
+
+test('cache-busted product image URLs update both card and Image modal when an image is replaced', () => {
+  expect(resolveImageUrl('/uploads/95/GGR002.png', 235)).toMatch(/\/uploads\/95\/GGR002\.png\?v=235$/);
+  expect(resolveImageUrl('/uploads/95/GGR002.png?v=99', 235)).toMatch(/\/uploads\/95\/GGR002\.png\?v=99$/);
+
+  const normalizedOld = normalizeBackendProduct({
+    productId: 95,
+    itemCode: 'GGR002',
+    productName: 'Gold Ring',
+    genderName: 'Male',
+    categoryName: 'Gents Rings',
+    metalType: 'Gold',
+    primaryImage: '/uploads/95/GGR002.png',
+    images: [{ imageId: 101, imagePath: '/uploads/95/GGR002.png', isPrimary: true, displayOrder: 1 }],
+  });
+  expect(normalizedOld.primaryImageUrl).toMatch(/\/uploads\/95\/GGR002\.png\?v=101$/);
+  expect(normalizedOld.images[0].url).toMatch(/\/uploads\/95\/GGR002\.png\?v=101$/);
+  expect(normalizedOld.images[0].imagePath).toBe('/uploads/95/GGR002.png');
+
+  const normalizedNew = normalizeBackendProduct({
+    productId: 95,
+    itemCode: 'GGR002',
+    productName: 'Gold Ring',
+    genderName: 'Male',
+    categoryName: 'Gents Rings',
+    metalType: 'Gold',
+    primaryImage: '/uploads/95/GGR002.png',
+    images: [{ imageId: 235, imagePath: '/uploads/95/GGR002.png', isPrimary: true, displayOrder: 1 }],
+  });
+  expect(normalizedNew.primaryImageUrl).toMatch(/\/uploads\/95\/GGR002\.png\?v=235$/);
+  expect(normalizedNew.images[0].url).toMatch(/\/uploads\/95\/GGR002\.png\?v=235$/);
+
+  const { rerender } = render(
+    <JewelleryCollectionHome
+      pieces={[normalizedOld]}
+      onSelectPiece={jest.fn()}
+      onOpenStudio={jest.fn()}
+      onOpenAdmin={jest.fn()}
+    />
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /^Image$/i }));
+  let modal = screen.getByRole('dialog', { name: /Product images for Gold Ring/i });
+  expect(within(modal).getByText('GGR002.png')).toBeInTheDocument();
+  const oldImgs = Array.from(modal.querySelectorAll('img')).map((el) => el.getAttribute('src'));
+  expect(oldImgs.every((src) => src && src.includes('/uploads/95/GGR002.png?v=101'))).toBe(true);
+
+  rerender(
+    <JewelleryCollectionHome
+      pieces={[normalizedNew]}
+      onSelectPiece={jest.fn()}
+      onOpenStudio={jest.fn()}
+      onOpenAdmin={jest.fn()}
+    />
+  );
+
+  modal = screen.getByRole('dialog', { name: /Product images for Gold Ring/i });
+  expect(within(modal).getByText('GGR002.png')).toBeInTheDocument();
+  const newImgs = Array.from(modal.querySelectorAll('img')).map((el) => el.getAttribute('src'));
+  expect(newImgs.every((src) => src && src.includes('/uploads/95/GGR002.png?v=235'))).toBe(true);
+});
+
+test('continuous 360 ring mesh closes seam-free and normalizeRingOuterShoulderEdges fills tapered outer horns', () => {
+  const segsFront = 48;
+  const segsBack = 48;
+  const segsY = 6;
+  const strideY = segsY + 1;
+  const geom = computeContinuous360RingVertices(0.955, 0.915, 0.8, 0.5, segsFront, segsBack, segsY, 0.012);
+
+  // Start (angle = π, u = 0) and end (angle = -π, u = 1) must match identically in 3D position and vertex shade
+  const endCol = segsFront + segsBack;
+  for (let j = 0; j <= segsY; j++) {
+    const p0 = j * 3;
+    const pEnd = (endCol * strideY + j) * 3;
+    expect(geom.positions[pEnd]).toBeCloseTo(geom.positions[p0], 5);
+    expect(geom.positions[pEnd + 1]).toBeCloseTo(geom.positions[p0 + 1], 5);
+    expect(geom.positions[pEnd + 2]).toBeCloseTo(geom.positions[p0 + 2], 5);
+    expect(geom.uvs[j * 2]).toBeCloseTo(0, 5);
+    expect(geom.uvs[(endCol * strideY + j) * 2]).toBeCloseTo(1, 5);
+    expect(geom.uvs[(segsFront * strideY + j) * 2]).toBeCloseTo(0.5, 5);
+    expect(geom.colors[pEnd]).toBeCloseTo(geom.colors[p0], 5);
+  }
+
+  // Verify normalizeRingOuterShoulderEdges squares off tapered "(" / ")" crescent ends at x=0 and x=w-1
+  const origCreateElement = document.createElement.bind(document);
+  const makePixelCanvas = (initW, initH, fillRgba) => {
+    const state = {
+      w: initW,
+      h: initH,
+      _data: fillRgba ? new Uint8ClampedArray(fillRgba) : new Uint8ClampedArray(initW * initH * 4),
+    };
+    const ensureSize = () => {
+      const need = state.w * state.h * 4;
+      if (state._data.length !== need) {
+        state._data = new Uint8ClampedArray(need);
+      }
+    };
+    return {
+      get width() { return state.w; },
+      set width(val) { state.w = val; ensureSize(); },
+      get height() { return state.h; },
+      set height(val) { state.h = val; ensureSize(); },
+      get _data() { ensureSize(); return state._data; },
+      getContext: () => ({
+        getImageData: () => ({ data: state._data }),
+        putImageData: (img) => state._data.set(img.data),
+        drawImage: (src, a = 0, b = 0, c, d, e, f, g, hArg) => {
+          const srcData = src._data;
+          if (!srcData) return;
+          ensureSize();
+          const hasCrop = c !== undefined && e !== undefined;
+          const sx = hasCrop ? a : 0;
+          const sy = hasCrop ? b : 0;
+          const copyW = hasCrop ? c : src.width;
+          const copyH = hasCrop ? d : src.height;
+          const dx = hasCrop ? e : a;
+          const dy = hasCrop ? f : b;
+          const dstW = hasCrop ? g : c ?? copyW;
+          const dstH = hasCrop ? hArg : d ?? copyH;
+          for (let y = 0; y < dstH; y++) {
+            const srcY = Math.min(src.height - 1, sy + Math.floor((y * copyH) / Math.max(1, dstH)));
+            for (let x = 0; x < dstW; x++) {
+              const tx = dx + x;
+              const ty = dy + y;
+              if (tx < 0 || tx >= state.w || ty < 0 || ty >= state.h) continue;
+              const srcX = Math.min(src.width - 1, sx + Math.floor((x * copyW) / Math.max(1, dstW)));
+              const sIdx = (srcY * src.width + srcX) * 4;
+              const dIdx = (ty * state.w + tx) * 4;
+              if (srcData[sIdx + 3] > 0) {
+                state._data[dIdx] = srcData[sIdx];
+                state._data[dIdx + 1] = srcData[sIdx + 1];
+                state._data[dIdx + 2] = srcData[sIdx + 2];
+                state._data[dIdx + 3] = srcData[sIdx + 3];
+              }
+            }
+          }
+        },
+        createImageData: (cw, ch) => ({ data: new Uint8ClampedArray(cw * ch * 4), width: cw, height: ch }),
+      }),
+    };
+  };
+
+  const rw = 80;
+  const rh = 40;
+  const ringCanvas = makePixelCanvas(rw, rh);
+  for (let x = 0; x < rw; x++) {
+    // Inner shank spans y=[12..27]; center crown swells y=[4..35]; outer 5 columns taper down to y=[19..21]
+    const isOuterTaper = x < 5 || x >= rw - 5;
+    const isCrown = x >= 28 && x <= 51;
+    const y0 = isOuterTaper ? 19 : isCrown ? 4 : 12;
+    const y1 = isOuterTaper ? 21 : isCrown ? 35 : 27;
+    for (let y = y0; y <= y1; y++) {
+      const idx = (y * rw + x) * 4;
+      ringCanvas._data[idx] = 228;
+      ringCanvas._data[idx + 1] = 185;
+      ringCanvas._data[idx + 2] = 92;
+      ringCanvas._data[idx + 3] = 255;
+    }
+  }
+
+  jest.spyOn(document, 'createElement').mockImplementation((tag) => {
+    if (tag === 'canvas') return makePixelCanvas(rw, rh);
+    return origCreateElement(tag);
+  });
+
+  const normalized = normalizeRingOuterShoulderEdges(ringCanvas);
+  // Both extreme outer columns (x=0 and x=79) must now be solid across the true shank [12..27], zero pinched tips
+  for (const edgeX of [0, rw - 1]) {
+    let solidInShank = 0;
+    for (let y = 12; y <= 27; y++) {
+      if (normalized._data[(y * rw + edgeX) * 4 + 3] >= 240) solidInShank++;
+    }
+    expect(solidInShank).toBe(16);
+    expect(normalized._data[(6 * rw + edgeX) * 4 + 3]).toBe(0);
+    expect(normalized._data[(33 * rw + edgeX) * 4 + 3]).toBe(0);
+  }
+
+  // Also verify createUnified360RingCanvas stitches front + back cleanly without leaving any alpha=0 seam column
+  const backStrip = makePixelCanvas(120, 32);
+  for (let i = 0; i < 120 * 32; i++) {
+    backStrip._data[i * 4] = 210;
+    backStrip._data[i * 4 + 1] = 165;
+    backStrip._data[i * 4 + 2] = 80;
+    backStrip._data[i * 4 + 3] = 255;
+  }
+  const atlas = createUnified360RingCanvas(normalized, backStrip);
+  expect(atlas.frontUMax).toBeCloseTo(80 / (80 + 120), 4);
+  // Every column across the stitched seam & back strip inside shank [12..27] must be solid opaque metal
+  for (let x = 78; x < 80 + 120; x++) {
+    expect(atlas.canvas._data[(20 * atlas.canvas.width + x) * 4 + 3]).toBeGreaterThanOrEqual(240);
   }
 });

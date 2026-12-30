@@ -1,13 +1,24 @@
 export const API_BASE_URL =
   process.env.REACT_APP_API_URL || 'http://localhost:5143';
 
-export function resolveImageUrl(imagePath) {
+export function resolveImageUrl(imagePath, cacheBustKey = null) {
   if (!imagePath) return null;
-  if (/^(https?:|data:|blob:)/i.test(imagePath)) {
+  if (/^(data:|blob:)/i.test(imagePath)) {
     return imagePath;
   }
-  const normalized = imagePath.startsWith('/') ? imagePath : `/${imagePath}`;
-  return `${API_BASE_URL}${normalized}`;
+  const baseUrl = /^https?:/i.test(imagePath)
+    ? imagePath
+    : `${API_BASE_URL}${imagePath.startsWith('/') ? imagePath : `/${imagePath}`}`;
+  if (
+    cacheBustKey === null ||
+    cacheBustKey === undefined ||
+    cacheBustKey === '' ||
+    /[?&]v=/.test(baseUrl)
+  ) {
+    return baseUrl;
+  }
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  return `${baseUrl}${sep}v=${encodeURIComponent(String(cacheBustKey))}`;
 }
 
 async function request(path, options = {}) {

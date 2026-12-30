@@ -175,21 +175,34 @@ export default function JewelleryCollectionHome({
     });
   }, [stopAutoScroll, scrollInstantY, onOpeningShowcaseDismissed]);
 
+  const activeDetailPiece = useMemo(() => {
+    if (!detailPiece) return null;
+    return (
+      pieces.find(
+        (p) =>
+          (detailPiece.productId && p.productId === detailPiece.productId) ||
+          p.id === detailPiece.id
+      ) || detailPiece
+    );
+  }, [pieces, detailPiece]);
+
   const detailImages = useMemo(() => {
-    if (!detailPiece) return [];
-    const list = Array.isArray(detailPiece.images) ? detailPiece.images : [];
+    if (!activeDetailPiece) return [];
+    const list = Array.isArray(activeDetailPiece.images)
+      ? activeDetailPiece.images
+      : [];
     if (list.length > 0) return list;
-    if (detailPiece.primaryImageUrl) {
+    if (activeDetailPiece.primaryImageUrl) {
       return [
         {
           imageId: 'primary',
-          imagePath: detailPiece.primaryImageUrl,
+          imagePath: activeDetailPiece.primaryImageUrl,
           isPrimary: true,
         },
       ];
     }
     return [];
-  }, [detailPiece]);
+  }, [activeDetailPiece]);
 
   const openPieceDetails = (piece) => {
     const imgs = Array.isArray(piece?.images) ? piece.images : [];
@@ -572,13 +585,19 @@ export default function JewelleryCollectionHome({
               <div className="md:col-span-6 rounded-xl bg-[#050F21] border border-white/10 p-4 flex flex-col items-center justify-center min-h-[240px]">
                 {detailImages[activeImageIdx] ? (
                   <img
-                    src={resolveImageUrl(detailImages[activeImageIdx].imagePath)}
-                    alt={`${detailPiece.name} preview`}
+                    src={
+                      detailImages[activeImageIdx].url ||
+                      resolveImageUrl(
+                        detailImages[activeImageIdx].imagePath,
+                        detailImages[activeImageIdx].imageId
+                      )
+                    }
+                    alt={`${activeDetailPiece.name} preview`}
                     style={{ filter: 'brightness(1.12) contrast(1.08) saturate(1.10)' }}
                     className="w-full max-h-[250px] object-contain"
                   />
                 ) : (
-                  <JewelleryVisual piece={detailPiece} className="w-40 h-40" />
+                  <JewelleryVisual piece={activeDetailPiece} className="w-40 h-40" />
                 )}
               </div>
 
@@ -610,8 +629,11 @@ export default function JewelleryCollectionHome({
                             }`}
                           >
                             <img
-                              src={resolveImageUrl(img.imagePath)}
-                              alt={`${detailPiece.name} #${idx + 1}`}
+                              src={
+                                img.url ||
+                                resolveImageUrl(img.imagePath, img.imageId)
+                              }
+                              alt={`${activeDetailPiece.name} #${idx + 1}`}
                               className="w-12 h-12 rounded-lg bg-[#050F21] object-contain p-1 shrink-0"
                             />
                             <div className="min-w-0 flex-1">
