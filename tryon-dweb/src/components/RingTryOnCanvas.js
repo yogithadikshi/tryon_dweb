@@ -1212,7 +1212,7 @@ function buildPolarBraceletMeshes(
   strip,
   metalMat,
   disposables,
-  { preservePhotoColor = true } = {}
+  { preservePhotoColor = true, isGents = false } = {}
 ) {
   targetGroup.clear();
 
@@ -1227,13 +1227,24 @@ function buildPolarBraceletMeshes(
   stripTex.needsUpdate = true;
   disposables.push(stripTex);
 
-  // Use true 3D oval circumference so link aspect matches the studio photo without vertical squishing
-  const meanCirc = Math.PI * (1.055 + 0.970);
-  const bandH = Math.min(1.05, Math.max(0.28, meanCirc / Math.max(2.6, strip.aspect)));
+  // Use true 3D oval circumference so link & sphere proportions stay 1:1 with the studio photo;
+  // slim non-gents chains/beads hug wrist tightly with zero dark inner-liner halo peeking out.
+  const outerRx = isGents ? 1.055 : 1.028;
+  const outerRz = isGents ? 0.970 : 0.946;
+  const innerRx = isGents ? 1.005 : 0.996;
+  const innerRz = isGents ? 0.922 : 0.916;
+  const meanCirc = Math.PI * (outerRx + outerRz);
+  const minBandH = isGents ? 0.28 : 0.19;
+  const bandH = Math.min(1.05, Math.max(minBandH, meanCirc / Math.max(2.6, strip.aspect)));
   let outerMat = null;
 
   // Inner metallic thickness liner tucked strictly inside outer shell — zero front pixel ghosting
-  const innerWrap = computeFullWrapStripVertices(1.005, 0.922, bandH * 0.88, 72);
+  const innerWrap = computeFullWrapStripVertices(
+    innerRx,
+    innerRz,
+    bandH * (isGents ? 0.88 : 0.72),
+    72
+  );
   const innerGeo = new THREE.BufferGeometry();
   innerGeo.setAttribute('position', new THREE.Float32BufferAttribute(innerWrap.positions, 3));
   innerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(innerWrap.uvs, 2));
@@ -1241,12 +1252,12 @@ function buildPolarBraceletMeshes(
   innerGeo.setIndex(innerWrap.indices);
   innerGeo.computeVertexNormals();
   const innerMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#8f8478'),
+    color: new THREE.Color(isGents ? '#8f8478' : '#cfc2b0'),
     map: stripTex,
     vertexColors: true,
     toneMapped: false,
     transparent: true,
-    alphaTest: 0.56,
+    alphaTest: isGents ? 0.56 : 0.78,
     side: THREE.DoubleSide,
     depthTest: true,
     depthWrite: true,
@@ -1257,7 +1268,7 @@ function buildPolarBraceletMeshes(
   targetGroup.add(innerMesh);
 
   // Single razor-sharp outer shell preserving 100% of fine links, pavé diamonds, and dark crevices
-  const outerWrap = computeFullWrapStripVertices(1.055, 0.970, bandH, 72);
+  const outerWrap = computeFullWrapStripVertices(outerRx, outerRz, bandH, 72);
   const outerGeo = new THREE.BufferGeometry();
   outerGeo.setAttribute('position', new THREE.Float32BufferAttribute(outerWrap.positions, 3));
   outerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(outerWrap.uvs, 2));
@@ -1271,7 +1282,7 @@ function buildPolarBraceletMeshes(
       vertexColors: true,
       toneMapped: false,
       transparent: true,
-      alphaTest: 0.12,
+      alphaTest: isGents ? 0.12 : 0.04,
       side: THREE.DoubleSide,
       depthTest: true,
       depthWrite: true,
@@ -2201,7 +2212,7 @@ export default function RingTryOnCanvas({
         st.currentViewRotY = isBracelet
           ? st.currentViewRotY + (targetFlipRad - st.currentViewRotY) * 0.22
           : targetFlipRad;
-        st.ringGroup.rotation.y = st.currentViewRotY + (st.womensBraceletFlipY || 0);
+        st.ringGroup.rotation.y = st.currentViewRotY;
 
         // Match scene brightness gently while preserving the exact metal color from the uploaded image
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
@@ -2349,12 +2360,10 @@ export default function RingTryOnCanvas({
         st.productBackMat = null;
         st.gemShadowMesh.visible = false;
 
-        const isWomensBraceletItem = /\b(women|ladies|female|girl|bride|bridal)/i.test(
-          `${piece?.audience || ''} ${piece?.category || ''} ${piece?.genderName || ''} ${piece?.categoryName || ''} ${piece?.gender || ''}`
-        );
-        st.womensBraceletFlipY = isWomensBraceletItem ? Math.PI : 0;
-
         if (braceletAsset?.mode === 'polar360' && braceletAsset.strip?.canvas) {
+          const isGentsBracelet = /\bgents?\b|\bmen'?s?\b|\bmale\b/i.test(
+            `${piece?.category || ''} ${piece?.audience || ''} ${piece?.gender || ''} ${piece?.name || ''}`
+          );
           st.preserveOriginalPhotoColor = true;
           st.hemiLight?.groundColor?.setHex?.(0xbab6b0);
           const polarRes = buildPolarBraceletMeshes(
@@ -2362,7 +2371,7 @@ export default function RingTryOnCanvas({
             braceletAsset.strip,
             st.metalMat,
             ringDisposablesRef.current,
-            { preservePhotoColor: true }
+            { preservePhotoColor: true, isGents: isGentsBracelet }
           );
           st.productRingMat = polarRes?.frontMat || null;
           if (st.bandShadowMesh && polarRes?.bandH) {

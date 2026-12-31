@@ -767,68 +767,227 @@ export function unwrapAndMapChainToU(
  * - Tapers upper clasp tips so they wrap softly around the back of the neck
  * - Renders a subtle skin contact shadow underneath for realistic physical grounding
  */
-function straightenNecklaceCanvas(srcCanvas) {
-  const w = srcCanvas.width;
-  const h = srcCanvas.height;
-  const ctx = srcCanvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx || w < 16 || h < 16) return srcCanvas;
+/**
+ * Detects tilt and open-collar geometry (left/right strap tips & focal bottom pendant)
+ * for ANY open necklace shape (U/V, tilted studio flat-lays like GNE002/RNE001, crescent)
+ * using 180-bin polar angular scanning around the interior loop center.
+ * Returns `{ rotRad, isOpenCollar }` where `rotRad` aligns the main centerpiece straight
+ * vertical down (0 deg) and levels the collar opening upward (-90 deg).
+ */
+export function detectOpenCollarRotation(data, w, h, minX, maxX, minY, maxY, fgCx, fgCy) {
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+  if (bw < 16 || bh < 16) return { rotRad: 0, isOpenCollar: false };
 
-  const { data } = ctx.getImageData(0, 0, w, h);
-  let leftSumX = 0;
-  let leftSumY = 0;
-  let leftCnt = 0;
-  let rightSumX = 0;
-  let rightSumY = 0;
-  let rightCnt = 0;
+  const loopCx = (minX + maxX) * 0.5 * 0.65 + fgCx * 0.35;
+  const loopCy = (minY + maxY) * 0.5 * 0.65 + fgCy * 0.35;
+  const minR = Math.min(bw, bh) * 0.14;
 
-  const midX = w * 0.5;
-  const topLimit = Math.floor(h * 0.65);
-  for (let y = 0; y < topLimit; y++) {
+  const angleBins = 180;
+  const binCount = new Int32Array(angleBins);
+  const binSumX = new Float64Array(angleBins);
+  const binSumY = new Float64Array(angleBins);
+  const binMinR = new Float32Array(angleBins).fill(1e6);
+  const binMaxR = new Float32Array(angleBins);
+  let globalMaxR = 0;
+
+  for (let y = minY; y <= maxY; y += 2) {
     const rowOff = y * w * 4;
-    for (let x = 0; x < w; x++) {
-      if (data[rowOff + x * 4 + 3] > 28) {
-        if (x < midX * 0.9) {
-          leftSumX += x;
-          leftSumY += y;
-          leftCnt++;
-        } else if (x > midX * 1.1) {
-          rightSumX += x;
-          rightSumY += y;
-          rightCnt++;
-        }
+    const dy = y - loopCy;
+    for (let x = minX; x <= maxX; x += 2) {
+      if (data[rowOff + x * 4 + 3] <= 22) continue;
+      const dx = x - loopCx;
+      const r = Math.hypot(dx, dy);
+      if (r < minR) continue;
+      const ang = Math.atan2(dy, dx);
+      let b = Math.floor(((ang + Math.PI) / (Math.PI * 2)) * angleBins);
+      if (b < 0) b = 0;
+      if (b >= angleBins) b = angleBins - 1;
+      binCount[b]++;
+      binSumX[b] += x;
+      binSumY[b] += y;
+      if (r < binMinR[b]) binMinR[b] = r;
+      if (r > binMaxR[b]) binMaxR[b] = r;
+      if (r > globalMaxR) globalMaxR = r;
+    }
+  }
+
+  // Smooth tiny 1-bin specks so loose glint pixels don't split the real open collar gap
+  const occupied = new Uint8Array(angleBins);
+  for (let b = 0; b < angleBins; b++) {
+    occupied[b] = binCount[b] > 0 ? 1 : 0;
+  }
+  for (let b = 0; b < angleBins; b++) {
+    const prev = occupied[(b - 1 + angleBins) % angleBins];
+    const next = occupied[(b + 1) % angleBins];
+    if (occupied[b] && binCount[b] <= 1 && !prev && !next) {
+      occupied[b] = 0;
+    }
+  }
+
+  // Find longest contiguous angular empty sector (collar neck opening)
+  let bestGapStart = -1;
+  let bestGapLen = 0;
+  for (let b = 0; b < angleBins; b++) {
+    if (!occupied[b] && occupied[(b - 1 + angleBins) % angleBins]) {
+      let run = 0;
+      while (run < angleBins && !occupied[(b + run) % angleBins]) {
+        run++;
+      }
+      if (run > bestGapLen) {
+        bestGapLen = run;
+        bestGapStart = b;
       }
     }
   }
 
-  if (leftCnt < 12 || rightCnt < 12) return srcCanvas;
-  const lx = leftSumX / leftCnt;
-  const ly = leftSumY / leftCnt;
-  const rx = rightSumX / rightCnt;
-  const ry = rightSumY / rightCnt;
-  const dx = rx - lx;
-  const dy = ry - ly;
-  if (dx < w * 0.18 || Math.abs(dy) < h * 0.03) return srcCanvas;
+  if (bestGapStart === -1 || bestGapLen < 16) {
+    return { rotRad: 0, isOpenCollar: false };
+  }
 
-  const angle = Math.max(-0.6, Math.min(0.6, -Math.atan2(dy, dx)));
-  if (Math.abs(angle) < 0.03) return srcCanvas;
+  const gapEnd = (bestGapStart + bestGapLen - 1) % angleBins;
+  const gapMidBin = (bestGapStart + (bestGapLen - 1) * 0.5) % angleBins;
+  const wrapDeg = (d) => (((d + 180) % 360) + 360) % 360 - 180;
+  const gapMidDeg = ((gapMidBin + 0.5) / angleBins) * 360 - 180;
+  // Open collar should point within ±82 deg of straight UP (-90 deg)
+  const gapTiltDeg = wrapDeg(-90 - gapMidDeg);
+  if (Math.abs(gapTiltDeg) > 82) {
+    return { rotRad: 0, isOpenCollar: false };
+  }
 
-  const out = document.createElement('canvas');
-  out.width = w;
-  out.height = h;
-  const octx = out.getContext('2d', { willReadFrequently: true });
-  if (!octx) return srcCanvas;
+  // Collect collar tips adjacent to both edges of the open gap
+  const sampleTip = (startBin, step) => {
+    let sx = 0;
+    let sy = 0;
+    let wSum = 0;
+    let found = 0;
+    for (let k = 1; k <= 12 && found < 5; k++) {
+      const idx = (startBin + step * k + angleBins * 2) % angleBins;
+      if (binCount[idx] > 0) {
+        sx += binSumX[idx];
+        sy += binSumY[idx];
+        wSum += binCount[idx];
+        found++;
+      }
+    }
+    return wSum > 0 ? { x: sx / wSum, y: sy / wSum } : null;
+  };
 
-  octx.translate(w * 0.5, h * 0.5);
-  octx.rotate(angle);
-  octx.drawImage(srcCanvas, -w * 0.5, -h * 0.5);
-  return out;
+  const tipA = sampleTip(bestGapStart, -1);
+  const tipB = sampleTip(gapEnd, 1);
+  if (!tipA || !tipB) {
+    return { rotRad: 0, isOpenCollar: true };
+  }
+
+  // Determine left vs right collar tip relative to nominal up axis
+  const upRad = (gapMidDeg * Math.PI) / 180;
+  const ux = Math.cos(upRad);
+  const uy = Math.sin(upRad);
+  const rx = -uy;
+  const ry = ux;
+  const projA = (tipA.x - loopCx) * rx + (tipA.y - loopCy) * ry;
+  const projB = (tipB.x - loopCx) * rx + (tipB.y - loopCy) * ry;
+  const leftTip = projA <= projB ? tipA : tipB;
+  const rightTip = projA <= projB ? tipB : tipA;
+
+  const tipRotRad = -Math.atan2(rightTip.y - leftTip.y, rightTip.x - leftTip.x);
+  const tipRotDeg = (tipRotRad * 180) / Math.PI;
+
+  // Locate main focal jewel / bottom pendant opposite the open gap
+  const oppCenterBin = Math.round(gapMidBin + angleBins * 0.5) % angleBins;
+  const spanList = [];
+  for (let b = 0; b < angleBins; b++) {
+    if (binCount[b] > 0 && binMaxR[b] > binMinR[b]) {
+      spanList.push(binMaxR[b] - binMinR[b]);
+    }
+  }
+  spanList.sort((a, b) => a - b);
+  const medianSpan = spanList[Math.floor(spanList.length * 0.5)] || 8;
+
+  let bestPendScore = -1;
+  let bestPendBin = oppCenterBin;
+  const halfOppWindow = 36;
+  for (let off = -halfOppWindow; off <= halfOppWindow; off++) {
+    const b = (oppCenterBin + off + angleBins) % angleBins;
+    if (binCount[b] <= 0) continue;
+    const span = Math.max(1, binMaxR[b] - binMinR[b]);
+    const centerBias = 1 - Math.abs(off) / (halfOppWindow * 2.4);
+    const score =
+      binCount[b] *
+      (0.35 + 0.65 * (binMaxR[b] / Math.max(1, globalMaxR))) *
+      (0.45 + 0.55 * (span / Math.max(1, medianSpan))) *
+      centerBias;
+    if (score > bestPendScore) {
+      bestPendScore = score;
+      bestPendBin = b;
+    }
+  }
+
+  let pendWeightSum = 0;
+  let pendCenterDegSin = 0;
+  let pendCenterDegCos = 0;
+  let pendX = 0;
+  let pendY = 0;
+  for (let off = -4; off <= 4; off++) {
+    const b = (bestPendBin + off + angleBins) % angleBins;
+    if (binCount[b] <= 0) continue;
+    const wgt = binCount[b];
+    const deg = ((b + 0.5) / angleBins) * 360 - 180;
+    const rad = (deg * Math.PI) / 180;
+    pendCenterDegSin += Math.sin(rad) * wgt;
+    pendCenterDegCos += Math.cos(rad) * wgt;
+    pendX += binSumX[b];
+    pendY += binSumY[b];
+    pendWeightSum += wgt;
+  }
+
+  let rotDeg = 0;
+  if (pendWeightSum > 0) {
+    const pendDirDeg = (Math.atan2(pendCenterDegSin, pendCenterDegCos) * 180) / Math.PI;
+    // Rotation needed so pendant direction points straight vertically down (+90 deg)
+    const oppPendTiltDeg = wrapDeg(90 - pendDirDeg);
+    const hasHeavyPendantOffset =
+      Math.abs(oppPendTiltDeg) >= 6 &&
+      Math.abs(gapTiltDeg) >= 6 &&
+      Math.sign(oppPendTiltDeg) === Math.sign(gapTiltDeg);
+
+    if (hasHeavyPendantOffset) {
+      // Keep the main focal pendant straight down while leveling both sides smoothly
+      const clampedPend = Math.max(tipRotDeg - 10, Math.min(tipRotDeg + 10, oppPendTiltDeg));
+      rotDeg = tipRotDeg * 0.45 + clampedPend * 0.55;
+    } else if (
+      Math.abs(tipRotDeg) >= 6 &&
+      Math.abs(gapTiltDeg) >= 6 &&
+      Math.sign(tipRotDeg) === Math.sign(gapTiltDeg) &&
+      Math.abs(oppPendTiltDeg) >= 4
+    ) {
+      rotDeg = tipRotDeg * 0.55 + gapTiltDeg * 0.45;
+    }
+  } else if (
+    Math.abs(tipRotDeg) >= 6 &&
+    Math.abs(gapTiltDeg) >= 6 &&
+    Math.sign(tipRotDeg) === Math.sign(gapTiltDeg)
+  ) {
+    rotDeg = (tipRotDeg + gapTiltDeg) * 0.5;
+  }
+
+  if (Math.abs(rotDeg) < 4.5 || Math.abs(rotDeg) > 68) {
+    rotDeg = 0;
+  }
+
+  return {
+    rotRad: (rotDeg * Math.PI) / 180,
+    isOpenCollar: true,
+    pendantX: pendWeightSum > 0 ? pendX / pendWeightSum : fgCx,
+    pendantY: pendWeightSum > 0 ? pendY / pendWeightSum : fgCy,
+  };
 }
 
 export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
   if (!imageUrl || typeof document === 'undefined') {
     return Promise.resolve(null);
   }
-  const cacheKey = `drape-v8|${imageUrl}`;
+  const cacheKey = `drape-v9|${imageUrl}|${isChain ? 'chain' : 'neck'}`;
   if (drapeCache.has(cacheKey)) {
     return drapeCache.get(cacheKey);
   }
@@ -915,76 +1074,29 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
           const tiltDeg = (thetaRad * 180) / Math.PI;
           const bboxAspect = (tmpMaxX - tmpMinX + 1) / Math.max(1, tmpMaxY - tmpMinY + 1);
 
+          const openCollar = detectOpenCollarRotation(
+            sData,
+            curW,
+            curH,
+            tmpMinX,
+            tmpMaxX,
+            tmpMinY,
+            tmpMaxY,
+            cx,
+            cy
+          );
+
           let rotRad = 0;
-          if (elongRatio >= 1.38 && bboxAspect <= 1.18 && Math.abs(tiltDeg) >= 14 && Math.abs(tiltDeg) <= 56) {
+          if (openCollar.isOpenCollar && openCollar.rotRad !== 0) {
+            rotRad = openCollar.rotRad;
+          } else if (
+            !openCollar.isOpenCollar &&
+            elongRatio >= 1.38 &&
+            bboxAspect <= 1.18 &&
+            Math.abs(tiltDeg) >= 14 &&
+            Math.abs(tiltDeg) <= 56
+          ) {
             rotRad = -thetaRad;
-          } else {
-            // Level open U/V necklaces photographed sideways so top ends match horizontally and pendant hangs center
-            const bw = tmpMaxX - tmpMinX + 1;
-            const bh = tmpMaxY - tmpMinY + 1;
-            const midX = (tmpMinX + tmpMaxX) * 0.5;
-            const leftPts = [];
-            const rightPts = [];
-            const botXs = [];
-            const topBandLimit = tmpMinY + bh * 0.36;
-            const botBandStart = tmpMaxY - bh * 0.1;
-            for (let y = tmpMinY; y <= tmpMaxY; y += 2) {
-              const rowOff = y * curW * 4;
-              for (let x = tmpMinX; x <= tmpMaxX; x += 2) {
-                if (sData[rowOff + x * 4 + 3] > 22) {
-                  if (y <= topBandLimit) {
-                    if (x < midX - bw * 0.08) leftPts.push([x, y]);
-                    else if (x > midX + bw * 0.08) rightPts.push([x, y]);
-                  }
-                  if (y >= botBandStart) botXs.push(x);
-                }
-              }
-            }
-            if (leftPts.length >= 6 && rightPts.length >= 6 && botXs.length >= 4) {
-              leftPts.sort((a, b) => a[1] - b[1]);
-              rightPts.sort((a, b) => a[1] - b[1]);
-              const lCount = Math.max(3, Math.floor(leftPts.length * 0.25));
-              const rCount = Math.max(3, Math.floor(rightPts.length * 0.25));
-              let ltx = 0;
-              let lty = 0;
-              for (let i = 0; i < lCount; i++) {
-                ltx += leftPts[i][0];
-                lty += leftPts[i][1];
-              }
-              ltx /= lCount;
-              lty /= lCount;
-              let rtx = 0;
-              let rty = 0;
-              for (let i = 0; i < rCount; i++) {
-                rtx += rightPts[i][0];
-                rty += rightPts[i][1];
-              }
-              rtx /= rCount;
-              rty /= rCount;
-              const botCenterX = botXs.reduce((s, v) => s + v, 0) / botXs.length;
-              const botCenterY = tmpMaxY - bh * 0.04;
-              const tipMidX = (ltx + rtx) * 0.5;
-              const tipMidY = (lty + rty) * 0.5;
-              const dxTips = rtx - ltx;
-              const dyTips = rty - lty;
-              const tipDeg = (Math.atan2(dyTips, dxTips) * 180) / Math.PI;
-              const axisRad = Math.atan2(botCenterX - tipMidX, Math.max(10, botCenterY - tipMidY));
-              const axisDeg = (axisRad * 180) / Math.PI;
-              const pendantOffsetMatchesTilt =
-                (dyTips > 0 && botCenterX < cx - bw * 0.04) ||
-                (dyTips < 0 && botCenterX > cx + bw * 0.04);
-              if (
-                dxTips >= bw * 0.3 &&
-                Math.abs(tipDeg) >= 8 &&
-                Math.abs(tipDeg) <= 45 &&
-                Math.abs(axisDeg) >= 6 &&
-                Math.abs(axisDeg) <= 48 &&
-                pendantOffsetMatchesTilt
-              ) {
-                // Rotate so the collar-midpoint-to-pendant axis hangs strictly vertical (0 deg centered)
-                rotRad = axisRad;
-              }
-            }
           }
 
           if (rotRad !== 0) {
@@ -1124,12 +1236,72 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
         const cropMinX = effMaxX > effMinX ? minX + effMinX : minX;
         const cropW = effMaxX > effMinX ? effMaxX - effMinX + 1 : trimW;
 
-        // Detect inward-curling upper tips (common in studio shots like SNE001/DNE001) so arms flare
-        // onto the left and right neck curves instead of hooking inward across the throat.
+        // Detect bottom focal centerpiece centerX & left vs right top arm heights so:
+        // 1) Main pendant stays dead-center horizontally even if one upper strap was longer
+        // 2) Both upper left/right arms level symmetrically to hug left & right neck curves equally
+        const isNarrowClosedChain = hasTopCenterClasp && !hasRearWireExtender && cropW < effH * 0.92;
+        let pendantCxLocal = cropW * 0.5;
+        let leftTopV = 0;
+        let rightTopV = 0;
+        if (!hasTopCenterClasp && !isNarrowClosedChain && cropW >= 24 && effH >= 24) {
+          let botSumX = 0;
+          let botWeight = 0;
+          const botStartY = effMinY + Math.floor(effH * 0.62);
+          for (let y = botStartY; y <= maxY; y += 2) {
+            const rowOff = y * curW * 4;
+            const rowWt = 0.5 + ((y - botStartY) / Math.max(1, effH * 0.38));
+            for (let x = cropMinX; x < cropMinX + cropW; x += 2) {
+              if (sData[rowOff + x * 4 + 3] > 22) {
+                botSumX += (x - cropMinX) * rowWt;
+                botWeight += rowWt;
+              }
+            }
+          }
+          if (botWeight > 10) {
+            const rawBotCx = botSumX / botWeight;
+            const blendedCx = rawBotCx * 0.72 + cropW * 0.5 * 0.28;
+            pendantCxLocal = clamp(blendedCx, cropW * 0.34, cropW * 0.66);
+          }
+
+          let lTop = effH;
+          let rTop = effH;
+          const leftLimitX = cropMinX + pendantCxLocal - cropW * 0.1;
+          const rightLimitX = cropMinX + pendantCxLocal + cropW * 0.1;
+          for (let ty = 0; ty < Math.floor(effH * 0.62); ty++) {
+            const y = effMinY + ty;
+            const rowOff = y * curW * 4;
+            if (lTop === effH) {
+              let lCnt = 0;
+              for (let x = cropMinX; x < leftLimitX; x += 2) {
+                if (sData[rowOff + Math.round(x) * 4 + 3] > 22) lCnt++;
+              }
+              if (lCnt >= 3) lTop = ty;
+            }
+            if (rTop === effH) {
+              let rCnt = 0;
+              for (let x = rightLimitX; x < cropMinX + cropW; x += 2) {
+                if (sData[rowOff + Math.round(x) * 4 + 3] > 22) rCnt++;
+              }
+              if (rCnt >= 3) rTop = ty;
+            }
+            if (lTop < effH && rTop < effH) break;
+          }
+          if (lTop < effH && rTop < effH && Math.abs(lTop - rTop) > Math.max(2, effH * 0.015)) {
+            leftTopV = clamp(lTop / effH, 0, 0.30);
+            rightTopV = clamp(rTop / effH, 0, 0.30);
+          }
+        }
+
+        // Measure inner gap at the leveled top arms vs wider collar mid-band so pinched/horseshoe
+        // studio flat-lays open cleanly around BOTH left and right neck curves.
+        const armBaseStart = Math.max(leftTopV, rightTopV);
+        const topGapStartTy =
+          frontCropStartY + Math.min(effH - 1, Math.floor((armBaseStart + 0.04) * effH));
+        const topGapEndTy =
+          frontCropStartY + Math.min(effH - 1, Math.floor((armBaseStart + 0.2) * effH));
         let topTipGap = 0;
         let topTipCount = 0;
-        const tipBandEnd = Math.min(effH - 1, Math.floor(effH * 0.16));
-        for (let ty = frontCropStartY; ty <= frontCropStartY + tipBandEnd; ty++) {
+        for (let ty = topGapStartTy; ty <= topGapEndTy; ty++) {
           const g = rowData[ty]?.gapWidth || 0;
           if (g >= Math.max(4, cropW * 0.08)) {
             topTipGap += g;
@@ -1137,31 +1309,43 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
           }
         }
         let upperWideGap = 0;
-        const wideStart = frontCropStartY + Math.floor(effH * 0.18);
-        const wideEnd = frontCropStartY + Math.floor(effH * 0.48);
+        const wideStart =
+          frontCropStartY + Math.min(effH - 1, Math.floor((armBaseStart + 0.18) * effH));
+        const wideEnd =
+          frontCropStartY + Math.min(effH - 1, Math.floor((armBaseStart + 0.5) * effH));
         for (let ty = wideStart; ty <= wideEnd; ty++) {
           const g = rowData[ty]?.gapWidth || 0;
           if (g > upperWideGap) upperWideGap = g;
         }
         const avgTopTipGap = topTipCount > 0 ? topTipGap / topTipCount : upperWideGap;
+        const topInnerRatio = avgTopTipGap / Math.max(1, cropW);
+        const pinchRatio =
+          upperWideGap > 0 && avgTopTipGap < upperWideGap * 0.96
+            ? (upperWideGap / Math.max(cropW * 0.15, avgTopTipGap) - 1) * 0.95
+            : 0;
+        const narrowNeckRatio =
+          !hasTopCenterClasp && topInnerRatio > 0 && topInnerRatio < 0.76
+            ? (0.82 / Math.max(0.32, topInnerRatio) - 1) * 0.6
+            : 0;
         const unpinchSpread =
-          !hasTopCenterClasp && upperWideGap > 0 && avgTopTipGap < upperWideGap * 0.96
-            ? clamp((upperWideGap / Math.max(cropW * 0.15, avgTopTipGap) - 1) * 0.95, 0.1, 0.38)
+          !hasTopCenterClasp && (pinchRatio > 0 || narrowNeckRatio > 0)
+            ? clamp(Math.max(pinchRatio, narrowNeckRatio), 0.12, 0.50)
             : 0;
 
         // Open up tall narrow closed chains (e.g. Gents Chains) horizontally into a proportional
         // neck-hugging V/U-drape without stretching link thickness.
-        const isNarrowClosedChain = hasTopCenterClasp && !hasRearWireExtender && cropW < effH * 0.92;
         const maxFlarePx = isNarrowClosedChain
           ? Math.round(clamp(effH * 0.34 - cropW * 0.08, cropW * 0.55, cropW * 0.95))
           : 0;
         const vShrink = isNarrowClosedChain ? 0.76 : 1.0;
         const extraSpread = isNarrowClosedChain ? 0 : unpinchSpread;
+        const symHalfCropW = Math.max(cropW * 0.5, pendantCxLocal, cropW - pendantCxLocal);
+        const symSpanW = symHalfCropW * 2;
         const padX = isNarrowClosedChain
           ? Math.max(12, maxFlarePx + Math.round(cropW * 0.14))
-          : Math.max(8, Math.round(cropW * (0.09 + extraSpread * 0.65)));
+          : Math.max(8, Math.round(symSpanW * (0.09 + extraSpread * 0.65)));
         const padY = Math.max(8, Math.round(effH * vShrink * 0.06));
-        const outW = cropW + padX * 2;
+        const outW = Math.round(symSpanW) + padX * 2;
         const outH = Math.max(24, Math.round(effH * vShrink) + padY * 2);
         const effOutH = Math.max(1, outH - padY * 2);
 
@@ -1174,26 +1358,29 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
         const outImg = dctx.createImageData(outW, outH);
         const oData = outImg.data;
         const halfCropW = cropW * 0.5;
-        const trimCx = cropMinX + halfCropW;
+        const trimCx = cropMinX + (hasTopCenterClasp ? halfCropW : pendantCxLocal);
         const outCx = outW * 0.5;
         const wasCroppedTop = hasTopCenterClasp || hasRearWireExtender;
+        const hasArmHeightDiff = leftTopV > 0 || rightTopV > 0;
+        const armJoinV = 0.54;
 
         for (let dy = 0; dy < outH; dy++) {
           const v = (dy - padY) / Math.max(1, effOutH - 1);
           if (v < -0.04 || v > 1.04) continue;
 
-          // Flare tall narrow chains proportionally outward toward left/right neck sides;
-          // open collars keep gentle upper spread.
-          const upperBlend = Math.pow(clamp(1 - v / 0.84, 0, 1), 1.08);
+          // Flare upper collar arms outward smoothly over upper ~70% toward left/right neck curves;
+          // keep central pendant (bottom ~30%) crisp and undistorted.
+          const upperBlend = Math.pow(clamp(1 - v / (isNarrowClosedChain ? 0.84 : 0.72), 0, 1), 1.12);
           const flarePx = isNarrowClosedChain ? upperBlend * maxFlarePx : 0;
           const sideSpread = isNarrowClosedChain
             ? 1
-            : 1 + upperBlend * ((wasCroppedTop ? 0.24 : 0.16) + extraSpread);
+            : 1 + upperBlend * ((wasCroppedTop ? 0.24 : 0.14) + extraSpread);
 
           for (let dx = 0; dx < outW; dx++) {
             const outOffset = dx - outCx;
             let sx;
             let absU;
+            let uNormSide = 0;
 
             if (isNarrowClosedChain) {
               if (Math.abs(outOffset) <= flarePx + 1) continue;
@@ -1203,17 +1390,26 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
               sx = trimCx + srcOffset;
               absU = Math.min(1.2, Math.abs(outOffset) / Math.max(1, halfCropW + maxFlarePx));
             } else {
-              const uOut = outOffset / Math.max(1, halfCropW);
+              const uOut = outOffset / Math.max(1, symHalfCropW);
+              uNormSide = uOut;
               absU = Math.abs(uOut);
               if (absU > 1.25 + extraSpread * 0.65) continue;
               const cylPull = 1 + 0.04 * smoothstep(0.55, 1.05, absU);
               const srcU = (uOut / sideSpread) * cylPull;
-              if (Math.abs(srcU) > 1.02) continue;
-              sx = trimCx + srcU * halfCropW;
+              sx = trimCx + srcU * symHalfCropW;
+              if (sx < cropMinX - 1 || sx > cropMinX + cropW) continue;
             }
 
-            const drapeLift = (1 - Math.cos(clamp(absU, 0, 1) * 0.85)) * 0.045;
-            const srcV = v + drapeLift * (1 - v * 0.4);
+            // Equalize asymmetric upper-arm tip heights smoothly in upper 54% while keeping bottom centerpiece rigid
+            let leveledV = v;
+            if (hasArmHeightDiff && v >= -0.02 && v < armJoinV) {
+              const leftFrac = smoothstep(0.25, -0.25, uNormSide);
+              const armTopV = leftTopV * leftFrac + rightTopV * (1 - leftFrac);
+              leveledV = armTopV + (v / armJoinV) * (armJoinV - armTopV);
+            }
+
+            const drapeLift = (1 - Math.cos(clamp(absU, 0, 1) * 0.85)) * 0.042;
+            const srcV = leveledV + drapeLift * (1 - clamp(leveledV, 0, 1) * 0.45);
             if (srcV < 0 || srcV > 1) continue;
 
             const sy = effMinY + srcV * (effH - 1);
@@ -1236,6 +1432,39 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
           }
         }
         dctx.putImageData(outImg, 0, 0);
+
+        // Measure actual post-warp inner opening ratio across leveled top collar arms
+        let measuredPostRatio = 0;
+        if (!hasTopCenterClasp && !isNarrowClosedChain) {
+          const gapSamples = [];
+          const yStart = Math.max(0, padY + Math.floor(effOutH * 0.06));
+          const yEnd = Math.min(outH - 1, padY + Math.floor(effOutH * 0.28));
+          const midOut = Math.floor(outW * 0.5);
+          for (let dy = yStart; dy <= yEnd; dy += 2) {
+            const rowOff = dy * outW * 4;
+            let lInner = -1;
+            for (let dx = midOut; dx >= 0; dx--) {
+              if (oData[rowOff + dx * 4 + 3] > 28) {
+                lInner = dx;
+                break;
+              }
+            }
+            let rInner = -1;
+            for (let dx = midOut; dx < outW; dx++) {
+              if (oData[rowOff + dx * 4 + 3] > 28) {
+                rInner = dx;
+                break;
+              }
+            }
+            if (lInner >= 0 && rInner > lInner + 8) {
+              gapSamples.push((rInner - lInner) / outW);
+            }
+          }
+          if (gapSamples.length >= 3) {
+            gapSamples.sort((a, b) => a - b);
+            measuredPostRatio = gapSamples[Math.floor(gapSamples.length * 0.5)];
+          }
+        }
 
         // Render soft natural skin/fabric contact shadow beneath the draped chain/necklace
         const finalCanvas = document.createElement('canvas');
@@ -1262,7 +1491,13 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
           aspect: outW / Math.max(1, outH),
           innerOpeningRatio: isNarrowClosedChain
             ? clamp((maxFlarePx * 2 + cropW * 0.45) / Math.max(1, outW), 0.56, 0.88)
-            : clamp(innerOpeningRatio * (1 + extraSpread * 0.35), 0.42, 0.88),
+            : clamp(
+                measuredPostRatio > 0
+                  ? measuredPostRatio
+                  : Math.max(innerOpeningRatio, topInnerRatio) * (1 + extraSpread * 0.45),
+                0.48,
+                0.88
+              ),
           collarYRatio: (padY + collarYRatio * effOutH) / outH,
           isClosedChain: Boolean(hasTopCenterClasp && !hasRearWireExtender),
         };

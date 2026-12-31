@@ -2098,11 +2098,52 @@ function samplePremulBilinear(srcData, w, h, sx, sy) {
   ];
 }
 
+function samplePremulBicubic(srcData, w, h, fx, fy) {
+  const x1 = Math.floor(fx);
+  const y1 = Math.floor(fy);
+  const tx = fx - x1;
+  const ty = fy - y1;
+  const catmull = (t) => {
+    const at = Math.abs(t);
+    if (at <= 1) return 1.5 * at * at * at - 2.5 * at * at + 1;
+    if (at < 2) return -0.5 * at * at * at + 2.5 * at * at - 4 * at + 2;
+    return 0;
+  };
+  let rSum = 0;
+  let gSum = 0;
+  let bSum = 0;
+  let aSum = 0;
+  let wSum = 0;
+  for (let dy = -1; dy <= 2; dy++) {
+    const sy = Math.min(h - 1, Math.max(0, y1 + dy));
+    const wy = catmull(ty - dy);
+    const row = sy * w * 4;
+    for (let dx = -1; dx <= 2; dx++) {
+      const sx = Math.min(w - 1, Math.max(0, x1 + dx));
+      const wxy = catmull(tx - dx) * wy;
+      const i = row + sx * 4;
+      const pa = srcData[i + 3] * wxy;
+      rSum += srcData[i] * pa;
+      gSum += srcData[i + 1] * pa;
+      bSum += srcData[i + 2] * pa;
+      aSum += pa;
+      wSum += wxy;
+    }
+  }
+  if (aSum <= 1e-2) return [0, 0, 0, 0];
+  return [
+    Math.min(255, Math.max(0, Math.round(rSum / aSum))),
+    Math.min(255, Math.max(0, Math.round(gSum / aSum))),
+    Math.min(255, Math.max(0, Math.round(bSum / aSum))),
+    Math.min(255, Math.max(0, Math.round(aSum / (wSum || 1)))),
+  ];
+}
+
 function enhanceBraceletCrispnessRGBA(
   buf,
   w,
   h,
-  { sharpen = 0.44, contrast = 1.12 } = {}
+  { sharpen = 0.44, contrast = 1.12, cleanEdge = false } = {}
 ) {
   if (!buf || w < 4 || h < 4) return;
   const src = new Uint8ClampedArray(buf);
@@ -2112,8 +2153,34 @@ function enhanceBraceletCrispnessRGBA(
     const row = y * stride;
     for (let x = 1; x < w - 1; x++) {
       const i = row + x * 4;
+      const a = src[i + 3];
+      if (cleanEdge && a > 0 && a < 110) {
+        // Trim dark studio matte halo pixels on fine beaded/chain rims while decontaminating fringe color
+        if (a < 32) {
+          buf[i + 3] = 0;
+          continue;
+        }
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let sw = 0;
+        for (const noff of [-4, 4, -stride, stride]) {
+          const na = src[i + noff + 3];
+          if (na >= 150) {
+            sr += src[i + noff];
+            sg += src[i + noff + 1];
+            sb += src[i + noff + 2];
+            sw++;
+          }
+        }
+        if (sw > 0) {
+          buf[i] = Math.round(sr / sw);
+          buf[i + 1] = Math.round(sg / sw);
+          buf[i + 2] = Math.round(sb / sw);
+        }
+      }
       if (
-        src[i + 3] < 140 ||
+        a < 140 ||
         src[i - 4 + 3] < 100 ||
         src[i + 4 + 3] < 100 ||
         src[i - stride + 3] < 100 ||
@@ -2785,7 +2852,12 @@ export async function prepareRingProductTexture(
  * engages both clasp parts cleanly (`box + prongs`, `lobster + bar`, `S-hook`, `fold-over`),
  * closes any remaining transparent seam slit automatically, and tight-crops vertically 1:1.
  */
-function lockBraceletEndsIntoStrip(rawData, outW, outH, { rawSpanY = 0, arcSpanPx = 0 } = {}) {
+function lockBraceletEndsIntoStrip(
+  rawData,
+  outW,
+  outH,
+  { rawSpanY = 0, arcSpanPx = 0, maxAspect = 15.5 } = {}
+) {
   const colFg = new Int32Array(outW);
   const colTop = new Int32Array(outW).fill(outH);
   const colBot = new Int32Array(outW).fill(-1);
@@ -2990,7 +3062,7 @@ function lockBraceletEndsIntoStrip(rawData, outW, outH, { rawSpanY = 0, arcSpanP
       const effHorizFrac = bodySpan / Math.max(1, outW);
       const computedAspect =
         rawSpanY > 0 && arcSpanPx > 0
-          ? Math.max(3.6, Math.min(15.5, (arcSpanPx * effHorizFrac) / Math.max(4, rawSpanY * effVertFrac)))
+          ? Math.max(3.6, Math.min(maxAspect, (arcSpanPx * effHorizFrac) / Math.max(4, rawSpanY * effVertFrac)))
           : null;
       return { data: out, computedAspect, bodySpan, cropSpanY };
     }
@@ -3001,7 +3073,14 @@ function lockBraceletEndsIntoStrip(rawData, outW, outH, { rawSpanY = 0, arcSpanP
   return { data: out, computedAspect: null, bodySpan: activeSpan - joinCols, cropSpanY };
 }
 
-export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
+export function polarUnwrapBraceletData(
+  srcData,
+  w,
+  h,
+  outW = 512,
+  outH = 96,
+  { putCenterMotifFront = false, rejectTiltedEllipse = false } = {}
+) {
   if (!srcData || w < 24 || h < 24) return null;
 
   let minX = w;
@@ -3030,6 +3109,43 @@ export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
   const cy = (minY + maxY) * 0.5;
   const halfMin = Math.min(bw, bh) * 0.5;
   const halfMax = Math.max(bw, bh) * 0.5;
+
+  // Reject diagonally tilted 3/4 oval bangles whose axis-aligned bbox looks near-square (aspect ~1.0)
+  // while true PCA elongation >= 1.28 so unwrapEllipticalBraceletData levels & unwraps them cleanly.
+  if (rejectTiltedEllipse) {
+    let pArea = 0;
+    let psx = 0;
+    let psy = 0;
+    let psxx = 0;
+    let psyy = 0;
+    let psxy = 0;
+    for (let y = minY; y <= maxY; y += 2) {
+      const row = y * w * 4;
+      for (let x = minX; x <= maxX; x += 2) {
+        if (srcData[row + x * 4 + 3] > 32) {
+          pArea++;
+          psx += x;
+          psy += y;
+          psxx += x * x;
+          psyy += y * y;
+          psxy += x * y;
+        }
+      }
+    }
+    if (pArea > 24) {
+      const pcx = psx / pArea;
+      const pcy = psy / pArea;
+      const vx = Math.max(0, psxx / pArea - pcx * pcx);
+      const vy = Math.max(0, psyy / pArea - pcy * pcy);
+      const cv = psxy / pArea - pcx * pcy;
+      const tr = vx + vy;
+      const disc = Math.sqrt(Math.max(0, (vx - vy) * (vx - vy) + 4 * cv * cv));
+      const l1 = 0.5 * (tr + disc);
+      const l2 = 0.5 * (tr - disc);
+      const pcaAspect = Math.sqrt(Math.max(0.25, l1) / Math.max(0.25, l2));
+      if (pcaAspect >= 1.28) return null;
+    }
+  }
 
   // Verify the middle is actually hollow (distinguishes flat circular bracelets from 3/4 oval cuffs/discs)
   const innerCheckR = halfMin * 0.42;
@@ -3138,6 +3254,28 @@ export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
     seamAngleRad = (maxGapBin / angleBins) * Math.PI * 2;
     gapStartBin = ((maxGapBin - Math.floor(maxGapRun * 0.5)) % angleBins + angleBins) % angleBins;
     gapEndBin = (gapStartBin + maxGapRun) % angleBins;
+  } else if (putCenterMotifFront) {
+    // For closed circular women's bracelets with a focal gem/charm and slimmer link/clasp opposite it,
+    // place the thinnest smoothed chain/clasp sector at u=0/1 (back wrist) so the focal motif sits at u=0.5 (front).
+    let bestBin = 0;
+    let bestAvgSpan = Infinity;
+    for (let b = 0; b < angleBins; b++) {
+      let sumSpan = 0;
+      let cntSpan = 0;
+      for (let k = -6; k <= 6; k++) {
+        const nb = (b + k + angleBins) % angleBins;
+        if (spansByBin[nb] > 0) {
+          sumSpan += spansByBin[nb];
+          cntSpan++;
+        }
+      }
+      const avg = cntSpan > 0 ? sumSpan / cntSpan : Infinity;
+      if (avg < bestAvgSpan) {
+        bestAvgSpan = avg;
+        bestBin = b;
+      }
+    }
+    seamAngleRad = (bestBin / angleBins) * Math.PI * 2;
   } else {
     let bestBin = 0;
     let bestSpan = -1;
@@ -3279,7 +3417,14 @@ export function polarUnwrapBraceletData(srcData, w, h, outW = 512, outH = 96) {
  * straightens gentle bends, and seamlessly joins both end clasps so the full bracelet
  * wraps 360° around the wrist cleanly. Returns null for curved 3/4 oval cuffs.
  */
-export function unwrapLinearBraceletData(srcData, w, h, outW = 1024, outH = 192) {
+export function unwrapLinearBraceletData(
+  srcData,
+  w,
+  h,
+  outW = 1024,
+  outH = 192,
+  { maxAspect = 15.5, premiumSmooth = false } = {}
+) {
   if (!srcData || w < 24 || h < 24) return null;
 
   let area = 0;
@@ -3484,6 +3629,8 @@ export function unwrapLinearBraceletData(srcData, w, h, outW = 1024, outH = 192)
 
   // Sample straight strap onto rawOut and lock both clasp ends coaxially with zero empty seam gap
   const rawOut = new Uint8ClampedArray(outW * outH * 4);
+  const srcRawSpan = bandThick * vStep;
+  const useBicubic = premiumSmooth && srcRawSpan < 56;
   const sampleDirectPixel = (ax, oyIdx) => {
     const i0 = Math.min(activeW - 1, Math.max(0, Math.floor(ax)));
     const i1 = Math.min(activeW - 1, i0 + 1);
@@ -3495,7 +3642,9 @@ export function unwrapLinearBraceletData(srcData, w, h, outW = 1024, outH = 192)
     const vCoord = vStart + (ry + 0.5) * vStep;
     const sx = cx + uCoord * vx + vCoord * ox;
     const sy = cy + uCoord * vy + vCoord * oy;
-    return samplePremulBilinear(srcData, w, h, sx, sy);
+    return useBicubic
+      ? samplePremulBicubic(srcData, w, h, sx, sy)
+      : samplePremulBilinear(srcData, w, h, sx, sy);
   };
 
   for (let oxIdx = 0; oxIdx < outW; oxIdx++) {
@@ -3511,17 +3660,22 @@ export function unwrapLinearBraceletData(srcData, w, h, outW = 1024, outH = 192)
   }
 
   const locked = lockBraceletEndsIntoStrip(rawOut, outW, outH, {
-    rawSpanY: bandThick * vStep,
+    rawSpanY: srcRawSpan,
     arcSpanPx: activeW * uStep,
+    maxAspect,
   });
   const out = locked ? locked.data : rawOut;
-  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.46, contrast: 1.12 });
+  enhanceBraceletCrispnessRGBA(out, outW, outH, {
+    sharpen: useBicubic ? 0.16 : 0.46,
+    contrast: useBicubic ? 1.07 : 1.12,
+    cleanEdge: premiumSmooth,
+  });
 
   return {
     data: out,
     width: outW,
     height: outH,
-    stripAspect: locked?.computedAspect || Math.max(3.0, Math.min(18, lenU / Math.max(1, medianSpan))),
+    stripAspect: locked?.computedAspect || Math.max(3.0, Math.min(maxAspect, lenU / Math.max(1, medianSpan))),
     isOpen: false,
     isLinear: true,
   };
@@ -4422,7 +4576,7 @@ export function unwrapEllipticalBraceletData(
   h,
   outW = 1280,
   outH = 224,
-  { allowWideAspect = false } = {}
+  { allowWideAspect = false, allowFullAnglePCA = false } = {}
 ) {
   if (!srcData || w < 24 || h < 24) return null;
 
@@ -4523,7 +4677,8 @@ export function unwrapEllipticalBraceletData(
       }
       const tiltRad = Math.atan2(ey, ex);
       const tiltDeg = (tiltRad * 180) / Math.PI;
-      if (pcaAspect >= 1.22 && Math.abs(tiltDeg) >= 3 && Math.abs(tiltDeg) <= 45) {
+      const maxTilt = allowFullAnglePCA ? 89 : 45;
+      if (pcaAspect >= 1.22 && Math.abs(tiltDeg) >= 3 && Math.abs(tiltDeg) <= maxTilt) {
         const cosR = Math.cos(tiltRad);
         const sinR = Math.sin(tiltRad);
         const nw = Math.ceil(Math.abs(rawW * cosR) + Math.abs(rawH * sinR)) + 16;
@@ -4565,6 +4720,61 @@ export function unwrapEllipticalBraceletData(
           }
         }
         if (maxX <= minX + 16 || maxY <= minY + 12) return null;
+      }
+
+      // Ensure ornate/gemstone half ALWAYS sits on bottom (+Y -> front of wrist) rather than top (-Y -> palm)
+      if (allowFullAnglePCA && maxY > minY + 16) {
+        const curBh = maxY - minY + 1;
+        const splitTop = minY + curBh * 0.44;
+        const splitBot = maxY - curBh * 0.44;
+        let topFg = 0;
+        let botFg = 0;
+        let topWhite = 0;
+        let botWhite = 0;
+        for (let y = minY; y <= maxY; y++) {
+          const row = y * workW * 4;
+          const isTop = y <= splitTop;
+          const isBot = y >= splitBot;
+          if (!isTop && !isBot) continue;
+          for (let x = minX; x <= maxX; x++) {
+            const idx = row + x * 4;
+            if (workData[idx + 3] > 40) {
+              const r = workData[idx];
+              const g = workData[idx + 1];
+              const b = workData[idx + 2];
+              const lum = (r + g + b) / 3;
+              const chr = Math.max(r, g, b) - Math.min(r, g, b);
+              const gemBoost = lum > 150 && chr < 42 ? 2.5 : 0;
+              if (isTop) {
+                topFg += 1;
+                topWhite += gemBoost;
+              } else {
+                botFg += 1;
+                botWhite += gemBoost;
+              }
+            }
+          }
+        }
+        if (topFg + topWhite > (botFg + botWhite) * 1.12) {
+          const flipped = new Uint8ClampedArray(workData.length);
+          for (let y = 0; y < workH; y++) {
+            for (let x = 0; x < workW; x++) {
+              const sIdx = (y * workW + x) * 4;
+              const dIdx = ((workH - 1 - y) * workW + (workW - 1 - x)) * 4;
+              flipped[dIdx] = workData[sIdx];
+              flipped[dIdx + 1] = workData[sIdx + 1];
+              flipped[dIdx + 2] = workData[sIdx + 2];
+              flipped[dIdx + 3] = workData[sIdx + 3];
+            }
+          }
+          workData = flipped;
+          const oldMinX = minX;
+          const oldMinY = minY;
+          minX = workW - 1 - maxX;
+          maxX = workW - 1 - oldMinX;
+          minY = workH - 1 - maxY;
+          maxY = workH - 1 - oldMinY;
+        }
       }
     }
   }
@@ -4941,7 +5151,7 @@ export async function prepareBraceletTextureStrip(
       ? piece.images[piece.images.length - 1]?.url || null
       : null;
 
-  const cacheKey = `bracelet-v16|${imageUrl}|${backAngleUrl || ''}|${
+  const cacheKey = `bracelet-v20|${imageUrl}|${backAngleUrl || ''}|${
     isGents ? 'gents' : 'std'
   }|${rawImage ? 'raw' : ringView}`;
   if (textureCache.has(cacheKey)) {
@@ -4987,14 +5197,21 @@ export async function prepareBraceletTextureStrip(
       const wctx = work.getContext('2d', { willReadFrequently: true });
       const keyed = wctx.getImageData(0, 0, work.width, work.height).data;
       const unwrapped =
-        polarUnwrapBraceletData(keyed, work.width, work.height, 1536, 256) ||
+        polarUnwrapBraceletData(keyed, work.width, work.height, 1536, 256, {
+          putCenterMotifFront: !isGents,
+          rejectTiltedEllipse: !isGents,
+        }) ||
         unwrapCoiledBraceletData(keyed, work.width, work.height, 1536, 256) ||
-        unwrapLinearBraceletData(keyed, work.width, work.height, 1536, 256) ||
+        unwrapLinearBraceletData(keyed, work.width, work.height, 1536, 256, {
+          maxAspect: isGents ? 15.5 : 24.0,
+          premiumSmooth: !isGents,
+        }) ||
         unwrapEllipticalBraceletData(keyed, work.width, work.height, 1536, 256, {
-          allowWideAspect: isGents,
+          allowWideAspect: true,
+          allowFullAnglePCA: !isGents,
         }) ||
         unwrapCurvedStrapBraceletData(keyed, work.width, work.height, 1536, 256, {
-          allowClosedLoopClasp: isGents,
+          allowClosedLoopClasp: true,
         });
       if (unwrapped) {
         const stripCanvas = document.createElement('canvas');
@@ -5057,8 +5274,8 @@ export async function prepareBraceletTextureStrip(
         }
       }
       if (!leveledBack) {
-        if (isGents && leveledFront?.canvas) {
-          // For any single-image gents bracelet upload, mirror the real bracelet texture onto the back
+        if (leveledFront?.canvas) {
+          // For any single-image bracelet upload, mirror the real bracelet texture onto the back
           // instead of generating a plain synthetic metal band so front & back always match the real photo.
           const fc = leveledFront.canvas;
           const mirrorCanvas = document.createElement('canvas');

@@ -363,16 +363,17 @@ export default function JewelleryVisual({
       drapeParts.aspect ||
       drapeParts.width / Math.max(1, drapeParts.height) ||
       1;
-    const isChainLoop = Boolean(drapeParts.isClosedChain) || aspect < 0.98;
+    const isChainLoop = Boolean(drapeParts.isClosedChain);
     const openingFitScale = isChainLoop
       ? Math.min(1.08, Math.max(1.00, 0.94 / Math.max(0.72, drapeParts.innerOpeningRatio || 0.86)))
-      : Math.min(1.12, Math.max(1.00, 0.78 / Math.max(0.42, drapeParts.innerOpeningRatio || 0.62)));
+      : Math.min(1.24, Math.max(1.02, 0.86 / Math.max(0.46, drapeParts.innerOpeningRatio || 0.66)));
     const widthPct = Math.round(openingFitScale * 100);
-    // Keep upper U ends nestled smoothly around the base of the neck with bottom curve on the collarbone
+    // Keep upper U ends nestled smoothly around both neck curves below the chin,
+    // compensating downward for tall hanging bottom pendants so collar never rides into the jaw.
     const targetTopAnchor = isChainLoop
       ? Math.min(0.48, Math.max(0.44, 0.42 * aspect))
-      : Math.min(0.50, Math.max(0.22, 0.38 * aspect));
-    const verticalLiftPct = (0.42 - targetTopAnchor) * 100;
+      : Math.min(0.50, Math.max(0.24, 0.39 * aspect));
+    const verticalLiftPct = ((isChainLoop ? 0.42 : 0.44) - targetTopAnchor) * 100;
     return (
       <div className={`${className} flex items-start justify-center overflow-visible select-none`}>
         <img

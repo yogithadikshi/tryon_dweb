@@ -24,7 +24,11 @@ import * as earringImageService from './services/earringImageService';
 import * as maangTikkaService from './services/maangTikkaService';
 import * as mediapipeTryOn from './services/mediapipeTryOn';
 import * as necklaceDrapeService from './services/necklaceDrapeService';
-import { analyzeNecklaceGeometry, unwrapAndMapChainToU } from './services/necklaceDrapeService';
+import {
+  analyzeNecklaceGeometry,
+  detectOpenCollarRotation,
+  unwrapAndMapChainToU,
+} from './services/necklaceDrapeService';
 import { classifyNosePinShape, detectNoseStudFrontBounds } from './services/nosePinService';
 import {
   analyzeRingProductAsset,
@@ -3613,6 +3617,37 @@ test('unwrapEllipticalBraceletData unwraps 3/4 Cuban links without twisting at c
   expect(medRes).toBeTruthy();
   const cMid = (Math.floor(outH * 0.5) * outW + Math.floor(outW * 0.5)) * 4;
   expect(medRes.data[cMid] - medRes.data[cMid + 2]).toBeGreaterThan(80);
+
+  // Diagonal ~50deg 3/4 oval bangle (like WBG004): ornate white-stone front half must map cleanly onto u=0.5 front, plain gold shank on u=0/1 back
+  const diagData = new Uint8ClampedArray(360 * 360 * 4);
+  const dRad = (50 * Math.PI) / 180;
+  const cd = Math.cos(dRad);
+  const sd = Math.sin(dRad);
+  for (let y = 0; y < 360; y++) {
+    for (let x = 0; x < 360; x++) {
+      const lx = (x - 180) * cd + (y - 180) * sd;
+      const ly = -(x - 180) * sd + (y - 180) * cd;
+      const normD = Math.hypot(lx / 145, ly / 85);
+      const isOrnate = ly > 12;
+      const bandW = isOrnate ? 0.16 : 0.08;
+      if (Math.abs(normD - 0.92) <= bandW) {
+        const idx = (y * 360 + x) * 4;
+        diagData[idx] = isOrnate ? 235 : 210;
+        diagData[idx + 1] = isOrnate ? 235 : 165;
+        diagData[idx + 2] = isOrnate ? 235 : 55;
+        diagData[idx + 3] = 255;
+      }
+    }
+  }
+  const diagRes = unwrapEllipticalBraceletData(diagData, 360, 360, outW, outH, {
+    allowWideAspect: true,
+    allowFullAnglePCA: true,
+  });
+  expect(diagRes).toBeTruthy();
+  const frontPx = (Math.floor(outH * 0.5) * outW + Math.floor(outW * 0.5)) * 4;
+  const backPx = (Math.floor(outH * 0.5) * outW + Math.floor(outW * 0.04)) * 4;
+  expect(diagRes.data[frontPx + 2]).toBeGreaterThan(180); // Ornate white pavé front
+  expect(diagRes.data[backPx] - diagRes.data[backPx + 2]).toBeGreaterThan(90); // Plain gold back shank
 });
 
 test('unwrapCurvedStrapBraceletData straightens arbitrary S-curved open chains while rejecting closed bypass cuffs', () => {
@@ -4041,4 +4076,101 @@ test('unwrapTilted34RingFront unwraps 3/4 oval rings proportionally and inpaintI
   expect(unwrapped).not.toBeNull();
   expect(unwrapped.aspect).toBeGreaterThanOrEqual(2.6);
   expect(unwrapped.canvas._data[(Math.floor(unwrapped.height / 2) * unwrapped.width + Math.floor(unwrapped.width / 2)) * 4 + 3]).toBeGreaterThanOrEqual(240);
+});
+
+test('detectOpenCollarRotation aligns sideways tilted open necklaces & keeps upright wide collars steady', () => {
+  const buildCollarBuffer = ({ w, h, gapCenterDeg, halfGapDeg, pendantDeg, pendantLen = 28 }) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    const cx = w * 0.52;
+    const cy = h * 0.44;
+    const radGapC = (gapCenterDeg * Math.PI) / 180;
+    const radPend = (pendantDeg * Math.PI) / 180;
+    const halfGapRad = (halfGapDeg * Math.PI) / 180;
+    const wrapAng = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+    let minX = w;
+    let maxX = -1;
+    let minY = h;
+    let maxY = -1;
+    let sumX = 0;
+    let sumY = 0;
+    let cnt = 0;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = x - cx;
+        const dy = y - cy;
+        const r = Math.hypot(dx, dy);
+        const ang = Math.atan2(dy, dx);
+        const inGap = Math.abs(wrapAng(ang - radGapC)) < halfGapRad;
+        const onCollar = !inGap && r >= 48 && r <= 68;
+        const pendDiff = Math.abs(wrapAng(ang - radPend));
+        const onPendant = pendDiff < 0.24 && r >= 58 && r <= 68 + pendantLen;
+        if (onCollar || onPendant) {
+          const idx = (y * w + x) * 4;
+          data[idx] = 212;
+          data[idx + 1] = 165;
+          data[idx + 2] = 55;
+          data[idx + 3] = 255;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          sumX += x;
+          sumY += y;
+          cnt++;
+        }
+      }
+    }
+    return { data, minX, maxX, minY, maxY, fgCx: sumX / cnt, fgCy: sumY / cnt };
+  };
+
+  // 1) Sideways tilted open collar + heavy down-left pendant (like GNE002 / RNE001)
+  const tilted = buildCollarBuffer({
+    w: 220,
+    h: 220,
+    gapCenterDeg: -60, // tilted +30 deg from straight UP (-90)
+    halfGapDeg: 45,
+    pendantDeg: 122, // +32 deg clockwise past straight DOWN (+90)
+    pendantLen: 36,
+  });
+  const resTilted = detectOpenCollarRotation(
+    tilted.data,
+    220,
+    220,
+    tilted.minX,
+    tilted.maxX,
+    tilted.minY,
+    tilted.maxY,
+    tilted.fgCx,
+    tilted.fgCy
+  );
+  const rotDeg = (resTilted.rotRad * 180) / Math.PI;
+  expect(resTilted.isOpenCollar).toBe(true);
+  // Negative canvas rotation swings the bottom-left pendant counter-clockwise to vertical straight (0 deg)
+  expect(rotDeg).toBeLessThan(-20);
+  expect(rotDeg).toBeGreaterThan(-42);
+
+  // 2) Already upright studio necklace (like GNE001 / DNE001) stays completely unrotated
+  const upright = buildCollarBuffer({
+    w: 220,
+    h: 220,
+    gapCenterDeg: -90,
+    halfGapDeg: 52,
+    pendantDeg: 90,
+    pendantLen: 26,
+  });
+  const resUpright = detectOpenCollarRotation(
+    upright.data,
+    220,
+    220,
+    upright.minX,
+    upright.maxX,
+    upright.minY,
+    upright.maxY,
+    upright.fgCx,
+    upright.fgCy
+  );
+  expect(resUpright.isOpenCollar).toBe(true);
+  expect(resUpright.rotRad).toBe(0);
 });
