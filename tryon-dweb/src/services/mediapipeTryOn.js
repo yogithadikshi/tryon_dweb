@@ -26,6 +26,8 @@ let currentHandMode = null;
 let currentPoseMode = null;
 let sampleCanvas = null;
 let sampleCtx = null;
+let earSampleCanvas = null;
+let earSampleCtx = null;
 const hairlineSampleCache = new WeakMap();
 
 async function getVisionModule() {
@@ -854,13 +856,14 @@ export function analyzeForeheadGeometry(
     boxW = 845,
     boxH = 528,
     mirrored = false,
+    objectFit = 'cover',
   } = {}
 ) {
   if (!landmarks || landmarks.length < 455) return null;
   const safeBoxW = Math.max(1, boxW || 1280);
   const safeBoxH = Math.max(1, boxH || 720);
   const toBox = (idx) =>
-    mapPointToBox(landmarks[idx], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+    mapPointToBox(landmarks[idx], mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit);
   const pxDist = (a, b) => Math.hypot(b.px - a.px, b.py - a.py);
 
   const forehead = toBox(10);
@@ -1095,7 +1098,7 @@ const FACE_JAW_MASK_INDICES = [
  */
 export function buildFaceJawContour(
   faceLandmarks,
-  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+  { mediaW, mediaH, boxW, boxH, mirrored = false, objectFit = 'cover' } = {}
 ) {
   if (!faceLandmarks || faceLandmarks.length < 455) return null;
   const safeBoxW = Math.max(1, boxW || 1280);
@@ -1106,7 +1109,7 @@ export function buildFaceJawContour(
   for (const idx of FACE_JAW_MASK_INDICES) {
     const lm = faceLandmarks[idx];
     if (!lm) continue;
-    const mapped = mapPointToBox(lm, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+    const mapped = mapPointToBox(lm, mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit);
     const nx = mapped.px / safeBoxW;
     const ny = mapped.py / safeBoxH;
     pts.push({ x: nx, y: ny, idx });
@@ -1141,6 +1144,7 @@ export function computeNecklaceBodyAnchor(
     boxW,
     boxH,
     mirrored = false,
+    objectFit = 'cover',
     category = '',
   } = {}
 ) {
@@ -1151,8 +1155,8 @@ export function computeNecklaceBodyAnchor(
 
   const safeBoxW = Math.max(1, boxW || 1280);
   const safeBoxH = Math.max(1, boxH || 720);
-  const b11 = mapPointToBox(p11, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
-  const b12 = mapPointToBox(p12, mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+  const b11 = mapPointToBox(p11, mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit);
+  const b12 = mapPointToBox(p12, mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit);
   const sLeft = b11.px <= b12.px ? b11 : b12;
   const sRight = b11.px <= b12.px ? b12 : b11;
 
@@ -1190,8 +1194,8 @@ export function computeNecklaceBodyAnchor(
 
   // Cross-validate that pose shoulders belong horizontally to the primary foreground face
   if (faceLandmarks && faceLandmarks.length >= 455) {
-    const fLeftCheek = mapPointToBox(faceLandmarks[234], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
-    const fRightCheek = mapPointToBox(faceLandmarks[454], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+    const fLeftCheek = mapPointToBox(faceLandmarks[234], mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit);
+    const fRightCheek = mapPointToBox(faceLandmarks[454], mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit);
     const fWidthPx = Math.max(20, Math.hypot(fRightCheek.px - fLeftCheek.px, fRightCheek.py - fLeftCheek.py));
     const neckCenterPx = (fLeftCheek.px + fRightCheek.px) * 0.5;
     if (Math.abs(shoulderMidPx - neckCenterPx) > fWidthPx * 1.45) {
@@ -1204,7 +1208,7 @@ export function computeNecklaceBodyAnchor(
     );
 
     const fNose = faceLandmarks[1]
-      ? mapPointToBox(faceLandmarks[1], mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+      ? mapPointToBox(faceLandmarks[1], mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit)
       : null;
     if (fNose) {
       const fSpanPx = Math.max(16, Math.abs(fRightCheek.px - fLeftCheek.px));
@@ -1225,6 +1229,7 @@ export function computeNecklaceBodyAnchor(
       boxW: safeBoxW,
       boxH: safeBoxH,
       mirrored,
+      objectFit,
     });
   }
 
@@ -1233,9 +1238,9 @@ export function computeNecklaceBodyAnchor(
   // keep the necklace centered on the neck instead of drifting toward the closer shoulder.
   let neckBasePx = shoulderMidPx;
   if (faceLandmarks && faceLandmarks.length > 454) {
-    const lCheekX = (mirrored ? 1 - faceLandmarks[234].x : faceLandmarks[234].x) * safeBoxW;
-    const rCheekX = (mirrored ? 1 - faceLandmarks[454].x : faceLandmarks[454].x) * safeBoxW;
-    const faceCenterPx = (lCheekX + rCheekX) * 0.5;
+    const fCheekL = mapPointToBox(faceLandmarks[234], mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit);
+    const fCheekR = mapPointToBox(faceLandmarks[454], mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit);
+    const faceCenterPx = (fCheekL.px + fCheekR.px) * 0.5;
     if (Number.isFinite(faceCenterPx)) {
       neckBasePx =
         Math.abs(shoulderMidPx - faceCenterPx) > neckWidthPx * 0.45
@@ -1328,6 +1333,7 @@ export function computeFaceAnchors(
     boxW,
     boxH,
     mirrored = false,
+    objectFit = 'cover',
     category = '',
     audience = '',
     poseLandmarks = null,
@@ -1343,6 +1349,7 @@ export function computeFaceAnchors(
       boxW,
       boxH,
       mirrored,
+      objectFit,
       category,
     });
     if (bodyNecklace) return bodyNecklace;
@@ -1353,7 +1360,7 @@ export function computeFaceAnchors(
   const safeBoxW = Math.max(1, boxW || 1280);
   const safeBoxH = Math.max(1, boxH || 720);
   const toBox = (idx) =>
-    mapPointToBox(landmarks[idx], mediaW, mediaH, safeBoxW, safeBoxH, mirrored);
+    mapPointToBox(landmarks[idx], mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit);
   const toPctX = (px) => (px / safeBoxW) * 100;
   const toPctY = (py) => (py / safeBoxH) * 100;
   const pxDist = (a, b) => Math.hypot(b.px - a.px, b.py - a.py);
@@ -1415,17 +1422,214 @@ export function computeFaceAnchors(
       (rightJaw.px > faceCenterPx && yawOffset > 0.17) ||
       rightSideSpan < maxSideSpan * 0.56;
 
-    // Anchor horizontal X to the outer cheek/tragus edge (234/454) in pixels so aspect ratio never shifts ears
+    // Anchor directly to pre-auricular earlobe crease landmarks (93/132 left, 323/361 right)
+    // blended 60/40 so studs & earring posts consistently hit the lower fleshy earlobe center
+    // across front-facing, tilted, and turned portraits of any face shape.
+    const isRealSideLandmark = (pt, cheekPt) =>
+      Boolean(
+        pt &&
+          Math.abs(pt.px - faceCenterPx) > faceSpanPx * 0.22 &&
+          pxDist(pt, cheekPt) < faceHeightPx * 0.45
+      );
+    const left93 = landmarks[93] ? toBox(93) : null;
+    const left132 = landmarks[132] ? toBox(132) : null;
+    const right323 = landmarks[323] ? toBox(323) : null;
+    const right361 = landmarks[361] ? toBox(361) : null;
+
+    const hasLeftLobeLms = isRealSideLandmark(left93, leftCheek) && isRealSideLandmark(left132, leftCheek);
+    const hasRightLobeLms = isRealSideLandmark(right323, rightCheek) && isRealSideLandmark(right361, rightCheek);
+
+    const leftLobeBasePx = hasLeftLobeLms
+      ? left93.px * 0.85 + left132.px * 0.15
+      : leftCheek.px * 0.85 + leftJaw.px * 0.15;
+    const leftLobeBasePy = hasLeftLobeLms
+      ? left93.py * 0.6 + left132.py * 0.4
+      : leftCheek.py * 0.50 + leftJaw.py * 0.50;
+    const rightLobeBasePx = hasRightLobeLms
+      ? right323.px * 0.85 + right361.px * 0.15
+      : rightCheek.px * 0.85 + rightJaw.px * 0.15;
+    const rightLobeBasePy = hasRightLobeLms
+      ? right323.py * 0.6 + right361.py * 0.4
+      : rightCheek.py * 0.50 + rightJaw.py * 0.50;
+
+    const eyeSpan = Math.max(1, Math.hypot(dxPx, dyPx));
+    const latAxisX = dxPx / eyeSpan;
+    const latAxisY = dyPx / eyeSpan;
+    const leftAxisSign = leftOutward * latAxisX >= 0 ? 1 : -1;
+    const rightAxisSign = rightOutward * latAxisX >= 0 ? 1 : -1;
+
+    // Sample the exposed earlobe's real pixel boundary from mediaEl when available
+    // so wide/tucked lobes across different people and head turns center automatically.
+    const measureEarlobeCenterOffset = (
+      lobePx,
+      lobePy,
+      outDirX,
+      outDirY,
+      cheekPt,
+      eyePt,
+      geomDist
+    ) => {
+      if (!mediaEl || !mediaW || !mediaH || typeof document === 'undefined') return geomDist;
+      const isVid =
+        typeof mediaEl.videoWidth === 'number' &&
+        mediaEl.readyState >= 2 &&
+        mediaEl.videoWidth > 0;
+      const isImg =
+        typeof mediaEl.naturalWidth === 'number' &&
+        mediaEl.complete &&
+        mediaEl.naturalWidth > 0;
+      if (!isVid && !isImg) return geomDist;
+
+      try {
+        if (!earSampleCanvas) {
+          earSampleCanvas = document.createElement('canvas');
+          earSampleCtx = earSampleCanvas.getContext('2d', { willReadFrequently: true });
+        }
+        if (!earSampleCtx) return geomDist;
+
+        const scale =
+          objectFit === 'contain'
+            ? Math.min(safeBoxW / mediaW, safeBoxH / mediaH)
+            : Math.max(safeBoxW / mediaW, safeBoxH / mediaH);
+        const renderedW = mediaW * scale;
+        const renderedH = mediaH * scale;
+        const offsetX = (safeBoxW - renderedW) / 2;
+        const offsetY = (safeBoxH - renderedH) / 2;
+
+        const boxToSrc = (bx, by) => {
+          const normX = (bx - offsetX) / renderedW;
+          const normY = (by - offsetY) / renderedH;
+          const rawNormX = mirrored ? 1 - normX : normX;
+          return {
+            sx: rawNormX * mediaW,
+            sy: normY * mediaH,
+          };
+        };
+
+        // Sample hairless upper cheekbone skin color (never beard/sideburn/hair)
+        const skinBx = cheekPt.px * 0.62 + eyePt.px * 0.38;
+        const skinBy = cheekPt.py * 0.68 + eyePt.py * 0.32;
+        const skinSrc = boxToSrc(skinBx, skinBy);
+        const refX0 = clamp(Math.round(skinSrc.sx - 3), 0, mediaW - 7);
+        const refY0 = clamp(Math.round(skinSrc.sy - 3), 0, mediaH - 7);
+        if (earSampleCanvas.width !== 7 || earSampleCanvas.height !== 7) {
+          earSampleCanvas.width = 7;
+          earSampleCanvas.height = 7;
+        }
+        earSampleCtx.drawImage(mediaEl, refX0, refY0, 7, 7, 0, 0, 7, 7);
+        const refData = earSampleCtx.getImageData(0, 0, 7, 7).data;
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        const refN = refData.length / 4;
+        for (let i = 0; i < refData.length; i += 4) {
+          sr += refData[i];
+          sg += refData[i + 1];
+          sb += refData[i + 2];
+        }
+        sr /= refN;
+        sg /= refN;
+        sb /= refN;
+        const sLuma = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+        if (sLuma < 24) return geomDist;
+
+        // Crop small tight ROI covering earlobe outward scan up to 0.155 * neutralWidthPx
+        const maxScan = neutralWidthPx * 0.155;
+        const vertPad = Math.max(8, neutralWidthPx * 0.045);
+        const pStart = boxToSrc(lobePx - outDirX * 4, lobePy - outDirY * 4);
+        const pEnd = boxToSrc(lobePx + outDirX * maxScan, lobePy + outDirY * maxScan);
+        const vPadSrc = vertPad / Math.max(0.05, scale);
+        const sx0 = clamp(Math.floor(Math.min(pStart.sx, pEnd.sx) - vPadSrc), 0, mediaW - 2);
+        const sx1 = clamp(Math.ceil(Math.max(pStart.sx, pEnd.sx) + vPadSrc), sx0 + 2, mediaW);
+        const sy0 = clamp(Math.floor(Math.min(pStart.sy, pEnd.sy) - vPadSrc), 0, mediaH - 2);
+        const sy1 = clamp(Math.ceil(Math.max(pStart.sy, pEnd.sy) + vPadSrc), sy0 + 2, mediaH);
+        const cropW = sx1 - sx0;
+        const cropH = sy1 - sy0;
+        const dw = clamp(cropW, 12, 72);
+        const dh = clamp(cropH, 12, 72);
+        if (earSampleCanvas.width !== dw || earSampleCanvas.height !== dh) {
+          earSampleCanvas.width = dw;
+          earSampleCanvas.height = dh;
+        }
+        earSampleCtx.drawImage(mediaEl, sx0, sy0, cropW, cropH, 0, 0, dw, dh);
+        const roiData = earSampleCtx.getImageData(0, 0, dw, dh).data;
+
+        const isSkinPixel = (bx, by) => {
+          const sp = boxToSrc(bx, by);
+          const lx = Math.round(((sp.sx - sx0) / cropW) * (dw - 1));
+          const ly = Math.round(((sp.sy - sy0) / cropH) * (dh - 1));
+          if (lx < 0 || lx >= dw || ly < 0 || ly >= dh) return false;
+          const idx = (ly * dw + lx) * 4;
+          const r = roiData[idx];
+          const g = roiData[idx + 1];
+          const b = roiData[idx + 2];
+          const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+          const ratio = luma / Math.max(20, sLuma);
+          const shadeScale = clamp(ratio, 0.45, 1.25);
+          const chromaDiff = Math.hypot(r - sr * shadeScale, g - sg * shadeScale, b - sb * shadeScale);
+          const rgbDist = Math.hypot(r - sr, g - sg, b - sb);
+          if (ratio < 0.42 || (ratio > 1.38 && rgbDist > 36) || chromaDiff > 30 || rgbDist > 64) {
+            return false;
+          }
+          return true;
+        };
+
+        const perpX = -outDirY;
+        const perpY = outDirX;
+        const rowSpread = clamp(neutralWidthPx * 0.018, 2.5, 6);
+        const rowOffsets = [-rowSpread, -rowSpread * 0.5, 0, rowSpread * 0.5, rowSpread];
+        const minRim = Math.max(5, neutralWidthPx * 0.048);
+        const step = Math.max(1.1, maxScan / 44);
+        let consecNonSkin = 0;
+        let skinSteps = 0;
+        let totalSteps = 0;
+        let rimDist = -1;
+
+        for (let d = 1.5; d <= maxScan; d += step) {
+          const cx = lobePx + outDirX * d;
+          const cy = lobePy + outDirY * d;
+          let rowSkinCount = 0;
+          for (const ro of rowOffsets) {
+            if (isSkinPixel(cx + perpX * ro, cy + perpY * ro)) rowSkinCount++;
+          }
+          const hasSkin = rowSkinCount >= 2;
+          totalSteps++;
+          if (hasSkin) {
+            skinSteps++;
+            consecNonSkin = 0;
+          } else if (d >= minRim) {
+            consecNonSkin++;
+            if (consecNonSkin >= 3) {
+              rimDist = d - step * 2.2;
+              break;
+            }
+          }
+        }
+
+        if (rimDist > minRim && totalSteps >= 4 && skinSteps / totalSteps >= 0.35) {
+          const centerOffset = rimDist * 0.54;
+          return clamp(
+            centerOffset,
+            geomDist * 0.85,
+            Math.min(neutralWidthPx * 0.125, geomDist * 1.85)
+          );
+        }
+      } catch {
+        // Ignore CORS-tainted media frames silently and keep geometric fallback
+      }
+      return geomDist;
+    };
+
+    // Calibrated geometric projection onto the fleshy earlobe center
     const yawEarBackPx = (outwardDir) => {
-      const basePx = neutralWidthPx * 0.044;
+      const basePx = neutralWidthPx * 0.046;
       const absYaw = Math.abs(yawOffset);
       if (absYaw < 0.02) return basePx;
       const isFacingEar = outwardDir * yawOffset < 0;
       if (!isFacingEar) {
-        return basePx * clamp(1 - absYaw / 0.18, 0, 1);
+        return basePx * clamp(1 - absYaw / 0.17, 0.15, 1);
       }
-      const pinnaProjectionPx = faceHeightPx * 0.11 * absYaw;
-      return basePx + pinnaProjectionPx;
+      return basePx + neutralWidthPx * 0.122 * absYaw;
     };
 
     const isGentsSingleStud =
@@ -1462,19 +1666,40 @@ export function computeFaceAnchors(
 
     const leftFacing = leftOutward * yawOffset < 0;
     const rightFacing = rightOutward * yawOffset < 0;
+    const leftGeomDist = yawEarBackPx(leftOutward);
+    const rightGeomDist = yawEarBackPx(rightOutward);
+    const leftOutDirX = latAxisX * leftAxisSign;
+    const leftOutDirY = latAxisY * leftAxisSign;
+    const rightOutDirX = latAxisX * rightAxisSign;
+    const rightOutDirY = latAxisY * rightAxisSign;
+
+    const leftProjPx = showLeftAnchor
+      ? measureEarlobeCenterOffset(
+          leftLobeBasePx,
+          leftLobeBasePy,
+          leftOutDirX,
+          leftOutDirY,
+          leftCheek,
+          leftEye,
+          leftGeomDist
+        )
+      : leftGeomDist;
+    const rightProjPx = showRightAnchor
+      ? measureEarlobeCenterOffset(
+          rightLobeBasePx,
+          rightLobeBasePy,
+          rightOutDirX,
+          rightOutDirY,
+          rightCheek,
+          rightEye,
+          rightGeomDist
+        )
+      : rightGeomDist;
 
     const leftAnchor = {
       key: 'ear-left',
-      x: clamp(
-        toPctX(
-          leftCheek.px * 0.85 +
-          leftJaw.px * 0.15 +
-          leftOutward * yawEarBackPx(leftOutward)
-        ),
-        2,
-        98
-      ),
-      y: clamp(toPctY(leftCheek.py * 0.32 + leftJaw.py * 0.68), 6, 94),
+      x: clamp(toPctX(leftLobeBasePx + leftOutDirX * leftProjPx), 2, 98),
+      y: clamp(toPctY(leftLobeBasePy + leftOutDirY * leftProjPx), 6, 94),
       scale: earScale * (leftFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.35,
       rotateX: clamp(pitchDeg * 0.45, -8, 8),
@@ -1483,16 +1708,8 @@ export function computeFaceAnchors(
     };
     const rightAnchor = {
       key: 'ear-right',
-      x: clamp(
-        toPctX(
-          rightCheek.px * 0.85 +
-          rightJaw.px * 0.15 +
-          rightOutward * yawEarBackPx(rightOutward)
-        ),
-        2,
-        98
-      ),
-      y: clamp(toPctY(rightCheek.py * 0.32 + rightJaw.py * 0.68), 6, 94),
+      x: clamp(toPctX(rightLobeBasePx + rightOutDirX * rightProjPx), 2, 98),
+      y: clamp(toPctY(rightLobeBasePy + rightOutDirY * rightProjPx), 6, 94),
       scale: earScale * (rightFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.35,
       rotateX: clamp(pitchDeg * 0.45, -8, 8),
@@ -1628,6 +1845,7 @@ export function computeFaceAnchors(
       boxW: safeBoxW,
       boxH: safeBoxH,
       mirrored,
+      objectFit,
     });
 
     let tikkaPx = forehead.px;
@@ -1649,7 +1867,7 @@ export function computeFaceAnchors(
 
       // ── Establish coordinate landmarks ────────────────────────────────────
       const glabellaBox = landmarks[9]
-        ? mapPointToBox(landmarks[9], mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+        ? mapPointToBox(landmarks[9], mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit)
         : null;
       const eyebrowPy = eyebrowPosition.py;         // Y of highest eyebrow point (larger = lower on screen)
       const lm10py = forehead.py;                   // Y of landmark 10 — top of forehead mesh
@@ -1720,7 +1938,7 @@ export function computeFaceAnchors(
     } else {
       // No forehead mesh fallback — place tikka 30% of face height above glabella.
       const glabellaFallback = landmarks[9]
-        ? mapPointToBox(landmarks[9], mediaW, mediaH, safeBoxW, safeBoxH, mirrored)
+        ? mapPointToBox(landmarks[9], mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit)
         : null;
       tikkaPx = forehead.px;
       tikkaPy = glabellaFallback

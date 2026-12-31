@@ -1740,100 +1740,8 @@ function buildDesignMatchedRingBackTexture(frontCanvas, piece = {}) {
   const primarySide = leftCols.length >= rightCols.length ? leftCols : rightCols;
   const patchCols = primarySide.length >= 6 ? primarySide : allCols;
 
-  // Measure horizontal design texture variance along sampled shoulder band
-  let avgLumDiff = 0;
-  let lumPairs = 0;
-  for (let i = 1; i < patchCols.length; i++) {
-    const prev = patchCols[i - 1];
-    const curr = patchCols[i];
-    if (curr.x !== prev.x + 1) continue;
-    for (let k = 0; k < 8; k++) {
-      const frac = 0.2 + (k / 7) * 0.6;
-      const py = Math.round(prev.minY + frac * (prev.span - 1));
-      const cy = Math.round(curr.minY + frac * (curr.span - 1));
-      const pIdx = (py * fw + prev.x) * 4;
-      const cIdx = (cy * fw + curr.x) * 4;
-      const pL = 0.299 * data[pIdx] + 0.587 * data[pIdx + 1] + 0.114 * data[pIdx + 2];
-      const cL = 0.299 * data[cIdx] + 0.587 * data[cIdx + 1] + 0.114 * data[cIdx + 2];
-      avgLumDiff += Math.abs(cL - pL);
-      lumPairs++;
-    }
-  }
-  const hasShoulderPattern = lumPairs > 12 && avgLumDiff / lumPairs > 5.5;
-
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = outW;
-  outCanvas.height = outH;
-  const octx = outCanvas.getContext('2d');
-  if (!octx) return null;
-
-  if (hasShoulderPattern && patchCols.length >= 8) {
-    // Replicate & mirror the ring's real patterned/grooved/pavé shoulder patch cleanly
-    const patchCanvas = document.createElement('canvas');
-    patchCanvas.width = patchCols.length;
-    patchCanvas.height = outH;
-    const pctx = patchCanvas.getContext('2d');
-    if (pctx) {
-      const pImg = pctx.createImageData(patchCols.length, outH);
-      for (let i = 0; i < patchCols.length; i++) {
-        const col = patchCols[i];
-        for (let oy = 0; oy < outH; oy++) {
-          const sy = col.minY + (oy / (outH - 1)) * (col.span - 1);
-          const y0 = Math.floor(sy);
-          const y1 = Math.min(fh - 1, y0 + 1);
-          const fy = sy - y0;
-          const i0 = (y0 * fw + col.x) * 4;
-          const i1 = (y1 * fw + col.x) * 4;
-          const a0 = data[i0 + 3] / 255;
-          const a1 = data[i1 + 3] / 255;
-          const a = Math.max(1e-3, a0 * (1 - fy) + a1 * fy);
-          const dst = (oy * patchCols.length + i) * 4;
-          pImg.data[dst] = Math.min(255, Math.round((data[i0] * a0 * (1 - fy) + data[i1] * a1 * fy) / a));
-          pImg.data[dst + 1] = Math.min(255, Math.round((data[i0 + 1] * a0 * (1 - fy) + data[i1 + 1] * a1 * fy) / a));
-          pImg.data[dst + 2] = Math.min(255, Math.round((data[i0 + 2] * a0 * (1 - fy) + data[i1 + 2] * a1 * fy) / a));
-          pImg.data[dst + 3] = 255;
-        }
-      }
-      pctx.putImageData(pImg, 0, 0);
-
-      // Tile 4 mirrored repeats across outW for continuous ring design without distortion
-      const tileW = outW / 4;
-      for (let t = 0; t < 4; t++) {
-        octx.save();
-        if (t % 2 === 1) {
-          octx.translate((t + 1) * tileW, 0);
-          octx.scale(-1, 1);
-          octx.drawImage(patchCanvas, 0, 0, patchCols.length, outH, 0, 0, tileW, outH);
-        } else {
-          octx.drawImage(patchCanvas, 0, 0, patchCols.length, outH, t * tileW, 0, tileW, outH);
-        }
-        octx.restore();
-      }
-
-      const img = octx.getImageData(0, 0, outW, outH);
-      for (let y = 0; y < outH; y++) {
-        const v = y / (outH - 1);
-        const edgeRim = Math.min(v, 1 - v) < 0.08 ? 0.85 + (Math.min(v, 1 - v) / 0.08) * 0.15 : 1.0;
-        for (let x = 0; x < outW; x++) {
-          const u = x / (outW - 1);
-          const wrap = (0.85 + 0.15 * Math.sin(u * Math.PI)) * edgeRim;
-          const p = (y * outW + x) * 4;
-          img.data[p] = Math.min(255, Math.round(img.data[p] * wrap));
-          img.data[p + 1] = Math.min(255, Math.round(img.data[p + 1] * wrap));
-          img.data[p + 2] = Math.min(255, Math.round(img.data[p + 2] * wrap));
-        }
-      }
-      octx.putImageData(img, 0, 0);
-      return {
-        canvas: outCanvas,
-        width: outW,
-        height: outH,
-        aspect: outW / outH,
-        isPatternMatched: true,
-      };
-    }
-  }
-
+  // Always build a clean, seamless brushed/polished metal band directly from real shoulder
+  // pixel color & vertical light profile (never mirror-tiling slanted corner slices into zigzag chevrons).
   // Smooth plain metal profile averaged directly from real shoulder rows (filtering white stone glints if colored metal)
   const profR = new Float32Array(outH);
   const profG = new Float32Array(outH);
@@ -1874,6 +1782,13 @@ function buildDesignMatchedRingBackTexture(frontCanvas, piece = {}) {
     void piece;
     return null;
   }
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const octx = outCanvas.getContext('2d');
+  if (!octx) return null;
+  void patchCols;
 
   const meanR = fallbackR / fallbackW;
   const meanG = fallbackG / fallbackW;
@@ -2224,6 +2139,454 @@ function enhanceBraceletCrispnessRGBA(
 }
 
 /**
+ * Fills small internal background-removed white glare spots inside solid ring metal bands
+ * without filling genuine open central finger bores or large open filigree cavities.
+ */
+export function inpaintInternalGlareHoles(srcCanvas) {
+  if (!srcCanvas || typeof srcCanvas.getContext !== 'function') return srcCanvas;
+  const w = srcCanvas.width || 0;
+  const h = srcCanvas.height || 0;
+  if (w < 16 || h < 16) return srcCanvas;
+  const ctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return srcCanvas;
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const { data } = imgData;
+  const maxSpeckH = Math.max(4, Math.min(20, Math.round(h * 0.13)));
+  const maxSpeckW = Math.max(4, Math.min(24, Math.round(w * 0.08)));
+
+  const colFirstFg = new Int32Array(w).fill(-1);
+  const colLastFg = new Int32Array(w).fill(-1);
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      if (data[(y * w + x) * 4 + 3] > 60) {
+        if (colFirstFg[x] === -1) colFirstFg[x] = y;
+        colLastFg[x] = y;
+      }
+    }
+  }
+
+  const copy = new Uint8ClampedArray(data);
+  let changed = false;
+  for (let x = 2; x < w - 2; x++) {
+    const f0 = colFirstFg[x];
+    const f1 = colLastFg[x];
+    if (f0 < 0 || f1 - f0 < 8) continue;
+    let y = f0 + 2;
+    while (y <= f1 - 2) {
+      if (copy[(y * w + x) * 4 + 3] > 60) {
+        y++;
+        continue;
+      }
+      const gapStart = y;
+      while (y <= f1 - 2 && copy[(y * w + x) * 4 + 3] <= 60) y++;
+      const gapEnd = y - 1;
+      const gapH = gapEnd - gapStart + 1;
+      if (gapH > maxSpeckH) continue;
+
+      // Verify left/right neighbors also enclose this spot horizontally so side notches/bores aren't bridged
+      const midY = Math.round((gapStart + gapEnd) * 0.5);
+      let leftSolid = false;
+      for (let lx = x - 1; lx >= Math.max(0, x - maxSpeckW); lx--) {
+        if (copy[(midY * w + lx) * 4 + 3] > 100) {
+          leftSolid = true;
+          break;
+        }
+      }
+      let rightSolid = false;
+      for (let rx = x + 1; rx <= Math.min(w - 1, x + maxSpeckW); rx++) {
+        if (copy[(midY * w + rx) * 4 + 3] > 100) {
+          rightSolid = true;
+          break;
+        }
+      }
+      if (!leftSolid || !rightSolid) continue;
+
+      const topIdx = ((gapStart - 1) * w + x) * 4;
+      const botIdx = ((gapEnd + 1) * w + x) * 4;
+      if (copy[topIdx + 3] < 80 || copy[botIdx + 3] < 80) continue;
+
+      for (let gy = gapStart; gy <= gapEnd; gy++) {
+        const t = (gy - gapStart + 1) / (gapH + 1);
+        const dst = (gy * w + x) * 4;
+        data[dst] = Math.round(copy[topIdx] * (1 - t) + copy[botIdx] * t);
+        data[dst + 1] = Math.round(copy[topIdx + 1] * (1 - t) + copy[botIdx + 1] * t);
+        data[dst + 2] = Math.round(copy[topIdx + 2] * (1 - t) + copy[botIdx + 2] * t);
+        data[dst + 3] = 255;
+        changed = true;
+      }
+    }
+  }
+  if (changed) ctx.putImageData(imgData, 0, 0);
+  return srcCanvas;
+}
+
+/**
+ * Photorealistically unwraps 3/4 diagonal/elliptical ring photographs (where both outer sculpted
+ * face and open circular bore appear at an angle) along their true outward radial normal,
+ * keeping 100% crisp motif/diamond-cut detail and natural ring width without barrel stretching.
+ */
+export function unwrapTilted34RingFront(srcCanvas) {
+  if (!srcCanvas || typeof srcCanvas.getContext !== 'function' || typeof document === 'undefined') {
+    return null;
+  }
+  const w = srcCanvas.width || 0;
+  const h = srcCanvas.height || 0;
+  if (w < 32 || h < 32) return null;
+  const ctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  const { data } = ctx.getImageData(0, 0, w, h);
+
+  let minX = w;
+  let maxX = -1;
+  let minY = h;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (data[row + x * 4 + 3] > 40) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX <= minX + 20 || maxY <= minY + 20) return null;
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+  const boxAspect = bw / Math.max(1, bh);
+  // 3/4 open-ellipse rings sit near [0.70..1.52]; wide straight-on rings (>1.52) use direct horizontal alignment
+  if (boxAspect < 0.70 || boxAspect > 1.52) return null;
+
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  const halfMin = Math.min(bw, bh) * 0.5;
+  const halfMax = Math.max(bw, bh) * 0.5;
+
+  // Verify genuine hollow central bore so solid round medallion rings aren't misclassified
+  const holeR = halfMin * 0.24;
+  let holeTot = 0;
+  let holeEmpty = 0;
+  for (let y = Math.floor(cy - holeR); y <= Math.ceil(cy + holeR); y++) {
+    if (y < 0 || y >= h) continue;
+    for (let x = Math.floor(cx - holeR); x <= Math.ceil(cx + holeR); x++) {
+      if (x < 0 || x >= w) continue;
+      if (Math.hypot(x - cx, y - cy) <= holeR) {
+        holeTot++;
+        if (data[(y * w + x) * 4 + 3] <= 40) holeEmpty++;
+      }
+    }
+  }
+  if (holeTot < 12 || holeEmpty / holeTot < 0.36) return null;
+
+  // Cast 180 inward radial rays to trace the outer ring wall separately from the interior bore wall
+  const bins = 180;
+  const rOutBins = new Float32Array(bins);
+  const rInBins = new Float32Array(bins);
+  const thickBins = new Float32Array(bins);
+  const valid = new Uint8Array(bins);
+  let validCount = 0;
+
+  const rMaxScan = Math.hypot(bw, bh) * 0.58;
+  const rMinScan = Math.max(4, Math.floor(halfMin * 0.14));
+
+  for (let b = 0; b < bins; b++) {
+    const theta = (b / bins) * Math.PI * 2;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+
+    let rOut = -1;
+    let consecFg = 0;
+    for (let r = rMaxScan; r >= rMinScan; r--) {
+      const sx = Math.round(cx + cosT * r);
+      const sy = Math.round(cy + sinT * r);
+      const fg = sx >= 0 && sx < w && sy >= 0 && sy < h && data[(sy * w + sx) * 4 + 3] > 42;
+      if (fg) {
+        consecFg++;
+        if (consecFg >= 3) {
+          rOut = r + 2;
+          break;
+        }
+      } else {
+        consecFg = 0;
+      }
+    }
+    if (rOut <= rMinScan) continue;
+
+    // Step inward across solid outer band until hitting the central empty cavity (>= 4px gap)
+    let rIn = rOut;
+    let emptyRun = 0;
+    for (let r = rOut - 1; r >= rMinScan; r--) {
+      const sx = Math.round(cx + cosT * r);
+      const sy = Math.round(cy + sinT * r);
+      const fg = sx >= 0 && sx < w && sy >= 0 && sy < h && data[(sy * w + sx) * 4 + 3] > 42;
+      if (fg) {
+        rIn = r;
+        emptyRun = 0;
+      } else {
+        emptyRun++;
+        if (emptyRun >= 4) break;
+      }
+    }
+
+    const thick = rOut - rIn + 1;
+    if (thick >= 6) {
+      rOutBins[b] = rOut;
+      rInBins[b] = rIn;
+      thickBins[b] = thick;
+      valid[b] = 1;
+      validCount++;
+    }
+  }
+
+  if (validCount < bins * 0.65) return null;
+
+  // Compute centroid of foreground metal vs interior hollow bore to identify the front sculpted face vector
+  let fgSumX = 0;
+  let fgSumY = 0;
+  let fgCount = 0;
+  let boreSumX = 0;
+  let boreSumY = 0;
+  let boreCount = 0;
+  const stepScan = bw > 220 || bh > 220 ? 2 : 1;
+  for (let y = minY; y <= maxY; y += stepScan) {
+    for (let x = minX; x <= maxX; x += stepScan) {
+      const a = data[(y * w + x) * 4 + 3];
+      if (a > 42) {
+        fgSumX += x;
+        fgSumY += y;
+        fgCount++;
+      } else if (Math.abs(x - cx) <= bw * 0.36 && Math.abs(y - cy) <= bh * 0.36) {
+        boreSumX += x;
+        boreSumY += y;
+        boreCount++;
+      }
+    }
+  }
+  let dirFrontX = 0;
+  let dirFrontY = -1;
+  let hasFrontDir = false;
+  if (fgCount > 20 && boreCount > 12) {
+    const fgCx = fgSumX / fgCount;
+    const fgCy = fgSumY / fgCount;
+    const bCx = boreSumX / boreCount;
+    const bCy = boreSumY / boreCount;
+    const vx = fgCx - bCx;
+    const vy = fgCy - bCy;
+    const vLen = Math.hypot(vx, vy);
+    if (vLen >= halfMin * 0.03) {
+      dirFrontX = vx / vLen;
+      dirFrontY = vy / vLen;
+      hasFrontDir = true;
+    }
+  }
+
+  // Smooth rOutBins slightly across adjacent angular bins so sharp bezel corners don't saw-tooth the rim
+  const smoothROut = new Float32Array(bins);
+  for (let b = 0; b < bins; b++) {
+    if (!valid[b]) continue;
+    let rSum = 0;
+    let rCnt = 0;
+    for (let k = -3; k <= 3; k++) {
+      const nb = (b + k + bins) % bins;
+      if (valid[nb]) {
+        rSum += rOutBins[nb];
+        rCnt++;
+      }
+    }
+    smoothROut[b] = rCnt > 0 ? rSum / rCnt : rOutBins[b];
+  }
+  for (let b = 0; b < bins; b++) {
+    if (valid[b]) rOutBins[b] = smoothROut[b];
+  }
+
+  // Locate front face center angle maximizing smoothed radial wall thickness weighted toward the exterior face
+  const winBins = Math.round((32 / 360) * bins);
+  let bestBin = -1;
+  let bestThickSum = -1;
+  for (let b = 0; b < bins; b++) {
+    if (!valid[b]) continue;
+    let sum = 0;
+    let cnt = 0;
+    for (let k = -winBins; k <= winBins; k++) {
+      const nb = (b + k + bins) % bins;
+      if (valid[nb]) {
+        sum += thickBins[nb];
+        cnt++;
+      }
+    }
+    if (cnt >= winBins) {
+      let score = sum / cnt;
+      if (hasFrontDir) {
+        const thetaB = (b / bins) * Math.PI * 2;
+        const frontDot = Math.cos(thetaB) * dirFrontX + Math.sin(thetaB) * dirFrontY;
+        score *= 0.55 + 0.65 * Math.max(0, frontDot);
+      }
+      if (score > bestThickSum) {
+        bestThickSum = score;
+        bestBin = b;
+      }
+    }
+  }
+  if (bestBin < 0) return null;
+
+  const frontPeakCenterTheta = (bestBin / bins) * Math.PI * 2;
+  const frontArcHalfBins = Math.round((96 / 360) * bins);
+  const frontThicks = [];
+  for (let k = -frontArcHalfBins; k <= frontArcHalfBins; k++) {
+    const nb = (bestBin + k + bins) % bins;
+    if (valid[nb]) frontThicks.push(thickBins[nb]);
+  }
+  frontThicks.sort((a, b) => a - b);
+  if (frontThicks.length < 20) return null;
+  const bandThick = frontThicks[Math.min(frontThicks.length - 1, Math.floor(frontThicks.length * 0.72))];
+
+  // Trim both ends cleanly at the transition from sculpted front band to thin inner bore rim
+  const minBinsArc = Math.round((62 / 360) * bins);
+  const maxBinsArc = Math.round((92 / 360) * bins);
+  const edgeCutoff = bandThick * 0.56;
+  let negSteps = 0;
+  let negMiss = 0;
+  for (let k = 1; k <= maxBinsArc; k++) {
+    const nb = (bestBin - k + bins) % bins;
+    if (valid[nb] && thickBins[nb] >= edgeCutoff) {
+      negSteps = k;
+      negMiss = 0;
+    } else {
+      negMiss++;
+      if (negMiss >= 3) break;
+    }
+  }
+  let posSteps = 0;
+  let posMiss = 0;
+  for (let k = 1; k <= maxBinsArc; k++) {
+    const nb = (bestBin + k + bins) % bins;
+    if (valid[nb] && thickBins[nb] >= edgeCutoff) {
+      posSteps = k;
+      posMiss = 0;
+    } else {
+      posMiss++;
+      if (posMiss >= 3) break;
+    }
+  }
+  negSteps = Math.max(minBinsArc, negSteps);
+  posSteps = Math.max(minBinsArc, posSteps);
+
+  // Keep the sculpted centerpiece (bestBin) centered near u = 0.5; only nudge minimally and symmetrically
+  // so an asymmetric dark inner bore wall cannot pull the motif off-center or drag inner wall pixels in.
+  const rawShift = (posSteps - negSteps) * 0.5;
+  const maxShiftBins = Math.round((3 / 360) * bins);
+  const centerShiftBins = Math.max(-maxShiftBins, Math.min(maxShiftBins, rawShift));
+  const frontCenterTheta = frontPeakCenterTheta + (centerShiftBins / bins) * Math.PI * 2;
+  const activeCenterBin = Math.round(bestBin + centerShiftBins);
+  const symMaxBinsArc = Math.round((70 / 360) * bins);
+  const padBins = Math.round((8 / 360) * bins);
+  const spanHalfBins = Math.max(minBinsArc, Math.min(symMaxBinsArc, Math.min(negSteps, posSteps) + padBins));
+
+  const rOutMedList = [];
+  for (let k = -spanHalfBins; k <= spanHalfBins; k++) {
+    const nb = ((activeCenterBin + k) % bins + bins) % bins;
+    if (valid[nb]) rOutMedList.push(rOutBins[nb]);
+  }
+  rOutMedList.sort((a, b) => a - b);
+  const avgOuterR = rOutMedList[Math.floor(rOutMedList.length * 0.5)] || halfMax * 0.9;
+
+  // Sweep left-to-right across the front arc, keeping right-handed (u, v) image orientation
+  const sinFC = Math.sin(frontCenterTheta);
+  const cosFC = Math.cos(frontCenterTheta);
+  const isSideVertical = Math.abs(sinFC) < 0.25;
+  const dirSign = isSideVertical ? (cosFC < 0 ? 1 : -1) : sinFC > 0 ? -1 : 1;
+  const rOutIsTop = isSideVertical ? cosFC < 0 : sinFC < 0;
+
+  const outW = 512;
+  const halfArcCirc = Math.PI * avgOuterR * ((spanHalfBins * 2) / bins);
+  const naturalAspect = Math.max(2.6, Math.min(8.5, halfArcCirc / Math.max(8, bandThick)));
+  const outH = Math.max(64, Math.min(160, Math.round(outW / naturalAspect)));
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const octx = outCanvas.getContext('2d', { willReadFrequently: true });
+  if (!octx) return null;
+  const outImg = octx.createImageData(outW, outH);
+  const out = outImg.data;
+  const arcHalfRad = (spanHalfBins / bins) * Math.PI * 2;
+
+  for (let ox = 0; ox < outW; ox++) {
+    const u = ox / Math.max(1, outW - 1);
+    const theta = frontCenterTheta + dirSign * ((u - 0.5) * 2 * arcHalfRad);
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+
+    const normTheta = ((theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const binF = (normTheta / (Math.PI * 2)) * bins;
+    const b0 = Math.floor(binF) % bins;
+    const b1 = (b0 + 1) % bins;
+    const bf = binF - Math.floor(binF);
+
+    let rOut = avgOuterR;
+    let localThick = bandThick;
+    if (valid[b0] && valid[b1]) {
+      rOut = rOutBins[b0] * (1 - bf) + rOutBins[b1] * bf;
+      localThick = thickBins[b0] * (1 - bf) + thickBins[b1] * bf;
+    } else if (valid[b0]) {
+      rOut = rOutBins[b0];
+      localThick = thickBins[b0];
+    } else if (valid[b1]) {
+      rOut = rOutBins[b1];
+      localThick = thickBins[b1];
+    }
+    // Keep outer band solid cleanly around curved shoulders without crossing into empty inner cavity
+    const spanT = Math.max(bandThick * 0.66, Math.min(bandThick * 1.08, localThick));
+    const rStart = rOut - spanT + 1;
+    const rEnd = rOut;
+
+    const raySamples = [];
+    let lastOpaque = [212, 175, 92];
+    for (let oy = 0; oy < outH; oy++) {
+      const v = oy / Math.max(1, outH - 1);
+      const r = rOutIsTop
+        ? rEnd - v * (rEnd - rStart)
+        : rStart + v * (rEnd - rStart);
+      const sx = cx + cosT * r;
+      const sy = cy + sinT * r;
+      const [pr, pg, pb, pa] = samplePremulBilinear(data, w, h, sx, sy);
+      if (pa > 64) lastOpaque = [pr, pg, pb];
+      raySamples.push([pr, pg, pb, pa]);
+    }
+    let nextOpaque = lastOpaque;
+    for (let oy = outH - 1; oy >= 0; oy--) {
+      const [pr, pg, pb, pa] = raySamples[oy];
+      if (pa > 64) {
+        nextOpaque = [pr, pg, pb];
+      }
+      const dIdx = (oy * outW + ox) * 4;
+      if (pa > 64) {
+        out[dIdx] = pr;
+        out[dIdx + 1] = pg;
+        out[dIdx + 2] = pb;
+        out[dIdx + 3] = 255;
+      } else {
+        // Fill sub-pixel alpha gaps from adjacent solid metal along same radial slice (never paint black 0,0,0)
+        out[dIdx] = nextOpaque[0];
+        out[dIdx + 1] = nextOpaque[1];
+        out[dIdx + 2] = nextOpaque[2];
+        out[dIdx + 3] = 245;
+      }
+    }
+  }
+
+  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.34, contrast: 1.06 });
+  octx.putImageData(outImg, 0, 0);
+  return {
+    canvas: outCanvas,
+    width: outW,
+    height: outH,
+    aspect: outW / outH,
+  };
+}
+
+/**
  * Prepares both front and back texture canvases from the user's actual SQL Server
  * ring image so the ring covers the full 360° finger circumference cleanly.
  */
@@ -2256,7 +2619,7 @@ export async function prepareRingTextureSet(
       ? piece.images[piece.images.length - 1]?.url || null
       : null;
 
-  const cacheKey = `set-v13|${imageUrl}|${backAngleUrl || ''}|${metalKey}|${
+  const cacheKey = `set-v17|${imageUrl}|${backAngleUrl || ''}|${metalKey}|${
     isGentsRing ? 'g' : 'f'
   }|${rawImage ? 'raw' : 'split'}|${ringView}`;
   if (textureCache.has(cacheKey)) {
@@ -2286,6 +2649,24 @@ export async function prepareRingTextureSet(
     const bgInfo = getRingForegroundMaskAndBg(data, w, h);
     if (!bgInfo.hasAlphaBg && bgInfo.bg) {
       keyOpaqueStudioBackground(work, bgInfo.bg);
+    }
+
+    if (!isBraceletPiece) {
+      inpaintInternalGlareHoles(work);
+    }
+
+    if (!isBraceletPiece && mode === 'split') {
+      const tilted34 = unwrapTilted34RingFront(work);
+      if (tilted34?.canvas) {
+        const smoothBack =
+          buildDesignMatchedRingBackTexture(tilted34.canvas, piece) ||
+          generateRingBackViewTexture(piece, tilted34.canvas);
+        return {
+          hasDistinctBack: false,
+          front: tilted34,
+          back: smoothBack || tilted34,
+        };
+      }
     }
 
     const oriented = isBraceletPiece ? orientBraceletCuffFrontDown(work) : work;

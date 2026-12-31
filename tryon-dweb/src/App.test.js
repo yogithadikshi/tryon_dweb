@@ -31,6 +31,7 @@ import {
   detectBackArcCutY,
   generateRingBackViewTexture,
   getRingMetalBackPalette,
+  inpaintInternalGlareHoles,
   levelBraceletArcStrip,
   normalizeRingOuterShoulderEdges,
   polarUnwrapBraceletData,
@@ -39,6 +40,7 @@ import {
   unwrapCurvedStrapBraceletData,
   unwrapEllipticalBraceletData,
   unwrapLinearBraceletData,
+  unwrapTilted34RingFront,
 } from './services/ringAssetAnalyzer';
 
 const {
@@ -2926,6 +2928,38 @@ test('Gents Stud shows single ear only: default left ear when front-facing, swit
   });
   expect(womensFront.anchors[0].opacity).toBe(1);
   expect(womensFront.anchors[1].opacity).toBe(1);
+
+  // Anatomical earlobe landmarks (93/132 & 323/361) place stud at lower fleshy lobe & honor objectFit contain
+  const realFace = Array.from({ length: 468 }, () => ({ x: 0.5, y: 0.45, z: 0 }));
+  realFace[10] = { x: 0.5, y: 0.16 };
+  realFace[152] = { x: 0.5, y: 0.68 };
+  realFace[33] = { x: 0.38, y: 0.32 };
+  realFace[263] = { x: 0.62, y: 0.32 };
+  realFace[234] = { x: 0.30, y: 0.38 };
+  realFace[93] = { x: 0.30, y: 0.42 };
+  realFace[132] = { x: 0.31, y: 0.46 };
+  realFace[177] = { x: 0.33, y: 0.45 };
+  realFace[454] = { x: 0.70, y: 0.38 };
+  realFace[323] = { x: 0.70, y: 0.42 };
+  realFace[361] = { x: 0.69, y: 0.46 };
+  realFace[401] = { x: 0.67, y: 0.45 };
+  realFace[1] = { x: 0.5, y: 0.44 };
+
+  const containedPortrait = computeFaceAnchors(realFace, 'earrings', {
+    mediaW: 600,
+    mediaH: 900,
+    boxW: 845,
+    boxH: 780,
+    mirrored: false,
+    objectFit: 'contain',
+    category: 'Gents Stud',
+  });
+  expect(containedPortrait.anchors[1].opacity).toBe(1);
+  // Portrait height=900 fits boxH=780 (renderedW=520, offsetX=162.5): 0.70 -> 62.3% (stays on ear, not cover-zoomed to 70%+)
+  expect(containedPortrait.anchors[1].x).toBeGreaterThan(62);
+  expect(containedPortrait.anchors[1].x).toBeLessThan(65);
+  // Y lands at 60/40 blend of 323(42%) and 361(46%) = 43.6% (lower fleshy earlobe, well below 454 at 38%)
+  expect(containedPortrait.anchors[1].y).toBeCloseTo(43.6, 0);
 });
 
 test('necklace anchor scales cleanly across close-up and full-torso frames to cover full neck width', () => {
@@ -3921,4 +3955,90 @@ test('continuous 360 ring mesh closes seam-free and normalizeRingOuterShoulderEd
   for (let x = 78; x < 80 + 120; x++) {
     expect(atlas.canvas._data[(20 * atlas.canvas.width + x) * 4 + 3]).toBeGreaterThanOrEqual(240);
   }
+});
+
+test('unwrapTilted34RingFront unwraps 3/4 oval rings proportionally and inpaintInternalGlareHoles fills glare specks', () => {
+  const origCreate = document.createElement.bind(document);
+  const makeBufCanvas = (initW, initH) => {
+    const st = { w: initW, h: initH, d: new Uint8ClampedArray(initW * initH * 4) };
+    const sync = () => {
+      const need = st.w * st.h * 4;
+      if (st.d.length !== need) st.d = new Uint8ClampedArray(need);
+    };
+    return {
+      get width() { return st.w; },
+      set width(v) { st.w = v; sync(); },
+      get height() { return st.h; },
+      set height(v) { st.h = v; sync(); },
+      get _data() { sync(); return st.d; },
+      getContext: () => ({
+        getImageData: () => ({ data: st.d }),
+        putImageData: (img) => st.d.set(img.data),
+        createImageData: (cw, ch) => ({ data: new Uint8ClampedArray(cw * ch * 4), width: cw, height: ch }),
+      }),
+    };
+  };
+
+  // 1) Test glare inpainting fills a small 3x3 internal speck inside solid metal while leaving wide ring bore untouched
+  const glW = 60;
+  const glH = 60;
+  const glareCanvas = makeBufCanvas(glW, glH);
+  for (let y = 10; y < 50; y++) {
+    for (let x = 10; x < 50; x++) {
+      const idx = (y * glW + x) * 4;
+      glareCanvas._data[idx] = 220;
+      glareCanvas._data[idx + 1] = 175;
+      glareCanvas._data[idx + 2] = 60;
+      glareCanvas._data[idx + 3] = 255;
+    }
+  }
+  // Small internal 3x3 glare hole in band at (20..22, 15..17)
+  for (let y = 15; y <= 17; y++) {
+    for (let x = 20; x <= 22; x++) {
+      glareCanvas._data[(y * glW + x) * 4 + 3] = 0;
+    }
+  }
+  // Wide central bore cavity at (25..35, 22..38) -> height 17 > maxSpeckH=8 must stay transparent
+  for (let y = 22; y <= 38; y++) {
+    for (let x = 25; x <= 35; x++) {
+      glareCanvas._data[(y * glW + x) * 4 + 3] = 0;
+    }
+  }
+  inpaintInternalGlareHoles(glareCanvas);
+  expect(glareCanvas._data[(16 * glW + 21) * 4 + 3]).toBe(255);
+  expect(glareCanvas._data[(30 * glW + 30) * 4 + 3]).toBe(0);
+
+  // 2) Test unwrapTilted34RingFront on a synthetic 3/4 diagonal oval gold ring (like GGR004)
+  const w = 120;
+  const h = 120;
+  const oval = makeBufCanvas(w, h);
+  const cx = 60;
+  const cy = 60;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const r = Math.hypot(dx, dy);
+      const ang = Math.atan2(dy, dx);
+      // Thicker outer diamond face on upper-left (-3π/4)
+      const isFront = Math.cos(ang + Math.PI * 0.75) > 0;
+      const rIn = isFront ? 24 : 38;
+      const rOut = 48;
+      if (r >= rIn && r <= rOut) {
+        const idx = (y * w + x) * 4;
+        oval._data[idx] = 235;
+        oval._data[idx + 1] = 185;
+        oval._data[idx + 2] = 55;
+        oval._data[idx + 3] = 255;
+      }
+    }
+  }
+  jest.spyOn(document, 'createElement').mockImplementation((tag) => {
+    if (tag === 'canvas') return makeBufCanvas(512, 128);
+    return origCreate(tag);
+  });
+  const unwrapped = unwrapTilted34RingFront(oval);
+  expect(unwrapped).not.toBeNull();
+  expect(unwrapped.aspect).toBeGreaterThanOrEqual(2.6);
+  expect(unwrapped.canvas._data[(Math.floor(unwrapped.height / 2) * unwrapped.width + Math.floor(unwrapped.width / 2)) * 4 + 3]).toBeGreaterThanOrEqual(240);
 });

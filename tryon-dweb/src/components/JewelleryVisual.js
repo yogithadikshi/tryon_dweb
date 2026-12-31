@@ -252,12 +252,12 @@ export default function JewelleryVisual({
       return Object.keys(base).length ? base : undefined;
     }
 
-    // Align the earring's actual piercing post (center for studs, top stud for drops) with TryOnStudio's ear anchor
+    // Align the earring's actual piercing post (center for studs, top stud for drops) with TryOnStudio's ear anchor (50% 9%)
     const hFrac = Math.min(1, 1 / (1.5 * Math.max(0.35, activeEarringMeta.aspect)));
     const postYFrac = hFrac * (activeEarringMeta.anchorYRatio ?? 0.11);
-    const targetY = activeEarringMeta.isStud ? 0.14 : 0.09;
+    const targetY = 0.09;
     const shiftPct = (targetY - postYFrac) * 100;
-    const studScale = activeEarringMeta.isStud ? 'scale(0.42) ' : '';
+    const studScale = activeEarringMeta.isStud ? 'scale(0.38) ' : '';
     return {
       ...base,
       transformOrigin: `50% ${(targetY * 100).toFixed(0)}%`,
