@@ -29,6 +29,24 @@ import RingTryOnCanvas from './RingTryOnCanvas';
 // Serialize physical camera open/close across React StrictMode double-mounts and rapid view switches
 let cameraAcquisitionChain = Promise.resolve();
 
+function getPieceZone(piece) {
+  return piece?.tryOnZone || getTryOnZoneForCategory(piece?.category || '');
+}
+
+function getNeckTierRank(piece) {
+  const c = (piece?.category || '').toLowerCase();
+  const n = (piece?.name || '').toLowerCase();
+  if (c.includes('choker') || n.includes('choker')) return 0;
+  if (c.includes('haram') || c.includes('dollar') || n.includes('haram')) return 2;
+  return 1;
+}
+
+function getPieceWearSlot(piece) {
+  const zone = getPieceZone(piece);
+  if (zone !== 'necklace') return zone;
+  return getNeckTierRank(piece) >= 2 ? 'necklace-haram' : 'necklace';
+}
+
 export default function TryOnStudio({
   mode, // 'camera' | 'capture' | 'upload' | 'try-on'
   isFullScreen = false,
@@ -100,13 +118,10 @@ export default function TryOnStudio({
         ? mode
         : 'preview';
 
-  const getPieceZone = (piece) =>
-    piece?.tryOnZone || getTryOnZoneForCategory(piece?.category || '');
-
-  // Sync wornPieces when selectedPiece changes (layer across zones in Multi-Wear, or single piece)
+  // Sync wornPieces when selectedPiece changes (keeps Necklace + Haram together line-by-line in Multi-Wear)
   useEffect(() => {
     if (!selectedPiece) return;
-    const nextZone = getPieceZone(selectedPiece);
+    const nextSlot = getPieceWearSlot(selectedPiece);
     setWornPieces((prev) => {
       if (!multiWear) {
         return [selectedPiece];
@@ -117,10 +132,10 @@ export default function TryOnStudio({
         next[existingIdx] = selectedPiece;
         return next;
       }
-      const sameZoneIdx = prev.findIndex((p) => getPieceZone(p) === nextZone);
-      if (sameZoneIdx !== -1) {
+      const sameSlotIdx = prev.findIndex((p) => getPieceWearSlot(p) === nextSlot);
+      if (sameSlotIdx !== -1) {
         const next = [...prev];
-        next[sameZoneIdx] = selectedPiece;
+        next[sameSlotIdx] = selectedPiece;
         return next;
       }
       return [...prev, selectedPiece];
@@ -621,48 +636,37 @@ export default function TryOnStudio({
               }
             }
 
-            activeZones
+            const trackEntries = activeZones
               .filter((z) => z !== 'ring' && z !== 'bracelet' && z !== 'manual')
-              .forEach((zone) => {
-                let computed = null;
-                let effectivePoseLm = poseLm;
-                if (zone === 'necklace') {
-                  const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
-                  const liveBody = poseLm
-                    ? computeFaceAnchors(faceLm, zone, {
-                      mediaEl: video,
-                      mediaW: video.videoWidth,
-                      mediaH: video.videoHeight,
-                      boxW: box.width,
-                      boxH: box.height,
-                      mirrored: true,
-                      objectFit: 'cover',
-                      category: zonePiece?.category || '',
-                      audience: zonePiece?.audience || '',
-                      poseLandmarks: poseLm,
-                      noseSide: selectedNoseSide,
-                    })
-                    : null;
-                  if (
-                    liveBody &&
-                    liveBody.trackedLabel === 'Body & Collarbone Active'
-                  ) {
-                    lastNecklacePoseRef.current = poseLm;
-                    missedNecklacePoseFramesRef.current = 0;
-                    computed = liveBody;
-                  } else if (
-                    lastNecklacePoseRef.current &&
-                    missedNecklacePoseFramesRef.current < 16
-                  ) {
-                    missedNecklacePoseFramesRef.current += 1;
-                    effectivePoseLm = lastNecklacePoseRef.current;
-                  } else {
-                    lastNecklacePoseRef.current = null;
+              .flatMap((zone) => {
+                if (zone !== 'necklace') {
+                  return [
+                    {
+                      zone,
+                      trackKey: zone,
+                      piece: wornPieces.find((p) => getPieceZone(p) === zone),
+                    },
+                  ];
+                }
+                const bySlot = [];
+                const seenSlots = new Set();
+                for (const p of wornPieces) {
+                  if (getPieceZone(p) !== 'necklace') continue;
+                  const slot = getPieceWearSlot(p);
+                  if (!seenSlots.has(slot)) {
+                    seenSlots.add(slot);
+                    bySlot.push({ zone: 'necklace', trackKey: slot, piece: p });
                   }
                 }
-                if (!computed && (faceLm || (zone === 'necklace' && effectivePoseLm))) {
-                  const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
-                  computed = computeFaceAnchors(faceLm, zone, {
+                return bySlot;
+              });
+
+            const hasSharedNeckPose = trackEntries.some((e) => e.zone === 'necklace');
+            let sharedPoseLm = poseLm;
+            if (hasSharedNeckPose) {
+              const refEntry = trackEntries.find((e) => e.zone === 'necklace');
+              const probeBody = poseLm
+                ? computeFaceAnchors(faceLm, 'necklace', {
                     mediaEl: video,
                     mediaW: video.videoWidth,
                     mediaH: video.videoHeight,
@@ -670,33 +674,65 @@ export default function TryOnStudio({
                     boxH: box.height,
                     mirrored: true,
                     objectFit: 'cover',
-                    category: zonePiece?.category || '',
-                    audience: zonePiece?.audience || '',
-                    poseLandmarks: effectivePoseLm,
+                    category: refEntry?.piece?.category || '',
+                    audience: refEntry?.piece?.audience || '',
+                    poseLandmarks: poseLm,
                     noseSide: selectedNoseSide,
-                  });
-                }
+                  })
+                : null;
+              if (probeBody && probeBody.trackedLabel === 'Body & Collarbone Active') {
+                lastNecklacePoseRef.current = poseLm;
+                missedNecklacePoseFramesRef.current = 0;
+              } else if (
+                lastNecklacePoseRef.current &&
+                missedNecklacePoseFramesRef.current < 16
+              ) {
+                missedNecklacePoseFramesRef.current += 1;
+                sharedPoseLm = lastNecklacePoseRef.current;
+              } else {
+                lastNecklacePoseRef.current = null;
+              }
+            }
 
-                if (computed && computed.anchors?.length) {
-                  missedFramesByZoneRef.current[zone] = 0;
-                  const smoothed = smoothAnchors(
-                    smoothedAnchorsByZoneRef.current[zone],
-                    computed.anchors
-                  );
-                  smoothedAnchorsByZoneRef.current[zone] = smoothed;
-                  nextAnchorsMap[zone] = smoothed;
+            trackEntries.forEach(({ zone, trackKey, piece: zonePiece }) => {
+              let computed = null;
+              const effectivePoseLm = zone === 'necklace' ? sharedPoseLm : poseLm;
+              if (faceLm || (zone === 'necklace' && effectivePoseLm)) {
+                computed = computeFaceAnchors(faceLm, zone, {
+                  mediaEl: video,
+                  mediaW: video.videoWidth,
+                  mediaH: video.videoHeight,
+                  boxW: box.width,
+                  boxH: box.height,
+                  mirrored: true,
+                  objectFit: 'cover',
+                  category: zonePiece?.category || '',
+                  audience: zonePiece?.audience || '',
+                  poseLandmarks: effectivePoseLm,
+                  noseSide: selectedNoseSide,
+                });
+              }
+
+              if (computed && computed.anchors?.length) {
+                missedFramesByZoneRef.current[trackKey] = 0;
+                const smoothed = smoothAnchors(
+                  smoothedAnchorsByZoneRef.current[trackKey],
+                  computed.anchors
+                );
+                smoothedAnchorsByZoneRef.current[trackKey] = smoothed;
+                nextAnchorsMap[trackKey] = smoothed;
+                anchorsChanged = true;
+                activeLabels.push(computed.trackedLabel);
+              } else {
+                const missed = (missedFramesByZoneRef.current[trackKey] || 0) + 1;
+                missedFramesByZoneRef.current[trackKey] = missed;
+                if (missed >= 18 && nextAnchorsMap[trackKey]) {
+                  delete smoothedAnchorsByZoneRef.current[trackKey];
+                  delete nextAnchorsMap[trackKey];
                   anchorsChanged = true;
-                  activeLabels.push(computed.trackedLabel);
-                } else {
-                  const missed = (missedFramesByZoneRef.current[zone] || 0) + 1;
-                  missedFramesByZoneRef.current[zone] = missed;
-                  if (missed >= 18 && nextAnchorsMap[zone]) {
-                    delete smoothedAnchorsByZoneRef.current[zone];
-                    delete nextAnchorsMap[zone];
-                    anchorsChanged = true;
-                  }
                 }
-              });
+              }
+            });
 
             if (anchorsChanged) {
               setTrackedAnchorsByZone(nextAnchorsMap);
@@ -839,10 +875,31 @@ export default function TryOnStudio({
 
         activeZones
           .filter((z) => z !== 'ring' && z !== 'bracelet' && z !== 'manual')
-          .forEach((zone) => {
+          .flatMap((zone) => {
+            if (zone !== 'necklace') {
+              return [
+                {
+                  zone,
+                  trackKey: zone,
+                  piece: wornPieces.find((p) => getPieceZone(p) === zone),
+                },
+              ];
+            }
+            const bySlot = [];
+            const seenSlots = new Set();
+            for (const p of wornPieces) {
+              if (getPieceZone(p) !== 'necklace') continue;
+              const slot = getPieceWearSlot(p);
+              if (!seenSlots.has(slot)) {
+                seenSlots.add(slot);
+                bySlot.push({ zone: 'necklace', trackKey: slot, piece: p });
+              }
+            }
+            return bySlot;
+          })
+          .forEach(({ zone, trackKey, piece: zonePiece }) => {
             let computed = null;
             if (faceLm || (zone === 'necklace' && poseLm)) {
-              const zonePiece = wornPieces.find((p) => getPieceZone(p) === zone);
               computed = computeFaceAnchors(faceLm, zone, {
                 mediaEl: imgEl,
                 mediaW: imgEl.naturalWidth,
@@ -858,7 +915,7 @@ export default function TryOnStudio({
               });
             }
             if (computed && computed.anchors?.length) {
-              nextAnchorsMap[zone] = computed.anchors;
+              nextAnchorsMap[trackKey] = computed.anchors;
               activeLabels.push(computed.trackedLabel);
             }
           });
@@ -966,6 +1023,53 @@ export default function TryOnStudio({
     link.click();
   };
 
+  // Arrange worn neck pieces (Choker -> Necklace/Chain -> Haram/Dollar) cleanly line by line
+  const neckTierPieces = wornPieces
+    .filter((p) => getPieceZone(p) === 'necklace')
+    .sort((a, b) => {
+      const rankDiff = getNeckTierRank(a) - getNeckTierRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return wornPieces.indexOf(a) - wornPieces.indexOf(b);
+    });
+
+  const getNeckTierLayout = (piece, anchorsForPiece = null) => {
+    if (getPieceZone(piece) !== 'necklace' || neckTierPieces.length <= 1) {
+      return { offsetY: 0, scaleMult: 1, lineNumber: 0 };
+    }
+    const neckIdx = neckTierPieces.findIndex((p) => p.id === piece.id);
+    if (neckIdx <= 0) {
+      return { offsetY: -1.2, scaleMult: 0.96, lineNumber: 1 };
+    }
+    const wearSlot = getPieceWearSlot(piece);
+    const hasTrackedHaram = wearSlot === 'necklace-haram' && Boolean(anchorsForPiece?.length);
+    const sameSlotBefore = neckTierPieces
+      .slice(0, neckIdx)
+      .filter((p) => getPieceWearSlot(p) === wearSlot).length;
+    if (anchorsForPiece?.length) {
+      const scaleRef = Math.max(0.75, Math.min(1.45, anchorsForPiece[0]?.scale || 1));
+      if (hasTrackedHaram) {
+        return {
+          offsetY: (4.0 + sameSlotBefore * 10.5) * scaleRef,
+          scaleMult: 1.06 + sameSlotBefore * 0.08,
+          lineNumber: neckIdx + 1,
+        };
+      }
+      return {
+        offsetY: 11.5 * neckIdx * scaleRef,
+        scaleMult: 1 + 0.08 * neckIdx,
+        lineNumber: neckIdx + 1,
+      };
+    }
+    const prevPiece = neckTierPieces[neckIdx - 1];
+    const hasDistinctDefaultDrop =
+      (piece.defaultPos?.y ?? 63) - (prevPiece?.defaultPos?.y ?? 63) >= 9;
+    return {
+      offsetY: hasDistinctDefaultDrop ? 3.5 * neckIdx : 11 * neckIdx,
+      scaleMult: hasDistinctDefaultDrop ? 1 + 0.04 * neckIdx : 1 + 0.08 * neckIdx,
+      lineNumber: neckIdx + 1,
+    };
+  };
+
   const handlePointerMove = (e) => {
     if (!isDragging || !stageRef.current) return;
     const rect = stageRef.current.getBoundingClientRect();
@@ -976,7 +1080,9 @@ export default function TryOnStudio({
       wornPieces.find((p) => p.id === draggingPieceId) || selectedPiece;
     if (!targetPiece) return;
     const targetZone = getPieceZone(targetPiece);
-    const targetAnchors = trackedAnchorsByZone[targetZone];
+    const targetSlot = getPieceWearSlot(targetPiece);
+    const targetAnchors = trackedAnchorsByZone[targetSlot] || trackedAnchorsByZone[targetZone];
+    const { offsetY: tierShiftY } = getNeckTierLayout(targetPiece, targetAnchors);
 
     if (autoTrack && targetZone === 'ring' && ringPose) {
       updatePieceAdj(targetPiece.id, {
@@ -1003,7 +1109,7 @@ export default function TryOnStudio({
             ...(prev.manualOffsetsByKey || {}),
             [grabbedAnchor.key]: {
               x: pointerX - grabbedAnchor.x,
-              y: pointerY - grabbedAnchor.y,
+              y: pointerY - (grabbedAnchor.y + tierShiftY),
             },
           },
         }));
@@ -1011,7 +1117,7 @@ export default function TryOnStudio({
         updatePieceAdj(targetPiece.id, {
           manualOffset: {
             x: pointerX - grabbedAnchor.x,
-            y: pointerY - grabbedAnchor.y,
+            y: pointerY - (grabbedAnchor.y + tierShiftY),
           },
         });
       }
@@ -1020,7 +1126,7 @@ export default function TryOnStudio({
         overlayPos: {
           ...(prev.overlayPos || targetPiece.defaultPos || { x: 50, y: 58, scale: 1 }),
           x: pointerX,
-          y: pointerY,
+          y: pointerY - tierShiftY,
         },
       }));
     }
@@ -1042,10 +1148,15 @@ export default function TryOnStudio({
   const activeOverlays = wornPieces.flatMap((wornPiece) => {
     const zone = getPieceZone(wornPiece);
     if (zone === 'ring' || zone === 'bracelet') return [];
+    const wearSlot = getPieceWearSlot(wornPiece);
     const adj = getPieceAdj(wornPiece);
     const pieceVisual = getEffectivePiece(wornPiece);
-    const zoneAnchors = autoTrack ? trackedAnchorsByZone[zone] : null;
+    const zoneAnchors = autoTrack
+      ? trackedAnchorsByZone[wearSlot] || trackedAnchorsByZone[zone]
+      : null;
     const isFocused = wornPiece.id === selectedPiece?.id;
+    const { offsetY: neckTierOffsetY, scaleMult: neckTierScaleMult } =
+      getNeckTierLayout(wornPiece, zoneAnchors);
 
     if (zoneAnchors?.length) {
       return zoneAnchors.map((anchor) => {
@@ -1062,8 +1173,8 @@ export default function TryOnStudio({
           pieceVisual,
           isFocused,
           x: anchor.x + (offset?.x || 0),
-          y: anchor.y + (offset?.y || 0),
-          scale: anchor.scale * adj.scaleMultiplier,
+          y: Math.min(94, anchor.y + neckTierOffsetY + (offset?.y || 0)),
+          scale: anchor.scale * neckTierScaleMult * adj.scaleMultiplier,
           rotation: anchor.rotation + adj.rotation,
           rotateX: anchor.rotateX || 0,
           rotateY: anchor.rotateY || 0,
@@ -1099,8 +1210,8 @@ export default function TryOnStudio({
             pieceVisual,
             isFocused,
             x: adj.overlayPos.x,
-            y: adj.overlayPos.y,
-            scale: adj.overlayPos.scale * adj.scaleMultiplier,
+            y: Math.min(94, adj.overlayPos.y + neckTierOffsetY),
+            scale: adj.overlayPos.scale * neckTierScaleMult * adj.scaleMultiplier,
             rotation: adj.rotation,
             rotateX: 0,
             rotateY: 0,
@@ -1126,8 +1237,8 @@ export default function TryOnStudio({
         pieceVisual,
         isFocused,
         x: adj.overlayPos.x,
-        y: adj.overlayPos.y,
-        scale: adj.overlayPos.scale * adj.scaleMultiplier,
+        y: Math.min(94, adj.overlayPos.y + neckTierOffsetY),
+        scale: adj.overlayPos.scale * neckTierScaleMult * adj.scaleMultiplier,
         rotation: adj.rotation,
         rotateX: 0,
         rotateY: 0,
@@ -1670,6 +1781,7 @@ export default function TryOnStudio({
               </span>
               {wornPieces.map((wp) => {
                 const isFocused = wp.id === selectedPiece?.id;
+                const { lineNumber } = getNeckTierLayout(wp, null);
                 return (
                   <div
                     key={wp.id}
@@ -1683,6 +1795,7 @@ export default function TryOnStudio({
                       onClick={() => onSelectPiece?.(wp)}
                       className="text-left"
                     >
+                      {lineNumber > 0 ? `Line ${lineNumber} · ` : ''}
                       {wp.category}: {wp.name}
                     </button>
                     <button

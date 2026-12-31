@@ -1248,11 +1248,14 @@ export function computeNecklaceBodyAnchor(
           : shoulderMidPx * 0.35 + faceCenterPx * 0.65;
     }
   }
-  const chestDropRatio = isLong ? 0.08 : isChoker ? -0.015 : 0.008;
+  const chestDropRatio = isLong ? 0.21 : isChoker ? -0.02 : 0.008;
   const effTurnShift =
     Math.abs(yawOffset) > 0.09
       ? -(yawOffset - Math.sign(yawOffset) * 0.09) * neckWidthPx * 0.24
       : 0;
+  if (isLong) {
+    neckWidthPx *= 1.12;
+  }
   anchorPx = neckBasePx + chestDownX * shoulderWidthPx * chestDropRatio + effTurnShift;
   anchorPy = shoulderMidPy + chestDownY * shoulderWidthPx * chestDropRatio;
 
@@ -1972,7 +1975,8 @@ export function computeFaceAnchors(
   const catLower = category.toLowerCase();
   const isLong = catLower.includes('haram') || catLower.includes('dollar');
   const isChoker = catLower.includes('choker');
-  const neckDrop = isLong ? 0.49 : isChoker ? 0.34 : 0.44;
+  const neckDrop = isLong ? 0.72 : isChoker ? 0.34 : 0.44;
+  const longWidthMult = isLong ? 1.08 : 1;
   const effTurnShift =
     Math.abs(yawOffset) > 0.09
       ? -(yawOffset - Math.sign(yawOffset) * 0.09) * neutralWidthPx * 0.28
@@ -1992,11 +1996,15 @@ export function computeFaceAnchors(
         key: 'necklace',
         x: clamp(toPctX(neckCenterPx), 6, 94),
         y: clamp(toPctY(chin.py + faceHeightPx * neckDrop), 8, 92),
-        scale: clamp(faceScaleUnit / 19.0, 0.3, 2.25),
+        scale: clamp((faceScaleUnit / 19.0) * longWidthMult, 0.3, 2.45),
         neckWidthPct: clamp(
-          toPctX(neutralWidthPx * (0.94 - Math.min(0.16, Math.max(0, Math.abs(yawOffset) - 0.09) * 0.35))),
+          toPctX(
+            neutralWidthPx *
+              longWidthMult *
+              (0.94 - Math.min(0.16, Math.max(0, Math.abs(yawOffset) - 0.09) * 0.35))
+          ),
           10,
-          64
+          68
         ),
         rotation: 0,
         rotateX: 6,
