@@ -365,8 +365,8 @@ export default function JewelleryVisual({
       1;
     const isChainLoop = Boolean(drapeParts.isClosedChain);
     const openingFitScale = isChainLoop
-      ? Math.min(1.08, Math.max(1.00, 0.94 / Math.max(0.72, drapeParts.innerOpeningRatio || 0.86)))
-      : Math.min(1.24, Math.max(1.02, 0.86 / Math.max(0.46, drapeParts.innerOpeningRatio || 0.66)));
+      ? Math.min(1.06, Math.max(0.98, 0.92 / Math.max(0.72, drapeParts.innerOpeningRatio || 0.86)))
+      : Math.min(1.16, Math.max(0.98, 0.76 / Math.max(0.46, drapeParts.innerOpeningRatio || 0.66)));
     const widthPct = Math.round(openingFitScale * 100);
     // Keep upper U ends nestled smoothly around both neck curves below the chin,
     // compensating downward for tall hanging bottom pendants so collar never rides into the jaw.

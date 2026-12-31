@@ -987,7 +987,7 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
   if (!imageUrl || typeof document === 'undefined') {
     return Promise.resolve(null);
   }
-  const cacheKey = `drape-v9|${imageUrl}|${isChain ? 'chain' : 'neck'}`;
+  const cacheKey = `drape-v10|${imageUrl}|${isChain ? 'chain' : 'neck'}`;
   if (drapeCache.has(cacheKey)) {
     return drapeCache.get(cacheKey);
   }
@@ -1272,23 +1272,23 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
             const rowOff = y * curW * 4;
             if (lTop === effH) {
               let lCnt = 0;
-              for (let x = cropMinX; x < leftLimitX; x += 2) {
-                if (sData[rowOff + Math.round(x) * 4 + 3] > 22) lCnt++;
+              for (let x = Math.floor(cropMinX); x < leftLimitX; x++) {
+                if (sData[rowOff + x * 4 + 3] > 28) lCnt++;
               }
-              if (lCnt >= 3) lTop = ty;
+              if (lCnt >= 6) lTop = ty;
             }
             if (rTop === effH) {
               let rCnt = 0;
-              for (let x = rightLimitX; x < cropMinX + cropW; x += 2) {
-                if (sData[rowOff + Math.round(x) * 4 + 3] > 22) rCnt++;
+              for (let x = Math.ceil(rightLimitX); x < cropMinX + cropW; x++) {
+                if (sData[rowOff + x * 4 + 3] > 28) rCnt++;
               }
-              if (rCnt >= 3) rTop = ty;
+              if (rCnt >= 6) rTop = ty;
             }
             if (lTop < effH && rTop < effH) break;
           }
-          if (lTop < effH && rTop < effH && Math.abs(lTop - rTop) > Math.max(2, effH * 0.015)) {
-            leftTopV = clamp(lTop / effH, 0, 0.30);
-            rightTopV = clamp(rTop / effH, 0, 0.30);
+          if (lTop < effH && rTop < effH && Math.abs(lTop - rTop) > Math.max(2, effH * 0.012)) {
+            leftTopV = clamp(lTop / effH, 0, 0.32);
+            rightTopV = clamp(rTop / effH, 0, 0.32);
           }
         }
 
@@ -1324,12 +1324,12 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
             ? (upperWideGap / Math.max(cropW * 0.15, avgTopTipGap) - 1) * 0.95
             : 0;
         const narrowNeckRatio =
-          !hasTopCenterClasp && topInnerRatio > 0 && topInnerRatio < 0.76
-            ? (0.82 / Math.max(0.32, topInnerRatio) - 1) * 0.6
+          !hasTopCenterClasp && topInnerRatio > 0 && topInnerRatio < 0.78
+            ? (0.86 / Math.max(0.32, topInnerRatio) - 1) * 0.66
             : 0;
         const unpinchSpread =
           !hasTopCenterClasp && (pinchRatio > 0 || narrowNeckRatio > 0)
-            ? clamp(Math.max(pinchRatio, narrowNeckRatio), 0.12, 0.50)
+            ? clamp(Math.max(pinchRatio, narrowNeckRatio), 0.14, 0.58)
             : 0;
 
         // Open up tall narrow closed chains (e.g. Gents Chains) horizontally into a proportional
@@ -1368,13 +1368,13 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
           const v = (dy - padY) / Math.max(1, effOutH - 1);
           if (v < -0.04 || v > 1.04) continue;
 
-          // Flare upper collar arms outward smoothly over upper ~70% toward left/right neck curves;
-          // keep central pendant (bottom ~30%) crisp and undistorted.
-          const upperBlend = Math.pow(clamp(1 - v / (isNarrowClosedChain ? 0.84 : 0.72), 0, 1), 1.12);
+          // Flare upper collar arms outward smoothly over upper ~78% toward left/right neck curves;
+          // keep central pendant crisp and undistorted.
+          const upperBlend = Math.pow(clamp(1 - v / (isNarrowClosedChain ? 0.84 : 0.78), 0, 1), 1.05);
           const flarePx = isNarrowClosedChain ? upperBlend * maxFlarePx : 0;
           const sideSpread = isNarrowClosedChain
             ? 1
-            : 1 + upperBlend * ((wasCroppedTop ? 0.24 : 0.14) + extraSpread);
+            : 1 + upperBlend * ((wasCroppedTop ? 0.24 : 0.16) + extraSpread);
 
           for (let dx = 0; dx < outW; dx++) {
             const outOffset = dx - outCx;
@@ -1433,12 +1433,44 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
         }
         dctx.putImageData(outImg, 0, 0);
 
-        // Measure actual post-warp inner opening ratio across leveled top collar arms
+        // Trim bloated horizontal empty margin while preserving horizontal symmetry around outCx
+        // so full canvas width covers left-to-right neck width instead of wasting side padding.
+        let minDrawX = outW;
+        let maxDrawX = -1;
+        let minDrawY = outH;
+        let maxDrawY = -1;
+        for (let dy = 0; dy < outH; dy++) {
+          const rowOff = dy * outW * 4;
+          for (let dx = 0; dx < outW; dx++) {
+            if (oData[rowOff + dx * 4 + 3] > 18) {
+              if (dx < minDrawX) minDrawX = dx;
+              if (dx > maxDrawX) maxDrawX = dx;
+              if (dy < minDrawY) minDrawY = dy;
+              if (dy > maxDrawY) maxDrawY = dy;
+            }
+          }
+        }
+        const shadowPad = Math.max(6, Math.round(outW * 0.02));
+        const halfContentSpan =
+          maxDrawX > minDrawX
+            ? Math.max(Math.ceil(outCx - minDrawX), Math.ceil(maxDrawX - outCx))
+            : Math.ceil(outW * 0.45);
+        const finalW = isNarrowClosedChain
+          ? outW
+          : Math.max(40, halfContentSpan * 2 + shadowPad * 2);
+        const cropShiftX = isNarrowClosedChain ? 0 : Math.round(outCx - halfContentSpan - shadowPad);
+        const cropTopY = isNarrowClosedChain || minDrawY >= maxDrawY ? 0 : Math.max(0, minDrawY - shadowPad);
+        const finalH = isNarrowClosedChain || minDrawY >= maxDrawY
+          ? outH
+          : Math.max(40, maxDrawY - cropTopY + shadowPad + 4);
+
+        // Measure actual post-warp inner opening ratio across leveled top collar arms against finalW
         let measuredPostRatio = 0;
         if (!hasTopCenterClasp && !isNarrowClosedChain) {
           const gapSamples = [];
-          const yStart = Math.max(0, padY + Math.floor(effOutH * 0.06));
-          const yEnd = Math.min(outH - 1, padY + Math.floor(effOutH * 0.28));
+          const contentH = Math.max(1, maxDrawY - minDrawY + 1);
+          const yStart = Math.max(0, minDrawY + Math.floor(contentH * 0.06));
+          const yEnd = Math.min(outH - 1, minDrawY + Math.floor(contentH * 0.28));
           const midOut = Math.floor(outW * 0.5);
           for (let dy = yStart; dy <= yEnd; dy += 2) {
             const rowOff = dy * outW * 4;
@@ -1457,7 +1489,7 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
               }
             }
             if (lInner >= 0 && rInner > lInner + 8) {
-              gapSamples.push((rInner - lInner) / outW);
+              gapSamples.push((rInner - lInner) / finalW);
             }
           }
           if (gapSamples.length >= 3) {
@@ -1468,27 +1500,27 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
 
         // Render soft natural skin/fabric contact shadow beneath the draped chain/necklace
         const finalCanvas = document.createElement('canvas');
-        finalCanvas.width = outW;
-        finalCanvas.height = outH;
+        finalCanvas.width = finalW;
+        finalCanvas.height = finalH;
         const fctx = finalCanvas.getContext('2d');
         if (!fctx) return null;
 
         fctx.save();
         fctx.globalAlpha = 0.34;
         fctx.shadowColor = 'rgba(20, 10, 3, 0.78)';
-        fctx.shadowBlur = Math.max(3, Math.round(outW * 0.016));
+        fctx.shadowBlur = Math.max(3, Math.round(finalW * 0.016));
         fctx.shadowOffsetX = 0;
-        fctx.shadowOffsetY = Math.max(2, Math.round(outH * 0.01));
-        fctx.drawImage(drapeCanvas, 0, 0);
+        fctx.shadowOffsetY = Math.max(2, Math.round(finalH * 0.01));
+        fctx.drawImage(drapeCanvas, -cropShiftX, -cropTopY);
         fctx.restore();
 
-        fctx.drawImage(drapeCanvas, 0, 0);
+        fctx.drawImage(drapeCanvas, -cropShiftX, -cropTopY);
 
         return {
           url: finalCanvas.toDataURL('image/png'),
-          width: outW,
-          height: outH,
-          aspect: outW / Math.max(1, outH),
+          width: finalW,
+          height: finalH,
+          aspect: finalW / Math.max(1, finalH),
           innerOpeningRatio: isNarrowClosedChain
             ? clamp((maxFlarePx * 2 + cropW * 0.45) / Math.max(1, outW), 0.56, 0.88)
             : clamp(
@@ -1498,7 +1530,9 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
                 0.48,
                 0.88
               ),
-          collarYRatio: (padY + collarYRatio * effOutH) / outH,
+          collarYRatio: isNarrowClosedChain
+            ? (padY + collarYRatio * effOutH) / finalH
+            : clamp((padY + collarYRatio * effOutH - cropTopY) / finalH, 0.14, 0.5),
           isClosedChain: Boolean(hasTopCenterClasp && !hasRearWireExtender),
         };
       } catch (_err) {

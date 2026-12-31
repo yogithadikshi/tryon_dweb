@@ -1445,7 +1445,7 @@ export default function TryOnStudio({
                 : ov.foldMaangTikka
                   ? ov.scale * 0.72
                   : ov.drapeNecklace
-                    ? ov.scale * 0.72
+                    ? ov.scale * 0.89
                     : ov.fitNosePin
                       ? ov.scale
                       : ov.scale * 0.85;
