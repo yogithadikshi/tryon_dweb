@@ -1549,10 +1549,12 @@ function buildTexturedRingMeshes(
   const outerRx = 0.945;
   const outerRz = 0.885;
 
-  // Band height from image aspect ratio using projected front width (2 * outerRx)
-  // so motifs/diamonds stay 1:1 undistorted instead of looking horizontally compressed
+  // Band height from image aspect ratio using projected front width (2 * outerRx),
+  // guarding against overly square 3/4 bounding boxes inflating ring height into a knuckle barrel.
   const frontProjW = 2.0 * outerRx;
-  const bandH = Math.min(1.65, Math.max(0.36, frontProjW / Math.max(0.75, textureSet.front.aspect)));
+  const rawAspect = Math.max(0.75, textureSet.front.aspect);
+  const effectiveAspect = rawAspect < 1.45 ? Math.max(rawAspect, 1.60) : rawAspect;
+  const bandH = Math.min(1.05, Math.max(0.28, frontProjW / effectiveAspect));
 
   const isHorizontalBand = hasFullHeightBandRim(textureSet.front?.canvas);
   const baseMetalColor = metalMat.color.clone();
