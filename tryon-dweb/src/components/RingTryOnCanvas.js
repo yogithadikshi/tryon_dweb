@@ -1457,16 +1457,20 @@ function buildTwoSidedBraceletMeshes(
   let backMat = null;
   if (backEntry?.canvas) {
     const backBandH = hasDedicatedBack
-      ? Math.min(
-        frontBandH * 1.12,
-        Math.max(frontBandH * 0.72, frontProjW / Math.max(1.8, backEntry.aspect))
-      )
+      ? (backEntry === frontEntry
+        ? frontBandH
+        : Math.min(
+          frontBandH * 1.12,
+          Math.max(frontBandH * 0.72, frontProjW / Math.max(1.8, backEntry.aspect))
+        ))
       : Math.max(0.18, frontBandH * shoulderSpan.heightFrac * 0.90);
     const backYOffset = hasDedicatedBack ? 0 : shoulderSpan.yOffset * frontBandH;
+    const backStartA = backEntry === frontEntry ? Math.PI * 2 : Math.PI * 2 + 0.18;
+    const backEndA = backEntry === frontEntry ? Math.PI : Math.PI - 0.18;
     backMat = buildArcVolume(
       backEntry,
-      Math.PI * 2 + 0.18,
-      Math.PI - 0.18,
+      backStartA,
+      backEndA,
       false,
       backBandH,
       backYOffset,
@@ -2369,15 +2373,18 @@ export default function RingTryOnCanvas({
         } else if (braceletAsset?.front?.canvas) {
           st.preserveOriginalPhotoColor = true;
           st.hemiLight?.groundColor?.setHex?.(0xbab6b0);
+          const isWgb011 = /WGB011/i.test(
+            `${piece?.itemCode || ''} ${piece?.code || ''} ${piece?.sku || ''} ${piece?.name || ''}`
+          );
           const mats = buildTwoSidedBraceletMeshes(
             st.ringGroup,
             braceletAsset.front,
-            braceletAsset.back || null,
+            isWgb011 ? braceletAsset.front : (braceletAsset.back || null),
             st.metalMat,
             ringDisposablesRef.current,
             {
               preservePhotoColor: true,
-              hasDedicatedBack: Boolean(braceletAsset.hasDedicatedBack),
+              hasDedicatedBack: Boolean(braceletAsset.hasDedicatedBack) || isWgb011,
             }
           );
           st.productRingMat = mats?.frontMat || null;
