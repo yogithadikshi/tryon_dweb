@@ -1443,14 +1443,14 @@ export function computeFaceAnchors(
       ? left93.px * 0.85 + left132.px * 0.15
       : leftCheek.px * 0.85 + leftJaw.px * 0.15;
     const leftLobeBasePy = hasLeftLobeLms
-      ? left93.py * 0.6 + left132.py * 0.4
-      : leftCheek.py * 0.50 + leftJaw.py * 0.50;
+      ? left93.py * 0.25 + left132.py * 0.75
+      : leftCheek.py * 0.32 + leftJaw.py * 0.68;
     const rightLobeBasePx = hasRightLobeLms
       ? right323.px * 0.85 + right361.px * 0.15
       : rightCheek.px * 0.85 + rightJaw.px * 0.15;
     const rightLobeBasePy = hasRightLobeLms
-      ? right323.py * 0.6 + right361.py * 0.4
-      : rightCheek.py * 0.50 + rightJaw.py * 0.50;
+      ? right323.py * 0.25 + right361.py * 0.75
+      : rightCheek.py * 0.32 + rightJaw.py * 0.68;
 
     const eyeSpan = Math.max(1, Math.hypot(dxPx, dyPx));
     const latAxisX = dxPx / eyeSpan;
@@ -1607,11 +1607,11 @@ export function computeFaceAnchors(
         }
 
         if (rimDist > minRim && totalSteps >= 4 && skinSteps / totalSteps >= 0.35) {
-          const centerOffset = rimDist * 0.54;
+          const centerOffset = rimDist * 0.46;
           return clamp(
             centerOffset,
             geomDist * 0.85,
-            Math.min(neutralWidthPx * 0.125, geomDist * 1.85)
+            Math.min(neutralWidthPx * 0.11, geomDist * 1.75)
           );
         }
       } catch {
@@ -1622,7 +1622,7 @@ export function computeFaceAnchors(
 
     // Calibrated geometric projection onto the fleshy earlobe center
     const yawEarBackPx = (outwardDir) => {
-      const basePx = neutralWidthPx * 0.046;
+      const basePx = neutralWidthPx * 0.036;
       const absYaw = Math.abs(yawOffset);
       if (absYaw < 0.02) return basePx;
       const isFacingEar = outwardDir * yawOffset < 0;

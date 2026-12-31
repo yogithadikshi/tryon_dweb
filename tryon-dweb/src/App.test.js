@@ -2958,8 +2958,8 @@ test('Gents Stud shows single ear only: default left ear when front-facing, swit
   // Portrait height=900 fits boxH=780 (renderedW=520, offsetX=162.5): 0.70 -> 62.3% (stays on ear, not cover-zoomed to 70%+)
   expect(containedPortrait.anchors[1].x).toBeGreaterThan(62);
   expect(containedPortrait.anchors[1].x).toBeLessThan(65);
-  // Y lands at 60/40 blend of 323(42%) and 361(46%) = 43.6% (lower fleshy earlobe, well below 454 at 38%)
-  expect(containedPortrait.anchors[1].y).toBeCloseTo(43.6, 0);
+  // Y lands at 25/75 blend of 323(42%) and 361(46%) = 45.0% (lower fleshy earlobe, well below 454 at 38%)
+  expect(containedPortrait.anchors[1].y).toBeCloseTo(45.0, 0);
 });
 
 test('necklace anchor scales cleanly across close-up and full-torso frames to cover full neck width', () => {
