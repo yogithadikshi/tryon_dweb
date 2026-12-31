@@ -1217,7 +1217,7 @@ export function computeNecklaceBodyAnchor(
       faceYawDeg =
         Math.abs(yawOffset) < 0.09
           ? 0
-          : clamp((yawOffset - Math.sign(yawOffset) * 0.09) * 50, -24, 24);
+          : clamp((yawOffset - Math.sign(yawOffset) * 0.09) * 42, -14, 14);
       if (Math.abs(yawOffset) > 0.09) {
         const effTurn = Math.abs(yawOffset) - 0.09;
         neckWidthPx *= Math.max(0.8, 1 - effTurn * 0.36);
@@ -1972,7 +1972,7 @@ export function computeFaceAnchors(
   const catLower = category.toLowerCase();
   const isLong = catLower.includes('haram') || catLower.includes('dollar');
   const isChoker = catLower.includes('choker');
-  const neckDrop = isLong ? 0.45 : isChoker ? 0.30 : 0.40;
+  const neckDrop = isLong ? 0.49 : isChoker ? 0.34 : 0.44;
   const effTurnShift =
     Math.abs(yawOffset) > 0.09
       ? -(yawOffset - Math.sign(yawOffset) * 0.09) * neutralWidthPx * 0.28
@@ -2000,7 +2000,7 @@ export function computeFaceAnchors(
         ),
         rotation: 0,
         rotateX: 6,
-        rotateY: clamp(yawOffset * 44, -24, 24),
+        rotateY: clamp(yawOffset * 28, -14, 14),
         yawOffset,
         faceJawContour,
       },
