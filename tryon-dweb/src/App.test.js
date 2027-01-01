@@ -2598,7 +2598,7 @@ test('never shows Gents Bracelet under Women\'s collection even if mapped in bac
   expect(screen.getByRole('button', { name: 'Gents Chain' })).toBeInTheDocument();
 });
 
-test('excludes Bangles from Catalog Admin filter dropdown and Homepage even if returned by API', async () => {
+test('includes Bangle in Catalog Admin filter dropdown and Gender-Category Mappings while still excluding Anklets', async () => {
   const baseFetch = mockBackendFetch();
   const baseImpl = baseFetch.getMockImplementation();
   baseFetch.mockImplementation((url, options) => {
@@ -2611,7 +2611,8 @@ test('excludes Bangles from Catalog Admin filter dropdown and Homepage even if r
         json: async () => [
           { categoryId: 1, categoryName: 'Necklace', isActive: true },
           { categoryId: 5, categoryName: 'Bracelet', isActive: true },
-          { categoryId: 9, categoryName: 'Bangles', isActive: true },
+          { categoryId: 9, categoryName: 'Bangle', isActive: true },
+          { categoryId: 10, categoryName: 'Anklet', isActive: true },
         ],
       });
     }
@@ -2642,7 +2643,15 @@ test('excludes Bangles from Catalog Admin filter dropdown and Homepage even if r
             genderId: 2,
             genderName: 'Female',
             categoryId: 9,
-            categoryName: 'Bangles',
+            categoryName: 'Bangle',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 20,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 10,
+            categoryName: 'Anklet',
             isActive: true,
           },
         ],
@@ -2657,7 +2666,8 @@ test('excludes Bangles from Catalog Admin filter dropdown and Homepage even if r
     expect(within(catFilter).getByRole('option', { name: 'Necklace' })).toBeInTheDocument();
   });
   expect(within(catFilter).getByRole('option', { name: 'Bracelet' })).toBeInTheDocument();
-  expect(within(catFilter).queryByRole('option', { name: /Bangles/i })).not.toBeInTheDocument();
+  expect(within(catFilter).getByRole('option', { name: 'Bangle' })).toBeInTheDocument();
+  expect(within(catFilter).queryByRole('option', { name: /Anklet/i })).not.toBeInTheDocument();
 });
 
 test('Gender-Category Mappings hides inactive, excluded, and cross-gender mappings and filters Mapping Category dropdown', async () => {
@@ -2672,7 +2682,8 @@ test('Gender-Category Mappings hides inactive, excluded, and cross-gender mappin
         headers: { get: () => 'application/json' },
         json: async () => [
           { categoryId: 1, categoryName: 'Necklace', isActive: true },
-          { categoryId: 9, categoryName: 'Bangles', isActive: true },
+          { categoryId: 9, categoryName: 'Bangle', isActive: true },
+          { categoryId: 10, categoryName: 'Anklet', isActive: true },
           { categoryId: 11, categoryName: 'Gents Chain', isActive: true },
           { categoryId: 13, categoryName: 'Gents Bracelet', isActive: true },
         ],
@@ -2721,7 +2732,15 @@ test('Gender-Category Mappings hides inactive, excluded, and cross-gender mappin
             genderId: 2,
             genderName: 'Female',
             categoryId: 9,
-            categoryName: 'Bangles',
+            categoryName: 'Bangle',
+            isActive: true,
+          },
+          {
+            genderCategoryId: 20,
+            genderId: 2,
+            genderName: 'Female',
+            categoryId: 10,
+            categoryName: 'Anklet',
             isActive: true,
           },
         ],
@@ -2738,17 +2757,19 @@ test('Gender-Category Mappings hides inactive, excluded, and cross-gender mappin
     expect(screen.getByText('Female → Necklace')).toBeInTheDocument();
   });
   expect(screen.getByText('Male → Gents Chain')).toBeInTheDocument();
+  expect(screen.getByText('Female → Bangle')).toBeInTheDocument();
   expect(screen.queryByText('Male → Necklace')).not.toBeInTheDocument();
   expect(screen.queryByText('Female → Gents Bracelet')).not.toBeInTheDocument();
-  expect(screen.queryByText('Female → Bangles')).not.toBeInTheDocument();
+  expect(screen.queryByText('Female → Anklet')).not.toBeInTheDocument();
   expect(screen.queryByText(/Inactive/i)).not.toBeInTheDocument();
 
   const genderSelect = screen.getByLabelText('Mapping Gender');
   const categorySelect = screen.getByLabelText('Mapping Category');
   fireEvent.change(genderSelect, { target: { value: '2' } });
   expect(within(categorySelect).getByRole('option', { name: 'Necklace' })).toBeInTheDocument();
+  expect(within(categorySelect).getByRole('option', { name: 'Bangle' })).toBeInTheDocument();
   expect(within(categorySelect).queryByRole('option', { name: 'Gents Bracelet' })).not.toBeInTheDocument();
-  expect(within(categorySelect).queryByRole('option', { name: 'Bangles' })).not.toBeInTheDocument();
+  expect(within(categorySelect).queryByRole('option', { name: 'Anklet' })).not.toBeInTheDocument();
 });
 
 test('CatalogAdmin exits edit mode when deleting the edited product and handles ProblemDetails 404 without raw JSON', async () => {
@@ -4294,4 +4315,90 @@ test('bracelet stays locked on a still wrist despite jumping skin edges, and sti
 
   for (let i = 100; i < 108; i++) pose = smoothBraceletPose(pose, noisy(i, 80));
   expect(Math.abs(pose.centerTx - 88)).toBeLessThan(4);
+});
+
+test('TryOnStudio wears Necklace and Haram simultaneously arranged line by line', () => {
+  let activePiece = null;
+  const necklace = {
+    id: 101,
+    name: 'Traditional Gold Necklace',
+    category: 'Necklace',
+    metal: 'Gold',
+    karat: 'Gold · GNE001',
+    tryOnZone: 'necklace',
+    defaultPos: { x: 50, y: 63, scale: 1.1 },
+    primaryImageUrl: null,
+    renderSvg: (c) => <svg data-testid="svg-line-necklace" className={c} />,
+  };
+  const haram = {
+    id: 102,
+    name: 'Royal Temple Haram',
+    category: 'Haram',
+    metal: 'Gold',
+    karat: 'Gold · GHA001',
+    tryOnZone: 'necklace',
+    defaultPos: { x: 50, y: 74, scale: 1.22 },
+    primaryImageUrl: null,
+    renderSvg: (c) => <svg data-testid="svg-line-haram" className={c} />,
+  };
+  activePiece = necklace;
+  const pieces = [necklace, haram];
+
+  const { rerender } = render(
+    <TryOnStudio
+      mode="try-on"
+      pieces={pieces}
+      selectedPiece={activePiece}
+      selectedAudience="all"
+      selectedSubcategory="All"
+      onSelectAudience={jest.fn()}
+      onSelectSubcategory={jest.fn()}
+      onSelectMetal={jest.fn()}
+      onSelectPiece={(next) => {
+        activePiece = next;
+      }}
+    />
+  );
+
+  // Clicking Haram directly keeps Necklace on Line 1 and places Haram on Line 2 right below it
+  fireEvent.click(screen.getByText('Royal Temple Haram'));
+  rerender(
+    <TryOnStudio
+      mode="try-on"
+      pieces={pieces}
+      selectedPiece={activePiece}
+      selectedAudience="all"
+      selectedSubcategory="All"
+      onSelectAudience={jest.fn()}
+      onSelectSubcategory={jest.fn()}
+      onSelectMetal={jest.fn()}
+      onSelectPiece={(next) => {
+        activePiece = next;
+      }}
+    />
+  );
+
+  expect(screen.getByText(/Wearing \(2\):/i)).toBeInTheDocument();
+  expect(screen.getByText(/Line 1 · Necklace: Traditional Gold Necklace/i)).toBeInTheDocument();
+  expect(screen.getByText(/Line 2 · Haram: Royal Temple Haram/i)).toBeInTheDocument();
+
+  const stage = screen.getByLabelText('Virtual try-on stage');
+  const neckEl = within(stage).getByTestId('svg-line-necklace').closest('[role="presentation"]');
+  const haramEl = within(stage).getByTestId('svg-line-haram').closest('[role="presentation"]');
+  expect(neckEl).toBeTruthy();
+  expect(haramEl).toBeTruthy();
+
+  const neckTop = parseFloat(neckEl.style.top);
+  const haramTop = parseFloat(haramEl.style.top);
+  // Haram sits visibly below Necklace line-by-line
+  expect(haramTop).toBeGreaterThan(neckTop + 10);
+
+  // Verify MediaPipe torso & face anchors place Haram well below Necklace
+  const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 0.95, presence: 0.95 }));
+  pose[11] = { x: 0.25, y: 0.55, visibility: 0.95, presence: 0.95 };
+  pose[12] = { x: 0.75, y: 0.55, visibility: 0.95, presence: 0.95 };
+  const bodyNeck = computeNecklaceBodyAnchor(pose, { mediaW: 1280, mediaH: 720, boxW: 1280, boxH: 720, category: 'Necklace' });
+  const bodyHaram = computeNecklaceBodyAnchor(pose, { mediaW: 1280, mediaH: 720, boxW: 1280, boxH: 720, category: 'Haram' });
+  expect(bodyHaram.anchors[0].y).toBeGreaterThan(bodyNeck.anchors[0].y + 10);
+  expect(bodyHaram.anchors[0].scale).toBeGreaterThan(bodyNeck.anchors[0].scale);
 });

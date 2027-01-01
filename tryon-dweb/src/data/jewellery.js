@@ -6,8 +6,6 @@ export const EXCLUDED_CATEGORY_NAMES = new Set([
   'anklets',
   'waist chain',
   'waist chains',
-  'bangle',
-  'bangles',
 ]);
 
 export function isExcludedCategoryName(categoryName = '') {
@@ -123,8 +121,16 @@ export function getDefaultPosForCategory(category = '') {
       return { x: 53, y: 47, scale: 0.6 };
     case 'maang-tikka':
       return { x: 50, y: 14, scale: 0.8 };
-    case 'necklace':
+    case 'necklace': {
+      const c = category.toLowerCase();
+      if (c.includes('haram') || c.includes('dollar')) {
+        return { x: 50, y: 74, scale: 1.22 };
+      }
+      if (c.includes('choker')) {
+        return { x: 50, y: 58, scale: 1.04 };
+      }
       return { x: 50, y: 63, scale: 1.1 };
+    }
     case 'ring':
       return { x: 50, y: 66, scale: 0.9 };
     case 'bracelet':
