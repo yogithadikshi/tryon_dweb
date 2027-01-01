@@ -16,6 +16,8 @@ import {
   isHandZone,
   selectPrimaryFaceLandmarks,
   selectPrimaryPoseLandmarks,
+  setTrackedSubjects,
+  createHandednessStabilizer,
   smoothAnchors,
   smoothBraceletPose,
   smoothRingPose,
@@ -28,6 +30,12 @@ import RingTryOnCanvas from './RingTryOnCanvas';
 
 // Serialize physical camera open/close across React StrictMode double-mounts and rapid view switches
 let cameraAcquisitionChain = Promise.resolve();
+
+// Hold the last good pose this many frames so brief tracking gaps (e.g. an edge-on hand) don't blink
+const HAND_HOLD_FRAMES = 10;
+// Frames with exactly one / no person before locking onto one / searching for several again
+const SINGLE_PERSON_FRAMES = 15;
+const PERSON_LOST_FRAMES = 15;
 
 export default function TryOnStudio({
   mode, // 'camera' | 'capture' | 'upload' | 'try-on'
@@ -66,9 +74,12 @@ export default function TryOnStudio({
   const smoothedBraceletPoseRef = useRef(null);
   const missedHandFramesRef = useRef(0);
   const missedBraceletFramesRef = useRef(0);
+  const wristHandLostFramesRef = useRef(HAND_HOLD_FRAMES);
   const lastNecklacePoseRef = useRef(null);
   const missedNecklacePoseFramesRef = useRef(0);
   const missedFramesByZoneRef = useRef({});
+  const handednessRef = useRef(null);
+  if (!handednessRef.current) handednessRef.current = createHandednessStabilizer();
 
   const [cameraError, setCameraError] = useState('');
   const [cameraReady, setCameraReady] = useState(false);
@@ -481,7 +492,12 @@ export default function TryOnStudio({
 
     let cancelled = false;
     let rafId = null;
+    let lastFrameAt = null;
+    let subjects = 2;
+    let subjectFrames = 0;
+    let switchingSubjects = false;
     lastVideoTimeRef.current = -1;
+    handednessRef.current.reset();
     smoothedAnchorsByZoneRef.current = {};
     missedFramesByZoneRef.current = {};
     setTrackingStatus('Initializing MediaPipe…');
@@ -494,6 +510,7 @@ export default function TryOnStudio({
         const needsPose =
           activeZones.includes('necklace') || activeZones.includes('bracelet');
 
+        await setTrackedSubjects(2);
         const [faceLandmarker, handLandmarker, poseLandmarker] = await Promise.all([
           needsFace ? getFaceLandmarker('VIDEO') : Promise.resolve(null),
           needsHand ? getHandLandmarker('VIDEO') : Promise.resolve(null),
@@ -513,12 +530,27 @@ export default function TryOnStudio({
                 : 'Center face in camera to auto-fit'
         );
 
+        const updateSubjectLock = (people) => {
+          const wanted = subjects === 2 ? people === 1 : people === 0;
+          subjectFrames = wanted ? subjectFrames + 1 : 0;
+          if (subjectFrames < (subjects === 2 ? SINGLE_PERSON_FRAMES : PERSON_LOST_FRAMES)) return;
+          subjects = subjects === 2 ? 1 : 2;
+          subjectFrames = 0;
+          switchingSubjects = true;
+          setTrackedSubjects(subjects)
+            .catch(() => { })
+            .finally(() => {
+              switchingSubjects = false;
+            });
+        };
+
         const tick = () => {
           if (cancelled) return;
           const video = videoRef.current;
           const stage = stageRef.current;
 
           if (
+            !switchingSubjects &&
             video &&
             stage &&
             video.readyState >= 2 &&
@@ -528,19 +560,38 @@ export default function TryOnStudio({
             lastVideoTimeRef.current = video.currentTime;
             const box = stage.getBoundingClientRect();
             const now = performance.now();
+            const dtMs = lastFrameAt === null ? undefined : now - lastFrameAt;
+            lastFrameAt = now;
             const faceResult = faceLandmarker
               ? faceLandmarker.detectForVideo(video, now)
               : null;
             const handResult = handLandmarker
               ? handLandmarker.detectForVideo(video, now)
               : null;
-            const poseResult = poseLandmarker
-              ? poseLandmarker.detectForVideo(video, now)
-              : null;
+            // For bracelets the body model is only the fallback for a hand that isn't visible
+            const poseResult =
+              poseLandmarker &&
+                (activeZones.includes('necklace') || !handResult?.landmarks?.length)
+                ? poseLandmarker.detectForVideo(video, now)
+                : null;
+
+            if (faceResult || poseResult) {
+              updateSubjectLock(
+                Math.max(
+                  faceResult?.faceLandmarks?.length || 0,
+                  poseResult?.landmarks?.length || 0
+                )
+              );
+            }
 
             const faceLm = selectPrimaryFaceLandmarks(faceResult?.faceLandmarks);
             const handLm = handResult?.landmarks?.[0] || null;
             const poseLm = selectPrimaryPoseLandmarks(poseResult?.landmarks, faceLm);
+            const handedness = handLm
+              ? handednessRef.current.update(
+                handResult?.handednesses?.[0]?.[0]?.categoryName || null
+              )
+              : null;
 
             const activeLabels = [];
             const nextAnchorsMap = { ...smoothedAnchorsByZoneRef.current };
@@ -549,8 +600,6 @@ export default function TryOnStudio({
             if (activeZones.includes('ring')) {
               if (handLm) {
                 missedHandFramesRef.current = 0;
-                const handedness =
-                  handResult?.handednesses?.[0]?.[0]?.categoryName || null;
                 const rawPose = computeRing3DPose(handLm, {
                   fingerId: selectedFinger,
                   handedness,
@@ -564,7 +613,8 @@ export default function TryOnStudio({
                 if (rawPose) {
                   const smoothedPose = smoothRingPose(
                     smoothedRingPoseRef.current,
-                    rawPose
+                    rawPose,
+                    dtMs
                   );
                   smoothedRingPoseRef.current = smoothedPose;
                   setRingPose(smoothedPose);
@@ -572,7 +622,7 @@ export default function TryOnStudio({
                 }
               } else {
                 missedHandFramesRef.current += 1;
-                if (missedHandFramesRef.current >= 3) {
+                if (missedHandFramesRef.current >= HAND_HOLD_FRAMES) {
                   smoothedRingPoseRef.current = null;
                   setRingPose(null);
                 }
@@ -582,8 +632,7 @@ export default function TryOnStudio({
             if (activeZones.includes('bracelet')) {
               let rawBraceletPose = null;
               if (handLm) {
-                const handedness =
-                  handResult?.handednesses?.[0]?.[0]?.categoryName || null;
+                wristHandLostFramesRef.current = 0;
                 rawBraceletPose = computeBracelet3DPose(handLm, {
                   handedness,
                   mediaEl: video,
@@ -593,6 +642,10 @@ export default function TryOnStudio({
                   boxH: box.height,
                   mirrored: true,
                 });
+              } else if (wristHandLostFramesRef.current < HAND_HOLD_FRAMES) {
+                // The body model places the wrist elsewhere; switching for a few missed frames
+                // would make the bracelet jump back and forth, so hold the last hand pose first
+                wristHandLostFramesRef.current += 1;
               } else if (poseLm) {
                 rawBraceletPose = computePoseBracelet3DPose(poseLm, {
                   mediaEl: video,
@@ -607,14 +660,15 @@ export default function TryOnStudio({
                 missedBraceletFramesRef.current = 0;
                 const smoothedB = smoothBraceletPose(
                   smoothedBraceletPoseRef.current,
-                  rawBraceletPose
+                  rawBraceletPose,
+                  dtMs
                 );
                 smoothedBraceletPoseRef.current = smoothedB;
                 setBraceletPose(smoothedB);
                 activeLabels.push(smoothedB.trackedLabel);
               } else {
                 missedBraceletFramesRef.current += 1;
-                if (missedBraceletFramesRef.current >= 4) {
+                if (missedBraceletFramesRef.current >= HAND_HOLD_FRAMES) {
                   smoothedBraceletPoseRef.current = null;
                   setBraceletPose(null);
                 }
@@ -681,7 +735,8 @@ export default function TryOnStudio({
                   missedFramesByZoneRef.current[zone] = 0;
                   const smoothed = smoothAnchors(
                     smoothedAnchorsByZoneRef.current[zone],
-                    computed.anchors
+                    computed.anchors,
+                    dtMs
                   );
                   smoothedAnchorsByZoneRef.current[zone] = smoothed;
                   nextAnchorsMap[zone] = smoothed;
@@ -769,6 +824,7 @@ export default function TryOnStudio({
         const needsPose =
           activeZones.includes('necklace') || activeZones.includes('bracelet');
 
+        await setTrackedSubjects(2);
         const [faceLandmarker, handLandmarker, poseLandmarker] = await Promise.all([
           needsFace ? getFaceLandmarker('IMAGE') : Promise.resolve(null),
           needsHand ? getHandLandmarker('IMAGE') : Promise.resolve(null),

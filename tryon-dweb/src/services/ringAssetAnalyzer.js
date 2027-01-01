@@ -2143,12 +2143,11 @@ function enhanceBraceletCrispnessRGBA(
   buf,
   w,
   h,
-  { sharpen = 0.44, contrast = 1.12, cleanEdge = false } = {}
+  { sharpen = 0.44, cleanEdge = false } = {}
 ) {
   if (!buf || w < 4 || h < 4) return;
   const src = new Uint8ClampedArray(buf);
   const stride = w * 4;
-  const pivot = 132;
   for (let y = 1; y < h - 1; y++) {
     const row = y * stride;
     for (let x = 1; x < w - 1; x++) {
@@ -2197,9 +2196,7 @@ function enhanceBraceletCrispnessRGBA(
             src[i + stride + c]) *
           0.25;
         const sharpened = cur + (cur - avg) * sharpen;
-        const contrasted = pivot + (sharpened - pivot) * contrast;
-        buf[i + c] =
-          contrasted < 0 ? 0 : contrasted > 255 ? 255 : Math.round(contrasted);
+        buf[i + c] = sharpened < 0 ? 0 : sharpened > 255 ? 255 : Math.round(sharpened);
       }
     }
   }
@@ -2643,7 +2640,7 @@ export function unwrapTilted34RingFront(srcCanvas) {
     }
   }
 
-  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.34, contrast: 1.06 });
+  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.34 });
   octx.putImageData(outImg, 0, 0);
   return {
     canvas: outCanvas,
@@ -3350,7 +3347,7 @@ export function polarUnwrapBraceletData(
       arcSpanPx: occArcPx,
     });
     if (locked) {
-      enhanceBraceletCrispnessRGBA(locked.data, outW, outH, { sharpen: 0.44, contrast: 1.12 });
+      enhanceBraceletCrispnessRGBA(locked.data, outW, outH, { sharpen: 0.44 });
       return {
         data: locked.data,
         width: outW,
@@ -3400,7 +3397,7 @@ export function polarUnwrapBraceletData(
     }
   }
 
-  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.44, contrast: 1.12 });
+  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.44 });
 
   return {
     data: out,
@@ -3667,7 +3664,6 @@ export function unwrapLinearBraceletData(
   const out = locked ? locked.data : rawOut;
   enhanceBraceletCrispnessRGBA(out, outW, outH, {
     sharpen: useBicubic ? 0.16 : 0.46,
-    contrast: useBicubic ? 1.07 : 1.12,
     cleanEdge: premiumSmooth,
   });
 
@@ -4094,7 +4090,7 @@ function unwrapAlongCenterlineRidge(
   });
   const out = locked ? locked.data : rawOut;
 
-  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.46, contrast: 1.10 });
+  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.46 });
 
   return {
     data: out,
@@ -4543,7 +4539,6 @@ export function levelBraceletArcStrip(srcCanvas, { isOpenBack = false } = {}) {
         const img = hctx.getImageData(0, 0, hiW, hiH);
         enhanceBraceletCrispnessRGBA(img.data, hiW, hiH, {
           sharpen: 0.36,
-          contrast: 1.07,
         });
         hctx.putImageData(img, 0, 0);
       }
@@ -5115,7 +5110,7 @@ export function unwrapEllipticalBraceletData(
     }
   }
 
-  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.46, contrast: 1.09 });
+  enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.46 });
 
   return {
     data: out,

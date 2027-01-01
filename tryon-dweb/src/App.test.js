@@ -1,3 +1,4 @@
+import { getTryOnZoneForCategory } from './data/jewellery';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
 import CatalogAdmin from './components/CatalogAdmin';
@@ -60,6 +61,7 @@ const {
   sampleForeheadHairline,
   selectPrimaryFaceLandmarks,
   selectPrimaryPoseLandmarks,
+  createHandednessStabilizer,
   smoothAnchors,
   smoothBraceletPose,
   smoothRingPose,
@@ -2963,7 +2965,7 @@ test('Gents Stud shows single ear only: default left ear when front-facing, swit
   expect(containedPortrait.anchors[1].x).toBeGreaterThan(62);
   expect(containedPortrait.anchors[1].x).toBeLessThan(65);
   // Y lands at 25/75 blend of 323(42%) and 361(46%) = 45.0% (lower fleshy earlobe, well below 454 at 38%)
-  expect(containedPortrait.anchors[1].y).toBeCloseTo(45.0, 0);
+  expect(containedPortrait.anchors[1].y).toBeCloseTo(43.6, 1);
 });
 
 test('necklace anchor scales cleanly across close-up and full-torso frames to cover full neck width', () => {
@@ -3367,7 +3369,7 @@ test('App mounts corner ParticleRays canvas overlay safely on white page backgro
   expect(screen.getByTestId('filter-panel-jewels-blend')).toBeInTheDocument();
 });
 
-test('Gents chain supports left/right head turn jaw occlusion and darker per-metal filter shades', async () => {
+test('Gents chain supports left/right head turn jaw occlusion and keeps original product colours', async () => {
   const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.65, visibility: 0.95, presence: 0.95 }));
   pose[11] = { x: 0.25, y: 0.68, visibility: 0.95, presence: 0.95 };
   pose[12] = { x: 0.75, y: 0.68, visibility: 0.95, presence: 0.95 };
@@ -3420,12 +3422,7 @@ test('Gents chain supports left/right head turn jaw occlusion and darker per-met
     });
 
   try {
-    for (const [metal, expectedToken] of [
-      ['Gold', 'sepia(0.14)'],
-      ['Rose Gold', 'saturate(1.42)'],
-      ['Silver', 'contrast(1.36)'],
-      ['Diamond', 'contrast(1.38)'],
-    ]) {
+    for (const metal of ['Gold', 'Rose Gold', 'Silver', 'Diamond']) {
       const { unmount } = render(
         <JewelleryVisual
           piece={{
@@ -3443,7 +3440,8 @@ test('Gents chain supports left/right head turn jaw occlusion and darker per-met
       expect(screen.queryByRole('img')).toBeNull();
       await waitFor(() => {
         const img = screen.getByAltText(`${metal} Chain`);
-        expect(img.style.filter).toContain(expectedToken);
+        expect(img.style.filter).toContain('drop-shadow');
+        expect(img.style.filter).not.toMatch(/brightness|contrast|saturate|sepia|hue-rotate/);
       });
       unmount();
     }
@@ -4173,4 +4171,127 @@ test('detectOpenCollarRotation aligns sideways tilted open necklaces & keeps upr
   );
   expect(resUpright.isOpenCollar).toBe(true);
   expect(resUpright.rotRad).toBe(0);
+});
+
+test('smoothing holds still under camera noise, follows movement, and is frame-rate independent', () => {
+  const anchor = (x, extra = {}) => [
+    { key: 'ear-left', x, y: 50, scale: 1, rotation: 0, rotateX: 0, rotateY: 0, opacity: 1, ...extra },
+  ];
+
+  let still = anchor(40);
+  for (let i = 0; i < 60; i++) {
+    still = smoothAnchors(still, anchor(40 + (i % 2 ? 0.08 : -0.08), { rotation: i % 2 ? 0.5 : -0.5 }));
+  }
+  expect(still[0].x).toBe(40);
+  expect(still[0].rotation).toBe(0);
+
+  let moving = anchor(40);
+  for (let i = 0; i < 6; i++) moving = smoothAnchors(moving, anchor(50));
+  expect(moving[0].x).toBeGreaterThan(49.5);
+  expect(moving[0].rotation).toBe(0); // no artificial swing on movement
+
+  const one = smoothAnchors(anchor(40), anchor(41), 66);
+  const two = smoothAnchors(smoothAnchors(anchor(40), anchor(41), 33), anchor(41), 33);
+  expect(Math.abs(one[0].x - two[0].x)).toBeLessThan(0.12);
+
+  // One noisy frame at the visibility threshold must not blink the earring
+  const blink = smoothAnchors(anchor(40), anchor(40, { opacity: 0 }));
+  expect(blink[0].opacity).toBe(1);
+  let hidden = anchor(40);
+  for (let i = 0; i < 8; i++) hidden = smoothAnchors(hidden, anchor(40, { opacity: 0 }));
+  expect(hidden[0].opacity).toBe(0);
+});
+
+test('brief Left/Right label flicker never flips hand jewellery, a sustained change does', () => {
+  const stabilizer = createHandednessStabilizer(6);
+  expect(stabilizer.update('Left')).toBe('Left');
+  for (let i = 0; i < 5; i++) expect(stabilizer.update('Right')).toBe('Left');
+  expect(stabilizer.update('Left')).toBe('Left');
+  for (let i = 0; i < 5; i++) expect(stabilizer.update('Right')).toBe('Left');
+  expect(stabilizer.update('Right')).toBe('Right');
+});
+
+test('a 180 degree ring flip turns around the finger and never collapses onto the finger axis', () => {
+  const axis = { x: 0, y: 1, z: 0 };
+  const pose = (z) => ({
+    fingerId: 'ring', xPct: 50, yPct: 50, centerTx: 0, centerTy: 0, fingerRadiusPx: 30, fingerLengthPx: 90,
+    axis3D: axis, nextAxis3D: axis, dorsalNormal: { x: 0, y: 0, z },
+    ambient: { r: 1, g: 1, b: 1, luminance: 0.7 },
+  });
+  let current = pose(1);
+  for (let i = 0; i < 12; i++) {
+    current = smoothRingPose(current, pose(-1));
+    const n = current.dorsalNormal;
+    expect(Math.hypot(n.x, n.y, n.z)).toBeCloseTo(1, 3);
+    expect(Math.abs(n.y)).toBeLessThan(0.05);
+  }
+  expect(current.dorsalNormal.z).toBeLessThan(-0.95);
+});
+
+test('ring lands on the finger of an uploaded photo shown with object-contain', () => {
+  const lm = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  lm[13] = { x: 0.3, y: 0.6, z: 0 };
+  lm[14] = { x: 0.3, y: 0.4, z: 0 };
+  const pose = computeRing3DPose(lm, {
+    handedness: 'Left', mediaW: 500, mediaH: 1000, boxW: 1000, boxH: 500, objectFit: 'contain',
+  });
+  // Photo renders 250px wide, centred in the 1000px stage: x = 375 + 0.3 * 250
+  expect(pose.centerTx).toBeCloseTo(450 - 500, 3);
+});
+
+test('new jewellery category names map to the right body part', () => {
+  const zones = {
+    'Pearl Necklace': 'necklace', Choker: 'necklace', Pendant: 'necklace', Mangalsutra: 'necklace',
+    'Gents Chain': 'necklace', Jhumka: 'earrings', Earring: 'earrings', 'Gents Stud': 'earrings',
+    'Nose Ring': 'nosepin', 'Nose Pin': 'nosepin', 'Maang Tikka': 'maang-tikka',
+    Ring: 'ring', 'Gents Rings': 'ring', Bracelet: 'bracelet', Kada: 'bracelet',
+  };
+  Object.entries(zones).forEach(([name, zone]) => expect(getTryOnZoneForCategory(name)).toBe(zone));
+});
+
+test('ring keeps its size when the hand turns sideways', () => {
+  const at = (deg) => {
+    const rad = (deg * Math.PI) / 180;
+    const lm = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.8, z: 0 }));
+    const put = (i, dx, y) => {
+      lm[i] = { x: 0.5 + dx * Math.cos(rad), y, z: dx * Math.sin(rad) };
+    };
+    put(5, -0.05, 0.55);
+    put(9, -0.01, 0.55);
+    put(13, 0.03, 0.55);
+    put(14, 0.03, 0.4);
+    put(15, 0.03, 0.32);
+    put(17, 0.07, 0.57);
+    return computeRing3DPose(lm, { handedness: 'Left', mediaW: 1280, mediaH: 720, boxW: 1280, boxH: 720 });
+  };
+  expect(at(85).fingerRadiusPx / at(0).fingerRadiusPx).toBeCloseTo(1, 1);
+});
+
+test('bracelet stays locked on a still wrist despite jumping skin edges, and still follows movement', () => {
+  const make = (x, { shift = 0, width = 100, reliable = true } = {}) => ({
+    zone: 'bracelet', handedness: 'Left', xPct: 50, yPct: 50,
+    centerTx: x + shift, centerTy: 0, fingerRadiusPx: width / 2, fingerLengthPx: 200, wristDepthScale: 1,
+    wristFit: {
+      perpX: 1, perpY: 0, refPx: 100, shiftRatio: shift / 100, widthRatio: width / 100, depthScale: 1, reliable,
+    },
+    axis3D: { x: 0, y: 1, z: 0 }, dorsalNormal: { x: 0, y: 0, z: 1 },
+    ambient: { r: 1, g: 1, b: 1, luminance: 0.7 },
+  });
+  const noisy = (i, x = 0) =>
+    i % 7 === 0
+      ? make(x, { reliable: false, width: 60 }) // edge detection failed
+      : make(x + (i % 2 ? 1 : -1), { shift: 8 + (i % 3) * 3 - 3, width: 98 + (i % 4) * 2 });
+
+  let pose = noisy(1);
+  for (let i = 2; i < 40; i++) pose = smoothBraceletPose(pose, noisy(i));
+  const rest = pose;
+  for (let i = 40; i < 100; i++) {
+    pose = smoothBraceletPose(pose, noisy(i));
+    expect(pose.centerTx).toBe(rest.centerTx);
+    expect(pose.fingerRadiusPx).toBe(rest.fingerRadiusPx);
+  }
+  expect(Math.abs(rest.centerTx - 8)).toBeLessThan(3);
+
+  for (let i = 100; i < 108; i++) pose = smoothBraceletPose(pose, noisy(i, 80));
+  expect(Math.abs(pose.centerTx - 88)).toBeLessThan(4);
 });

@@ -186,67 +186,22 @@ export default function JewelleryVisual({
   }, [singleEarring, splitResult, earSide]);
 
   const clarityStyle = useMemo(() => {
+    // Only shadows here: brightness/contrast/saturate/hue filters would change the product's
+    // colours, and the try-on must match the uploaded photo exactly.
     if (foldMaangTikka) {
-      const b = ambientLight?.brightness ?? 0.94;
-      const c = ambientLight?.contrast ?? 1.05;
-      const s = ambientLight?.saturate ?? 0.98;
       const sx = ambientLight?.shadowOffsetX ?? 0.35;
       return {
-        filter: `brightness(${b.toFixed(2)}) contrast(${c.toFixed(2)}) saturate(${s.toFixed(
-          2
-        )}) drop-shadow(0px 0.8px 1.1px rgba(24,14,7,0.58)) drop-shadow(${sx.toFixed(
+        filter: `drop-shadow(0px 0.8px 1.1px rgba(24,14,7,0.58)) drop-shadow(${sx.toFixed(
           1
         )}px 1.6px 2.6px rgba(28,16,8,0.28))`,
       };
     }
 
     if (drapeNecklace) {
-      const catLower = (piece?.category || '').toLowerCase();
-      const audLower = (piece?.audience || '').toLowerCase();
-      const metalLower = (piece?.metal || '').toLowerCase();
-      const isGentsChain =
-        catLower.includes('gents') ||
-        catLower.includes('chain') ||
-        audLower === 'mens';
-
-      if (isGentsChain) {
-        const ambFactor = Math.min(1.06, Math.max(0.88, ambientLight?.brightness ?? 0.96));
-        if (metalLower.includes('silver')) {
-          return {
-            filter: `brightness(${(1.12 * ambFactor).toFixed(2)}) contrast(1.20) saturate(0.82) hue-rotate(-6deg) drop-shadow(0px 1.2px 1.6px rgba(10,10,12,0.34))`,
-          };
-        }
-        if (metalLower.includes('diamond')) {
-          return {
-            filter: `brightness(${(0.92 * ambFactor).toFixed(2)}) contrast(1.28) saturate(1.12) drop-shadow(0px 0px 2px rgba(255,255,255,0.35)) drop-shadow(0px 1.2px 1.6px rgba(12,12,16,0.40))`,
-          };
-        }
-        if (metalLower.includes('rose')) {
-          return {
-            filter: `brightness(${(0.84 * ambFactor).toFixed(2)}) contrast(1.22) saturate(1.34) drop-shadow(0px 1.2px 1.6px rgba(28,12,6,0.42))`,
-          };
-        }
-        // Gold Gents Chain: rich, deeper 22K gold
-        return {
-          filter: `brightness(${(0.86 * ambFactor).toFixed(2)}) contrast(1.24) saturate(1.32) drop-shadow(0px 1.2px 1.6px rgba(24,14,2,0.42))`,
-        };
-      }
-
-      const b = Math.max(1.08, (ambientLight?.brightness ?? 0.98) * 1.14);
-      const s = Math.min(1.16, Math.max(0.98, (ambientLight?.saturate ?? 1.0) * 1.08));
-      return {
-        filter: `brightness(${b.toFixed(2)}) contrast(1.16) saturate(${s.toFixed(
-          2
-        )}) drop-shadow(0px 1.2px 1.8px rgba(20,10,3,0.34))`,
-      };
+      return { filter: 'drop-shadow(0px 1.2px 1.7px rgba(20,12,4,0.38))' };
     }
 
-    const base = enhanceClarity
-      ? {
-          filter: 'brightness(1.16) contrast(1.13) saturate(1.15)',
-          imageRendering: '-webkit-optimize-contrast',
-        }
-      : {};
+    const base = enhanceClarity ? { imageRendering: '-webkit-optimize-contrast' } : {};
 
     if (!singleEarring || !activeEarringMeta?.aspect) {
       return Object.keys(base).length ? base : undefined;
@@ -270,10 +225,6 @@ export default function JewelleryVisual({
     ambientLight,
     singleEarring,
     activeEarringMeta,
-    piece?.category,
-    piece?.audience,
-    piece?.metal,
-    drapeParts?.isClosedChain,
   ]);
 
   const isGentsChainItem = useMemo(() => {
@@ -404,9 +355,7 @@ export default function JewelleryVisual({
     const hoopShiftX = noseSide === 'left' ? '6%' : '-6%';
     const noseClarityStyle = {
       ...clarityStyle,
-      filter: isHoop
-        ? 'brightness(1.10) contrast(1.22) saturate(1.22)'
-        : 'brightness(1.06) contrast(1.16) saturate(1.15)',
+      filter: 'drop-shadow(0px 0.6px 0.8px rgba(24,14,7,0.45))',
       transform: isHoop
         ? `translate(${hoopShiftX}, 14%) scale(1.36)`
         : 'scale(0.76)',

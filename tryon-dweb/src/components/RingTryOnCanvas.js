@@ -175,11 +175,11 @@ export function computeDomedBraceletArcVertices(
       const localRx = rx + (dome - 0.55) * domeDepth;
       const localRz = rz + (dome - 0.55) * domeDepth;
       const rimShade = 0.86 + 0.16 * dome;
-      const shade = Math.min(1.06, horizShade * rimShade);
+      const shade = Math.min(1, horizShade * rimShade);
 
       positions.push(localRx * cosA, y, localRz * sinA);
       uvs.push(u, v);
-      colors.push(shade, shade * 0.99, shade * 0.96);
+      colors.push(shade, shade, shade); // neutral: shading must not tint the metal
     }
   }
 
@@ -851,11 +851,11 @@ export function computeContinuous360RingVertices(
       const localRx = rx + (dome - 0.55) * domeDepth;
       const localRz = rz + (dome - 0.55) * domeDepth;
       const rimShade = 0.88 + 0.14 * dome;
-      const shade = Math.min(1.06, horizShade * rimShade);
+      const shade = Math.min(1, horizShade * rimShade);
 
       positions.push(localRx * cosA, y, localRz * sinA);
       uvs.push(Math.min(1, Math.max(0, u)), v);
-      colors.push(shade, shade * 0.99, shade * 0.96);
+      colors.push(shade, shade, shade); // neutral: shading must not tint the metal
     }
   }
 
@@ -1189,10 +1189,10 @@ export function computeFullWrapStripVertices(rx, rz, height, segsX = 72) {
     const z = rz * sinA;
     // Cylindrical wrap shade: full crisp fidelity across front wrist (+Z) tapering gently on left/right sides
     const facing = Math.abs(sinA);
-    const shade = 0.72 + 0.30 * Math.pow(facing, 0.70);
+    const shade = Math.min(1, 0.72 + 0.30 * Math.pow(facing, 0.70));
     positions.push(x, -halfH, z, x, halfH, z);
     uvs.push(u, 0, u, 1);
-    colors.push(shade * 0.96, shade * 0.95, shade * 0.93, shade, shade, shade);
+    colors.push(shade * 0.95, shade * 0.95, shade * 0.95, shade, shade, shade);
   }
 
   for (let i = 0; i < segsX; i++) {
@@ -2214,17 +2214,17 @@ export default function RingTryOnCanvas({
           : targetFlipRad;
         st.ringGroup.rotation.y = st.currentViewRotY;
 
-        // Match scene brightness gently while preserving the exact metal color from the uploaded image
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
         const preservePhoto = Boolean(st.preserveOriginalPhotoColor);
+        // Product photo textures are shown at their exact colours, whatever the room light
         const lumGain = preservePhoto
-          ? Math.min(1.04, Math.max(0.92, 0.88 + amb.luminance * 0.16))
+          ? 1
           : isBracelet
             ? Math.min(0.92, Math.max(0.68, 0.64 + amb.luminance * 0.28))
             : Math.min(0.98, Math.max(0.72, 0.68 + amb.luminance * 0.32));
-        const lr = lumGain * (preservePhoto ? 0.99 : 0.94 + amb.r * 0.06);
-        const lg = lumGain * (preservePhoto ? 1.00 : 0.94 + amb.g * 0.06);
-        const lb = lumGain * (preservePhoto ? 0.99 : 0.94 + amb.b * 0.06);
+        const lr = lumGain * (preservePhoto ? 1 : 0.94 + amb.r * 0.06);
+        const lg = lumGain * (preservePhoto ? 1 : 0.94 + amb.g * 0.06);
+        const lb = lumGain * (preservePhoto ? 1 : 0.94 + amb.b * 0.06);
         const matEmissive = preservePhoto
           ? 0.56 + amb.luminance * 0.16
           : isBracelet

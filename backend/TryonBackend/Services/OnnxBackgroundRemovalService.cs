@@ -227,19 +227,25 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
 
             string primaryPath = Path.Combine(_appDataDir, PrimaryModelFileName);
             string fallbackPath = Path.Combine(_appDataDir, FallbackModelFileName);
-            string chosenPath = File.Exists(primaryPath)
-                ? primaryPath
-                : (File.Exists(fallbackPath) ? fallbackPath : primaryPath);
-
-            if (!File.Exists(chosenPath))
+            // BEN2 takes many times longer than IS-Net on CPU, so it is only used when IS-Net
+            // is missing and cannot be downloaded; its mere presence must not make uploads slow.
+            if (!File.Exists(primaryPath))
             {
-                Directory.CreateDirectory(_appDataDir);
-                _logger.LogInformation("Downloading IS-Net ONNX model to {Path}", chosenPath);
-                using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-                await using var remoteStream = await http.GetStreamAsync(PrimaryModelDownloadUrl, cancellationToken);
-                await using var fileStream = File.Create(chosenPath);
-                await remoteStream.CopyToAsync(fileStream, cancellationToken);
+                try
+                {
+                    await DownloadPrimaryModelAsync(primaryPath, cancellationToken);
+                }
+                catch (Exception ex) when (
+                    !cancellationToken.IsCancellationRequested && File.Exists(fallbackPath))
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "IS-Net model download failed; using the much slower {Fallback}. Place {Primary} in App_Data to fix this.",
+                        FallbackModelFileName,
+                        PrimaryModelFileName);
+                }
             }
+            string chosenPath = File.Exists(primaryPath) ? primaryPath : fallbackPath;
 
             var options = new Microsoft.ML.OnnxRuntime.SessionOptions
             {
@@ -274,6 +280,22 @@ public sealed class OnnxBackgroundRemovalService : IBackgroundRemovalService, ID
         {
             _initLock.Release();
         }
+    }
+
+    private async Task DownloadPrimaryModelAsync(string targetPath, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(_appDataDir);
+        _logger.LogInformation("Downloading IS-Net ONNX model to {Path}", targetPath);
+
+        // Download beside the target and rename, so an interrupted download is never loaded as a model
+        string partialPath = targetPath + ".part";
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        await using (var remoteStream = await http.GetStreamAsync(PrimaryModelDownloadUrl, cancellationToken))
+        await using (var fileStream = File.Create(partialPath))
+        {
+            await remoteStream.CopyToAsync(fileStream, cancellationToken);
+        }
+        File.Move(partialPath, targetPath, overwrite: true);
     }
 
     private async Task<float[]> RunSegmentationAsync(

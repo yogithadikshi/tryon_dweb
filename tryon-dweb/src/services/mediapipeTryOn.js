@@ -24,6 +24,7 @@ let poseLandmarkerPromise = null;
 let currentFaceMode = null;
 let currentHandMode = null;
 let currentPoseMode = null;
+let currentSubjects = 2;
 let sampleCanvas = null;
 let sampleCtx = null;
 let earSampleCanvas = null;
@@ -56,7 +57,7 @@ export async function getFaceLandmarker(runningMode = 'VIDEO') {
         delegate: 'GPU',
       },
       runningMode,
-      numFaces: 2,
+      numFaces: currentSubjects,
       minFaceDetectionConfidence: 0.28,
       minFacePresenceConfidence: 0.28,
       minTrackingConfidence: 0.28,
@@ -66,7 +67,7 @@ export async function getFaceLandmarker(runningMode = 'VIDEO') {
           modelAssetPath: FACE_MODEL_URL,
         },
         runningMode,
-        numFaces: 2,
+        numFaces: currentSubjects,
       })
     );
   }
@@ -77,6 +78,21 @@ export async function getFaceLandmarker(runningMode = 'VIDEO') {
     currentFaceMode = runningMode;
   }
   return instance;
+}
+
+/**
+ * Sets how many people the face/body models look for. While fewer people than this are in view
+ * the models re-run full detection on every frame, which doubles the cost, so live tracking
+ * drops to 1 once it is clear that only one person is present.
+ */
+export async function setTrackedSubjects(count) {
+  if (currentSubjects === count) return;
+  currentSubjects = count;
+  const [face, pose] = await Promise.all([
+    faceLandmarkerPromise?.catch(() => null),
+    poseLandmarkerPromise?.catch(() => null),
+  ]);
+  await Promise.all([face?.setOptions({ numFaces: count }), pose?.setOptions({ numPoses: count })]);
 }
 
 /**
@@ -150,7 +166,7 @@ export async function getPoseLandmarker(runningMode = 'VIDEO') {
         delegate: 'GPU',
       },
       runningMode,
-      numPoses: 2,
+      numPoses: currentSubjects,
       minPoseDetectionConfidence: 0.35,
       minPosePresenceConfidence: 0.35,
       minTrackingConfidence: 0.35,
@@ -160,7 +176,7 @@ export async function getPoseLandmarker(runningMode = 'VIDEO') {
           modelAssetPath: POSE_MODEL_URL,
         },
         runningMode,
-        numPoses: 2,
+        numPoses: currentSubjects,
       })
     );
   }
@@ -557,6 +573,7 @@ export function sampleFingerWidthAndLight(
       widthPx: clamp(measuredWidthPx, estWidthPx * minScale, estWidthPx * maxScale),
       leftHalf,
       rightHalf,
+      clipped: leftClipped || rightClipped,
       centerShiftPx: clamp(rawShift, -estWidthPx * maxShiftFrac, estWidthPx * maxShiftFrac),
       ambient: {
         r: centerPxRgb.r / 255,
@@ -1443,14 +1460,14 @@ export function computeFaceAnchors(
       ? left93.px * 0.85 + left132.px * 0.15
       : leftCheek.px * 0.85 + leftJaw.px * 0.15;
     const leftLobeBasePy = hasLeftLobeLms
-      ? left93.py * 0.25 + left132.py * 0.75
-      : leftCheek.py * 0.32 + leftJaw.py * 0.68;
+      ? left93.py * 0.6 + left132.py * 0.4
+      : leftCheek.py * 0.5 + leftJaw.py * 0.5;
     const rightLobeBasePx = hasRightLobeLms
       ? right323.px * 0.85 + right361.px * 0.15
       : rightCheek.px * 0.85 + rightJaw.px * 0.15;
     const rightLobeBasePy = hasRightLobeLms
-      ? right323.py * 0.25 + right361.py * 0.75
-      : rightCheek.py * 0.32 + rightJaw.py * 0.68;
+      ? right323.py * 0.6 + right361.py * 0.4
+      : rightCheek.py * 0.5 + rightJaw.py * 0.5;
 
     const eyeSpan = Math.max(1, Math.hypot(dxPx, dyPx));
     const latAxisX = dxPx / eyeSpan;
@@ -1984,6 +2001,7 @@ export function computeFaceAnchors(
     boxW: safeBoxW,
     boxH: safeBoxH,
     mirrored,
+    objectFit,
   });
   return {
     trackedLabel: 'Neckline Landmark Active',
@@ -2024,6 +2042,7 @@ export function computeRing3DPose(
     boxW = 1280,
     boxH = 720,
     mirrored = false,
+    objectFit = 'cover',
   } = {}
 ) {
   if (!landmarks || landmarks.length < 21) return null;
@@ -2033,7 +2052,7 @@ export function computeRing3DPose(
 
   const to3D = (idx) => {
     const pt = landmarks[idx];
-    const mapped = mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored);
+    const mapped = mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored, objectFit);
     return {
       px: mapped.px,
       py: mapped.py,
@@ -2083,7 +2102,8 @@ export function computeRing3DPose(
   );
   const adjDistPx = Math.max(
     12,
-    Math.hypot(adjMcp.px - mcp.px, adjMcp.py - mcp.py)
+    // 3D distance: the 2D one collapses when the hand turns sideways and would shrink the ring
+    Math.hypot(adjMcp.tx - mcp.tx, adjMcp.ty - mcp.ty, adjMcp.tz - mcp.tz)
   );
 
   // Anatomical width combines phalanx length (invariant to finger spread) & knuckle span
@@ -2108,7 +2128,7 @@ export function computeRing3DPose(
       perpPxX,
       perpPxY,
       fingerWidthPx,
-      { mediaW, mediaH, boxW, boxH, mirrored }
+      { mediaW, mediaH, boxW, boxH, mirrored, objectFit }
     );
     if (sampled) {
       fingerWidthPx = clamp(
@@ -2187,20 +2207,109 @@ export function computeRing3DPose(
   };
 }
 
-export function smoothRingPose(prev, next) {
-  if (!prev || prev.fingerId !== next.fingerId) return next;
-  // Tighter real-time lock: only smooth micro-jitter when stationary, lock tightly on movement
-  const movePx = Math.hypot(
-    next.centerTx - prev.centerTx,
-    next.centerTy - prev.centerTy
+/** Frame interval the smoothing gains are tuned for (30 fps webcam). */
+const REF_FRAME_MS = 1000 / 30;
+
+function frameRateGain(gain, dtMs) {
+  if (gain >= 1) return 1;
+  return 1 - Math.pow(1 - gain, clamp(dtMs || REF_FRAME_MS, 4, 120) / REF_FRAME_MS);
+}
+
+/**
+ * Fraction of the remaining distance to travel this frame. Exactly 0 inside the deadband
+ * (webcam noise cannot move the piece), then rises continuously with distance so there is
+ * never a visible speed step, and reaches maxGain on deliberate movement (no lag).
+ */
+function followGain(distance, { dead, full, minGain, maxGain }, dtMs) {
+  if (!(distance > dead)) return 0;
+  const t = clamp((distance - dead) / Math.max(1e-6, full - dead), 0, 1);
+  const gain = minGain + (maxGain - minGain) * t * (2 - t);
+  // Soft deadband: pull toward the edge of the deadband, so motion starts from zero speed
+  return frameRateGain(gain, dtMs) * (1 - dead / distance);
+}
+
+function angleBetweenDeg(a, b) {
+  const na = normalize3(a);
+  const nb = normalize3(b);
+  return (Math.acos(clamp(na.x * nb.x + na.y * nb.y + na.z * nb.z, -1, 1)) * 180) / Math.PI;
+}
+
+const POSE_ROTATION_FOLLOW = { dead: 0.9, full: 24, minGain: 0.16, maxGain: 0.86 };
+
+function followDirection(prev, next, dtMs, hintAxis = null) {
+  const gain = followGain(angleBetweenDeg(prev, next), POSE_ROTATION_FOLLOW, dtMs);
+  return gain === 0 ? prev : slerp3(prev, next, gain, hintAxis);
+}
+
+function followPosition(prev, next, radiusPx, dtMs) {
+  const distance = Math.hypot(next.centerTx - prev.centerTx, next.centerTy - prev.centerTy);
+  return followGain(
+    distance,
+    {
+      dead: clamp(radiusPx * 0.03, 0.5, 1.4),
+      full: Math.max(6, radiusPx * 0.2),
+      minGain: 0.22,
+      maxGain: 0.93,
+    },
+    dtMs
   );
-  const alpha = movePx > 10 ? 0.90 : movePx > 2.5 ? 0.68 : 0.38;
-  const rotAlpha = Math.min(0.92, alpha + 0.1);
-  const lerp = (a, b, t = alpha) => a + (b - a) * t;
+}
+
+/** Size is anatomical, so it follows slowly: skin-edge sampling noise must not make it pulse. */
+function followSize(prev, next, dtMs) {
+  const relDelta = Math.abs(next - prev) / Math.max(1, Math.abs(prev));
+  return (
+    prev +
+    (next - prev) *
+      followGain(relDelta, { dead: 0.04, full: 0.4, minGain: 0.1, maxGain: 0.55 }, dtMs)
+  );
+}
+
+function followAmbient(prev, next, dtMs) {
+  const t = frameRateGain(0.2, dtMs);
+  const mix = (key) => prev[key] + (next[key] - prev[key]) * t;
+  return { r: mix('r'), g: mix('g'), b: mix('b'), luminance: mix('luminance') };
+}
+
+/**
+ * MediaPipe's Left/Right label can flicker for a few frames while a hand is edge-on. The
+ * label decides which way the dorsal normal points, so a single wrong frame flips the
+ * jewellery 180 degrees. Keep the current label until the other one persists.
+ */
+export function createHandednessStabilizer(switchFrames = 6) {
+  let current = null;
+  let challenger = 0;
+  return {
+    update(label) {
+      if (!label || label === current) {
+        challenger = 0;
+      } else if (!current) {
+        current = label;
+      } else {
+        challenger += 1;
+        if (challenger >= switchFrames) {
+          current = label;
+          challenger = 0;
+        }
+      }
+      return current;
+    },
+    reset() {
+      current = null;
+      challenger = 0;
+    },
+  };
+}
+
+export function smoothRingPose(prev, next, dtMs = REF_FRAME_MS) {
+  if (!prev || prev.fingerId !== next.fingerId) return next;
+  const gain = followPosition(prev, next, prev.fingerRadiusPx, dtMs);
+  const lerp = (a, b) => a + (b - a) * gain;
   const isSide = Math.abs(next.dorsalNormal?.z ?? 1) < 0.78;
-  const effectiveRadius = isSide
+  const targetRadius = isSide
     ? Math.max(next.fingerRadiusPx, prev.fingerRadiusPx * 0.92)
     : next.fingerRadiusPx;
+  const axis3D = followDirection(prev.axis3D, next.axis3D, dtMs);
   return {
     ...next,
     xPct: lerp(prev.xPct, next.xPct),
@@ -2208,29 +2317,33 @@ export function smoothRingPose(prev, next) {
     centerTx: lerp(prev.centerTx, next.centerTx),
     centerTy: lerp(prev.centerTy, next.centerTy),
     centerTz: 0,
-    fingerRadiusPx: lerp(prev.fingerRadiusPx, effectiveRadius, 0.42),
-    fingerLengthPx: lerp(prev.fingerLengthPx, next.fingerLengthPx, 0.48),
-    axis3D: normalize3({
-      x: lerp(prev.axis3D.x, next.axis3D.x, rotAlpha),
-      y: lerp(prev.axis3D.y, next.axis3D.y, rotAlpha),
-      z: lerp(prev.axis3D.z, next.axis3D.z, rotAlpha),
-    }),
-    nextAxis3D: normalize3({
-      x: lerp(prev.nextAxis3D.x, next.nextAxis3D.x, rotAlpha),
-      y: lerp(prev.nextAxis3D.y, next.nextAxis3D.y, rotAlpha),
-      z: lerp(prev.nextAxis3D.z, next.nextAxis3D.z, rotAlpha),
-    }),
-    dorsalNormal: normalize3({
-      x: lerp(prev.dorsalNormal.x, next.dorsalNormal.x, rotAlpha),
-      y: lerp(prev.dorsalNormal.y, next.dorsalNormal.y, rotAlpha),
-      z: lerp(prev.dorsalNormal.z, next.dorsalNormal.z, rotAlpha),
-    }),
-    ambient: {
-      r: lerp(prev.ambient.r, next.ambient.r, 0.35),
-      g: lerp(prev.ambient.g, next.ambient.g, 0.35),
-      b: lerp(prev.ambient.b, next.ambient.b, 0.35),
-      luminance: lerp(prev.ambient.luminance, next.ambient.luminance, 0.35),
-    },
+    fingerRadiusPx: followSize(prev.fingerRadiusPx, targetRadius, dtMs),
+    fingerLengthPx: followSize(prev.fingerLengthPx, next.fingerLengthPx, dtMs),
+    axis3D,
+    nextAxis3D: followDirection(prev.nextAxis3D, next.nextAxis3D, dtMs),
+    dorsalNormal: followDirection(prev.dorsalNormal, next.dorsalNormal, dtMs, axis3D),
+    ambient: followAmbient(prev.ambient, next.ambient, dtMs),
+  };
+}
+
+/**
+ * Splits the wrist pose into the tracked landmark position and the skin-edge correction
+ * (sideways shift, width, depth) relative to the hand's size. The correction describes the
+ * person's wrist, so smoothBraceletPose can average it over time without adding movement lag.
+ */
+function buildWristFit({
+  landmarkCenter, centerPx, centerPy, perpPxX, perpPxY, refPx, widthPx, depthScale, reliable,
+}) {
+  const shiftPx =
+    (centerPx - landmarkCenter.px) * perpPxX + (centerPy - landmarkCenter.py) * perpPxY;
+  return {
+    perpX: perpPxX,
+    perpY: -perpPxY, // scene coordinates are y-up
+    refPx,
+    shiftRatio: shiftPx / refPx,
+    widthRatio: widthPx / refPx,
+    depthScale,
+    reliable,
   };
 }
 
@@ -2327,9 +2440,11 @@ export function computeBracelet3DPose(
   let wristDepthScale = 1 + 0.22 * sideBlend;
 
   let ambient = { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+  const perpPxX = -dir2DY;
+  const perpPxY = dir2DX;
+  const landmarkCenter = { px: centerPx, py: centerPy };
+  let edgesReliable = false;
   if (mediaEl) {
-    const perpPxX = -dir2DY;
-    const perpPxY = dir2DX;
     // Use chromaticity-aware skin edge sampling across ALL wrist views so uneven window lighting or shadows never cut wrist width short
     const sampled = sampleFingerWidthAndLight(
       mediaEl,
@@ -2351,6 +2466,7 @@ export function computeBracelet3DPose(
       }
     );
     if (sampled) {
+      edgesReliable = !sampled.clipped;
       if (isSideMode) {
         // Solve analytically for Z depth scale so projected oblique/side ellipse width matches measured wrist span + snug wrap
         const targetSpanPx = sampled.widthPx * 0.96;
@@ -2461,6 +2577,10 @@ export function computeBracelet3DPose(
     centerTz: 0,
     wristWidthPx: Math.round(wristWidthPx),
     wristDepthScale,
+    wristFit: buildWristFit({
+      landmarkCenter, centerPx, centerPy, perpPxX, perpPxY,
+      refPx: landmarkWristPx, widthPx: wristWidthPx, depthScale: wristDepthScale, reliable: edgesReliable,
+    }),
     wristYawDeg: yawDeg,
     fingerRadiusPx: wristWidthPx * 0.5,
     fingerLengthPx: palmLen2D * 1.4,
@@ -2522,6 +2642,9 @@ export function computePoseBracelet3DPose(
   const perpPxY = dir2DX;
   let wristWidthPx = clamp(forearmPx * 0.28, 24, boxW * 0.30);
   let wristDepthScale = 1.22;
+  const landmarkCenter = { px: centerPx, py: centerPy };
+  const landmarkWristPx = wristWidthPx;
+  let edgesReliable = false;
   let ambient = { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
   if (mediaEl) {
     const sampled = sampleFingerWidthAndLight(
@@ -2534,6 +2657,7 @@ export function computePoseBracelet3DPose(
       { mediaW, mediaH, boxW, boxH, mirrored, objectFit, minScale: 0.55, maxScale: 2.50, chromaAware: true }
     );
     if (sampled) {
+      edgesReliable = !sampled.clipped;
       wristWidthPx = clamp(wristWidthPx * 0.12 + sampled.widthPx * 0.96 * 0.88, 18, boxW * 0.52);
       wristDepthScale = clamp(sampled.widthPx / Math.max(1, wristWidthPx * 0.72), 1.0, 1.55);
       if (sampled.centerShiftPx) {
@@ -2554,6 +2678,10 @@ export function computePoseBracelet3DPose(
     centerTz: 0,
     wristWidthPx: Math.round(wristWidthPx),
     wristDepthScale,
+    wristFit: buildWristFit({
+      landmarkCenter, centerPx, centerPy, perpPxX, perpPxY,
+      refPx: landmarkWristPx, widthPx: wristWidthPx, depthScale: wristDepthScale, reliable: edgesReliable,
+    }),
     fingerRadiusPx: wristWidthPx * 0.5,
     fingerLengthPx: forearmPx * 0.6,
     axis3D,
@@ -2565,7 +2693,7 @@ export function computePoseBracelet3DPose(
   };
 }
 
-function slerp3(a, b, t) {
+function slerp3(a, b, t, hintAxis = null) {
   const na = normalize3(a);
   const nb = normalize3(b);
   const dot = clamp(na.x * nb.x + na.y * nb.y + na.z * nb.z, -1, 1);
@@ -2578,9 +2706,11 @@ function slerp3(a, b, t) {
     });
   }
   if (dot < -0.995) {
-    // Pick an orthogonal tangent axis so 180° flips rotate smoothly around the wrist
+    // Opposite directions have no unique path: turn around the finger/wrist axis when known,
+    // because any other path passes through the axis itself and would collapse the 3D basis
     const ortho = Math.abs(na.x) < 0.8 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
-    const perp = normalize3(cross3(na, ortho));
+    const useHint = hintAxis && Math.abs(na.x * hintAxis.x + na.y * hintAxis.y + na.z * hintAxis.z) < 0.9;
+    const perp = normalize3(cross3(useHint ? hintAxis : ortho, na));
     const angle = Math.PI * t;
     return normalize3({
       x: na.x * Math.cos(angle) + perp.x * Math.sin(angle),
@@ -2599,64 +2729,113 @@ function slerp3(a, b, t) {
   });
 }
 
-export function smoothBraceletPose(prev, next) {
+const WRIST_FIT_SAMPLES = 11;
+const BRACELET_SETTLE_FRAMES = 8;
+// A small move must persist this long to release the hold; one bad detection must not
+const BRACELET_RELEASE_FRAMES = 3;
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Skin edges are re-detected on every frame and jump by several pixels, or fail outright when
+ * the background resembles skin. Use the median of recent reliable detections, eased slowly.
+ */
+function smoothWristFit(prevFit, nextFit, dtMs) {
+  const sample = [nextFit.shiftRatio, nextFit.widthRatio, nextFit.depthScale];
+  const history = prevFit.history || [
+    [prevFit.shiftRatio, prevFit.widthRatio, prevFit.depthScale],
+  ];
+  const samples =
+    nextFit.reliable || !prevFit.reliable
+      ? [...history, sample].slice(-WRIST_FIT_SAMPLES)
+      : history;
+  const ease = frameRateGain(0.2, dtMs);
+  const settle = (from, idx) => from + (median(samples.map((v) => v[idx])) - from) * ease;
+  return {
+    ...nextFit,
+    reliable: nextFit.reliable || prevFit.reliable,
+    history: samples,
+    refPx: followSize(prevFit.refPx, nextFit.refPx, dtMs),
+    shiftRatio: settle(prevFit.shiftRatio, 0),
+    widthRatio: settle(prevFit.widthRatio, 1),
+    depthScale: settle(prevFit.depthScale, 2),
+  };
+}
+
+export function smoothBraceletPose(prev, next, dtMs = REF_FRAME_MS) {
   if (!prev) return next;
-  const movePx = Math.hypot(
-    next.centerTx - prev.centerTx,
-    next.centerTy - prev.centerTy
+
+  // Re-apply the time-averaged wrist fit to this frame's landmark position
+  let target = next;
+  let wristFit = next.wristFit;
+  const sameSource = (prev.handedness === 'Body') === (next.handedness === 'Body');
+  if (prev.wristFit && next.wristFit && sameSource) {
+    wristFit = smoothWristFit(prev.wristFit, next.wristFit, dtMs);
+    const raw = next.wristFit;
+    const deltaShift = wristFit.shiftRatio * wristFit.refPx - raw.shiftRatio * raw.refPx;
+    target = {
+      ...next,
+      centerTx: next.centerTx + raw.perpX * deltaShift,
+      centerTy: next.centerTy + raw.perpY * deltaShift,
+      fingerRadiusPx: wristFit.widthRatio * wristFit.refPx * 0.5,
+      wristDepthScale: wristFit.depthScale,
+    };
+  }
+
+  // Once the wrist has come to rest, hold the bracelet completely still until it clearly moves
+  const holdPx = clamp(prev.fingerRadiusPx * 0.085, 1.6, 7);
+  const motion = Math.max(
+    Math.hypot(target.centerTx - prev.centerTx, target.centerTy - prev.centerTy) / holdPx,
+    angleBetweenDeg(prev.axis3D, target.axis3D) / 3.5,
+    angleBetweenDeg(prev.dorsalNormal, target.dorsalNormal) / 5,
+    Math.abs(target.fingerRadiusPx / Math.max(1, prev.fingerRadiusPx) - 1) / 0.07
   );
-  const alpha = movePx > 12 ? 0.88 : movePx > 3 ? 0.64 : 0.36;
-  const normalDot = clamp(
-    prev.dorsalNormal.x * next.dorsalNormal.x +
-    prev.dorsalNormal.y * next.dorsalNormal.y +
-    prev.dorsalNormal.z * next.dorsalNormal.z,
-    -1,
-    1
-  );
-  // Respond faster during active wrist twists so side profiles & palm flips feel instantaneous
-  const rotDelta = Math.acos(normalDot);
-  const rotAlpha = rotDelta > 0.35 ? 0.78 : Math.min(0.90, alpha + 0.14);
-  const lerp = (a, b, t = alpha) => a + (b - a) * t;
-  const smoothedDorsal = slerp3(prev.dorsalNormal, next.dorsalNormal, rotAlpha);
-  const yawDeg = (Math.atan2(smoothedDorsal.x, smoothedDorsal.z) * 180) / Math.PI;
+  const settled = prev.settledFrames ?? 0;
+  const movingFrames = motion > 1 ? (prev.movingFrames ?? 0) + 1 : 0;
+  const released = motion > 2.2 || movingFrames >= BRACELET_RELEASE_FRAMES;
+  if (settled >= BRACELET_SETTLE_FRAMES && !released) {
+    return {
+      ...prev,
+      movingFrames,
+      wristFit,
+      ambient: followAmbient(prev.ambient, next.ambient, dtMs),
+    };
+  }
+
+  const gain = followPosition(prev, target, prev.fingerRadiusPx, dtMs);
+  const lerp = (a, b) => a + (b - a) * gain;
+  const axis3D = followDirection(prev.axis3D, target.axis3D, dtMs);
+  const dorsalNormal = followDirection(prev.dorsalNormal, target.dorsalNormal, dtMs, axis3D);
+  const yawDeg = (Math.atan2(dorsalNormal.x, dorsalNormal.z) * 180) / Math.PI;
   const absYaw = Math.abs(yawDeg);
   const sideLabel =
-    absYaw < 38
-      ? 'Front'
-      : absYaw > 142
-      ? 'Back'
-      : yawDeg > 0
-      ? 'Right Side'
-      : 'Left Side';
-  const effectiveNextRadius =
-    sideLabel === 'Right Side' || sideLabel === 'Left Side'
-      ? Math.max(next.fingerRadiusPx, prev.fingerRadiusPx * 0.92)
-      : next.fingerRadiusPx;
-  const smoothedRadius = lerp(prev.fingerRadiusPx, effectiveNextRadius, 0.45);
-  const wristWidthPx = Math.round(smoothedRadius * 2);
+    absYaw < 38 ? 'Front' : absYaw > 142 ? 'Back' : yawDeg > 0 ? 'Right Side' : 'Left Side';
+  const fingerRadiusPx = followSize(prev.fingerRadiusPx, target.fingerRadiusPx, dtMs);
+  const wristWidthPx = Math.round(fingerRadiusPx * 2);
 
   return {
     ...next,
     trackedLabel: `Wrist 3D · ${sideLabel} (${wristWidthPx}px)`,
     xPct: lerp(prev.xPct, next.xPct),
     yPct: lerp(prev.yPct, next.yPct),
-    centerTx: lerp(prev.centerTx, next.centerTx),
-    centerTy: lerp(prev.centerTy, next.centerTy),
+    centerTx: lerp(prev.centerTx, target.centerTx),
+    centerTy: lerp(prev.centerTy, target.centerTy),
     centerTz: 0,
     wristWidthPx,
-    wristDepthScale: lerp(prev.wristDepthScale ?? 1, next.wristDepthScale ?? 1, 0.42),
+    wristDepthScale: followSize(prev.wristDepthScale ?? 1, target.wristDepthScale ?? 1, dtMs),
     wristYawDeg: yawDeg,
-    fingerRadiusPx: smoothedRadius,
-    fingerLengthPx: lerp(prev.fingerLengthPx, next.fingerLengthPx, 0.40),
-    axis3D: slerp3(prev.axis3D, next.axis3D, rotAlpha),
+    wristFit,
+    settledFrames: motion <= 0.8 ? Math.min(settled, BRACELET_SETTLE_FRAMES) + 1 : 0,
+    fingerRadiusPx,
+    fingerLengthPx: followSize(prev.fingerLengthPx, next.fingerLengthPx, dtMs),
+    axis3D,
     nextAxis3D: null,
-    dorsalNormal: smoothedDorsal,
-    ambient: {
-      r: lerp(prev.ambient.r, next.ambient.r, 0.35),
-      g: lerp(prev.ambient.g, next.ambient.g, 0.35),
-      b: lerp(prev.ambient.b, next.ambient.b, 0.35),
-      luminance: lerp(prev.ambient.luminance, next.ambient.luminance, 0.35),
-    },
+    dorsalNormal,
+    ambient: followAmbient(prev.ambient, next.ambient, dtMs),
   };
 }
 
@@ -2719,133 +2898,107 @@ export function computeHandAnchors(
   };
 }
 
-export function smoothAnchors(prevAnchors, nextAnchors) {
+// Positions are % of the stage, angles are degrees, scale is relative.
+// Torso landmarks are noisier than the face mesh, so necklaces get a wider deadband.
+const FACE_ANCHOR_FOLLOW = {
+  move: { dead: 0.1, full: 1.3, minGain: 0.2, maxGain: 0.94 },
+  scale: { dead: 0.012, full: 0.25, minGain: 0.08, maxGain: 0.5 },
+  angle: { dead: 0.6, full: 14, minGain: 0.12, maxGain: 0.7 },
+};
+// The hairline is measured from pixels, so it wobbles more than mesh landmarks
+const TIKKA_ANCHOR_FOLLOW = {
+  ...FACE_ANCHOR_FOLLOW,
+  move: { dead: 0.3, full: 1.6, minGain: 0.14, maxGain: 0.94 },
+};
+const SETTLE_FRAMES = 10;
+const NECKLACE_ANCHOR_FOLLOW = {
+  // Shoulders wobble slowly even on a still person: once settled, hold until a clearly larger move
+  move: { dead: 0.4, hold: 1.2, full: 2.4, minGain: 0.12, maxGain: 0.9 },
+  scale: { dead: 0.03, full: 0.3, minGain: 0.08, maxGain: 0.4 },
+  angle: { dead: 1.5, full: 16, minGain: 0.1, maxGain: 0.6 },
+};
+
+/**
+ * Head turns hover around the ear visibility threshold, which made earrings blink. Average the
+ * raw visibility and only switch once it is clearly on one side.
+ */
+function smoothVisibility(prev, next, dtMs) {
+  const target = next.opacity ?? 1;
+  const shown = prev.opacity ?? 1;
+  const before = prev.visibility ?? shown;
+  const visibility = before + (target - before) * frameRateGain(0.3, dtMs);
+  return { visibility, opacity: shown > 0 ? (visibility < 0.35 ? 0 : 1) : visibility > 0.65 ? 1 : 0 };
+}
+
+export function smoothAnchors(prevAnchors, nextAnchors, dtMs = REF_FRAME_MS) {
   if (!prevAnchors || prevAnchors.length !== nextAnchors.length) {
     return nextAnchors;
   }
   return nextAnchors.map((next, idx) => {
     const prev = prevAnchors[idx];
     if (!prev || prev.key !== next.key) return next;
+    const follow =
+      next.key === 'necklace'
+        ? NECKLACE_ANCHOR_FOLLOW
+        : next.key === 'maang-tikka'
+          ? TIKKA_ANCHOR_FOLLOW
+          : FACE_ANCHOR_FOLLOW;
+
     const dx = next.x - prev.x;
     const dy = next.y - prev.y;
-    const movePct = Math.hypot(dx, dy);
-    const isNecklace = next.key === 'necklace';
-    const scaleDelta = Math.abs((next.scale ?? 1) - (prev.scale ?? 1));
-    const prevBaseRot = prev.baseRotation ?? prev.rotation ?? 0;
-    const nextBaseRot = next.rotation ?? 0;
-    const rotDelta = Math.abs(nextBaseRot - prevBaseRot);
-
-    let smoothedAmbient = next.ambientLight || null;
-    if (prev.ambientLight && next.ambientLight) {
-      smoothedAmbient = {
-        brightness:
-          prev.ambientLight.brightness +
-          (next.ambientLight.brightness - prev.ambientLight.brightness) * 0.1,
-        contrast: next.ambientLight.contrast,
-        saturate:
-          prev.ambientLight.saturate +
-          (next.ambientLight.saturate - prev.ambientLight.saturate) * 0.1,
-        shadowOffsetX:
-          prev.ambientLight.shadowOffsetX +
-          (next.ambientLight.shadowOffsetX - prev.ambientLight.shadowOffsetX) * 0.1,
-      };
+    const distance = Math.hypot(dx, dy);
+    let settledFrames;
+    let moveGain;
+    if (follow.move.hold) {
+      const wasSettled = prev.settledFrames ?? SETTLE_FRAMES;
+      const holding = wasSettled >= SETTLE_FRAMES && distance <= follow.move.hold;
+      const calm = distance <= follow.move.hold * 0.6;
+      settledFrames = holding ? wasSettled : calm ? wasSettled + 1 : 0;
+      moveGain = holding ? 0 : followGain(distance, follow.move, dtMs);
+    } else {
+      moveGain = followGain(distance, follow.move, dtMs);
     }
 
-    // Necklaces sit on collarbone/torso landmarks that naturally have more noise than face mesh:
-    // lock pixel-steady within deadband when stationary, and glide smoothly when moving or turning head.
-    if (isNecklace) {
-      const prevYaw = prev.yawOffset ?? 0;
-      const nextYaw = next.yawOffset ?? prevYaw;
-      const smoothedYaw = prevYaw + (nextYaw - prevYaw) * 0.32;
-      const prevRy = prev.rotateY ?? 0;
-      const nextRy = next.rotateY ?? prevRy;
-      const smoothedRy = prevRy + (nextRy - prevRy) * 0.32;
-      const nextJaw = next.faceJawContour || prev.faceJawContour || null;
+    const prevScale = prev.scale ?? 1;
+    const nextScale = next.scale ?? prevScale;
+    const scaleGain = followGain(
+      Math.abs(nextScale - prevScale) / Math.max(0.05, prevScale),
+      follow.scale,
+      dtMs
+    );
+    const followAngle = (from, to) =>
+      from + (to - from) * followGain(Math.abs(to - from), follow.angle, dtMs);
 
-      if (movePct < 0.55 && rotDelta < 2.0 && scaleDelta < 0.035) {
-        return {
-          ...prev,
-          opacity: next.opacity ?? prev.opacity ?? 1,
-          yawOffset: smoothedYaw,
-          rotateY: smoothedRy,
-          faceJawContour: nextJaw,
-          ambientLight: smoothedAmbient,
-        };
-      }
-      const nAlpha =
-        movePct > 18.0
-          ? 1
-          : movePct > 8.0
-            ? 0.45
-            : movePct > 2.8
-              ? 0.24
-              : movePct > 1.2
-                ? 0.14
-                : 0.08;
-      const nScaleAlpha =
-        movePct > 18.0 ? 1 : scaleDelta < 0.028 ? 0 : Math.min(0.16, nAlpha * 0.7);
-      const nRotAlpha =
-        movePct > 18.0 ? 1 : rotDelta < 1.8 ? 0 : Math.min(0.14, nAlpha);
-      const nBaseRot = prevBaseRot + (nextBaseRot - prevBaseRot) * nRotAlpha;
-      const prevRx = prev.rotateX ?? 0;
-      const nextRx = next.rotateX ?? 0;
-      return {
-        ...next,
-        x: prev.x + dx * nAlpha,
-        y: prev.y + dy * nAlpha,
-        scale: prev.scale + (next.scale - prev.scale) * nScaleAlpha,
-        baseRotation: nBaseRot,
-        swingAngle: 0,
-        rotation: nBaseRot,
-        rotateX: prevRx + (nextRx - prevRx) * 0.1,
-        rotateY: smoothedRy,
-        yawOffset: smoothedYaw,
-        faceJawContour: nextJaw,
-        ambientLight: smoothedAmbient,
-      };
-    }
-
-    // Deadband + velocity-adaptive EMA: locks rock-steady against webcam micro-jitter while
-    // catching up smoothly on deliberate head movement and snapping instantly for new faces.
-    const alpha =
-      movePct > 8.0
-        ? 1
-        : movePct > 2.2
-          ? 0.72
-          : movePct > 0.65
-            ? 0.36
-            : movePct > 0.18
-              ? 0.14
-              : 0.04;
-    const scaleAlpha = movePct > 8.0 ? 1 : Math.min(0.24, alpha * 0.75);
-    const rotAlpha =
-      movePct > 8.0 ? 1 : rotDelta < 0.8 ? 0.08 : Math.min(0.28, alpha);
-    const baseRotation = prevBaseRot + (nextBaseRot - prevBaseRot) * rotAlpha;
-
-    // Damped pendulum swing for hanging earrings responding naturally to real head motion
-    const isEar = next.key === 'ear-left' || next.key === 'ear-right';
-    let swingAngle = 0;
-    if (isEar) {
-      const targetSwing = Math.abs(dx) > 0.35 ? clamp(-dx * 3.4, -15, 15) : 0;
-      swingAngle = (prev.swingAngle || 0) * 0.74 + targetSwing * 0.26;
-    }
-
-    const prevRx = prev.rotateX ?? 0;
-    const nextRx = next.rotateX ?? 0;
-    const prevRy = prev.rotateY ?? 0;
-    const nextRy = next.rotateY ?? 0;
-
-    return {
+    const smoothed = {
       ...next,
-      x: prev.x + dx * alpha,
-      y: prev.y + dy * alpha,
-      scale: prev.scale + (next.scale - prev.scale) * scaleAlpha,
-      baseRotation,
-      swingAngle,
-      rotation: baseRotation + swingAngle,
-      rotateX: prevRx + (nextRx - prevRx) * rotAlpha,
-      rotateY: prevRy + (nextRy - prevRy) * rotAlpha,
-      ambientLight: smoothedAmbient,
+      ...smoothVisibility(prev, next, dtMs),
+      x: prev.x + dx * moveGain,
+      y: prev.y + dy * moveGain,
+      scale: prevScale + (nextScale - prevScale) * scaleGain,
+      rotation: followAngle(prev.rotation ?? 0, next.rotation ?? 0),
+      rotateX: followAngle(prev.rotateX ?? 0, next.rotateX ?? 0),
+      rotateY: followAngle(prev.rotateY ?? 0, next.rotateY ?? 0),
+      ambientLight: next.ambientLight || null,
     };
+    if (settledFrames !== undefined) smoothed.settledFrames = settledFrames;
+    if (next.key === 'necklace') {
+      const prevYaw = prev.yawOffset ?? 0;
+      smoothed.yawOffset =
+        prevYaw + ((next.yawOffset ?? prevYaw) - prevYaw) * frameRateGain(0.32, dtMs);
+      smoothed.faceJawContour = next.faceJawContour || prev.faceJawContour || null;
+    }
+    if (next.chainFlexPct !== undefined && prev.chainFlexPct !== undefined) {
+      smoothed.chainFlexPct = followSize(prev.chainFlexPct, next.chainFlexPct, dtMs);
+    }
+    // The shadow direction is the only light value drawn; keep it from flickering with exposure
+    if (prev.ambientLight && next.ambientLight) {
+      const from = prev.ambientLight.shadowOffsetX ?? 0;
+      smoothed.ambientLight = {
+        ...next.ambientLight,
+        shadowOffsetX:
+          from + ((next.ambientLight.shadowOffsetX ?? 0) - from) * frameRateGain(0.1, dtMs),
+      };
+    }
+    return smoothed;
   });
 }

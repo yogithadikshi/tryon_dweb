@@ -101,14 +101,16 @@ export function mapCategoryToSvgType(category = '') {
 
 export function getTryOnZoneForCategory(category = '') {
   const c = category.toLowerCase();
-  if (c.includes('ear') || c.includes('stud')) return 'earrings';
-  if (c.includes('nose')) return 'nosepin';
-  if (c.includes('maang') || c.includes('tikka')) return 'maang-tikka';
-  if (c.includes('necklace') || c.includes('chain') || c.includes('haram') || c.includes('dollar')) {
+  // Order matters: "nose ring" and "earring" must not match the finger-ring rule, and
+  // "ear" only counts at the start of a word so "Pearl Necklace" is not an earring.
+  if (/nose|\bnath|mookuthi/.test(c)) return 'nosepin';
+  if (/\bear|stud|jhumk|jimik/.test(c)) return 'earrings';
+  if (/maang|tikka|\btika/.test(c)) return 'maang-tikka';
+  if (/bracelet|bangle|\bkada\b|\bcuff/.test(c)) return 'bracelet';
+  if (/necklace|chain|haa?ram|dollar|choker|pendant|locket|mangalsutra|\bmala\b/.test(c)) {
     return 'necklace';
   }
-  if (c.includes('ring')) return 'ring';
-  if (c.includes('bracelet') || c.includes('bangle')) return 'bracelet';
+  if (/\brings?\b/.test(c)) return 'ring';
   return 'manual';
 }
 
