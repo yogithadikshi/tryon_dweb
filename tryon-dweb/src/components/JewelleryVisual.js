@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { resolveImageUrl } from '../services/api';
+import { getDefaultEarringPlacement } from '../data/earringPlacements';
 import {
   getEarringFitScale,
   splitEarringPairImage,
@@ -30,6 +31,7 @@ export default function JewelleryVisual({
   tightCrop = false,
   chainFlexPct = 104,
   maxEarringMm = null,
+  earPlacement = null,
 }) {
   const candidateUrls = useMemo(() => {
     const raw = [
@@ -203,7 +205,19 @@ export default function JewelleryVisual({
       return { filter: 'drop-shadow(0px 1.2px 1.7px rgba(20,12,4,0.38))' };
     }
 
-    const base = enhanceClarity ? { imageRendering: '-webkit-optimize-contrast' } : {};
+    const isHelix =
+      singleEarring &&
+      (earPlacement === 'helix' ||
+        (!earPlacement && getDefaultEarringPlacement(piece) === 'helix'));
+    const base = {
+      ...(enhanceClarity ? { imageRendering: '-webkit-optimize-contrast' } : {}),
+      ...(isHelix
+        ? {
+            filter:
+              'brightness(0.62) contrast(1.45) saturate(1.2) drop-shadow(0px 1px 2px rgba(8,6,4,0.85))',
+          }
+        : {}),
+    };
 
     if (singleEarring && maxEarringMm && !activeEarringMeta?.aspect) {
       const fallbackScale = getEarringFitScale(null, { maxMm: maxEarringMm });
@@ -246,7 +260,11 @@ export default function JewelleryVisual({
     earSide,
     piece?.audience,
     piece?.category,
+    piece?.name,
+    piece?.subCategoryName,
+    piece?.earringPlacement,
     maxEarringMm,
+    earPlacement,
   ]);
 
   const isGentsChainItem = useMemo(() => {
@@ -419,7 +437,7 @@ export default function JewelleryVisual({
 
   if (singleEarring && piece?.renderSingleEarringSvg) {
     const svg = piece.renderSingleEarringSvg(className);
-    return maxEarringMm ? (
+    return maxEarringMm || earPlacement === 'helix' ? (
       <span className="inline-block" style={clarityStyle}>
         {svg}
       </span>

@@ -1620,6 +1620,7 @@ export default function TryOnStudio({
                 ? 'right'
                 : null,
           maxEarringMm: anchor.maxEarringMm ?? null,
+          earPlacement: supportsEarringPlacement(wornPiece) ? getPiecePlacement(wornPiece) : null,
           head: anchor.head ?? null,
           userScale: adj.scaleMultiplier,
           userRotation: adj.rotation,
@@ -1993,6 +1994,7 @@ export default function TryOnStudio({
                 noseSide={ov.noseSide}
                 chainFlexPct={ov.chainFlexPct ?? 104}
                 maxEarringMm={ov.maxEarringMm}
+                earPlacement={ov.earPlacement}
                 enhanceClarity
                 className={
                   ov.singleEarring

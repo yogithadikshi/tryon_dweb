@@ -29,9 +29,9 @@ export const EARRING_PLACEMENTS = [
   {
     id: 'high-lobe',
     label: 'High Lobe',
-    v: 0.28,
+    v: 0.23,
     u: null,
-    maxMm: { stud: 6.5, drop: 14 },
+    maxMm: { stud: 7, drop: 14 },
     surface: 0.35,
     rollFollow: 0.5,
     contourFollow: 0.2,
@@ -51,7 +51,7 @@ export const EARRING_PLACEMENTS = [
     label: 'Helix',
     v: 0.82,
     u: 0.91,
-    maxMm: { stud: 5, drop: 11 },
+    maxMm: { stud: 8, drop: 14 },
     surface: 0.65,
     rollFollow: 0.9,
     contourFollow: 0.8,
@@ -83,7 +83,7 @@ export function supportsEarringPlacement(piece) {
 export function getDefaultEarringPlacement(piece) {
   if (!supportsEarringPlacement(piece)) return DEFAULT_EARRING_PLACEMENT;
   if (EARRING_PLACEMENTS.some((p) => p.id === piece.earringPlacement)) return piece.earringPlacement;
-  const text = `${piece.category || ''} ${piece.name || ''}`.toLowerCase();
+  const text = `${piece.category || ''} ${piece.subCategoryName || ''} ${piece.name || ''}`.toLowerCase();
   if (/\bstacked[\s-]+lobe/.test(text)) return 'stacked-lobe';
   if (/\b(high|upper)[\s-]+lobe/.test(text)) return 'high-lobe';
   if (/\bsnug\b/.test(text)) return 'snug';
