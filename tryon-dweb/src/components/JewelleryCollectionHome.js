@@ -30,6 +30,16 @@ export default function JewelleryCollectionHome({
   onSelectSubcategory,
   onSelectMetal,
   onResetFilters,
+  showEarSubcategories = false,
+  earSubcategories = [],
+  selectedEarSubcategoryId = null,
+  onSelectEarSubcategory = null,
+  earSubcategoriesLoading = false,
+  earSubcategoriesError = '',
+  onRetryEarSubcategories = null,
+  subCategoryProductsLoading = false,
+  subCategoryProductsError = '',
+  onRetrySubCategoryProducts = null,
   selectedPiece,
   onTryProduct,
   onOpenLiveStudio,
@@ -210,9 +220,19 @@ export default function JewelleryCollectionHome({
     setActiveImageIdx(primaryIdx >= 0 ? primaryIdx : 0);
     setDetailPiece(piece);
   };
+  const activeEarSubcategory = useMemo(() => {
+    if (!showEarSubcategories || selectedEarSubcategoryId === null) return null;
+    return (
+      earSubcategories.find(
+        (sub) => sub.subCategoryId === selectedEarSubcategoryId
+      ) || null
+    );
+  }, [showEarSubcategories, earSubcategories, selectedEarSubcategoryId]);
+
   const hasActiveFilter =
     selectedAudience !== 'all' ||
     selectedSubcategory !== 'All' ||
+    selectedEarSubcategoryId !== null ||
     selectedMetal !== 'All' ||
     Boolean(searchQuery.trim());
 
@@ -374,25 +394,92 @@ export default function JewelleryCollectionHome({
             subcategoriesByAudience={subcategoriesByAudience}
             metalOptions={metalOptions}
             includeAllAudience
+            showEarSubcategories={showEarSubcategories}
+            earSubcategories={earSubcategories}
+            selectedEarSubcategoryId={selectedEarSubcategoryId}
+            onSelectEarSubcategory={onSelectEarSubcategory}
+            earSubcategoriesLoading={earSubcategoriesLoading}
+            earSubcategoriesError={earSubcategoriesError}
+            onRetryEarSubcategories={onRetryEarSubcategories}
           />
         </div>
       </div>
+
+      {showEarSubcategories && activeEarSubcategory && (
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-5 px-4 py-2.5 rounded-xl bg-[#091933]/95 text-white border border-gold-300/35">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[10.5px] uppercase tracking-[0.14em] text-gold-300 font-semibold">
+              Female → Earrings → {activeEarSubcategory.subCategoryName}
+            </span>
+            {activeEarSubcategory.description && (
+              <span className="text-[#B7C3D7]">
+                · {activeEarSubcategory.description}
+              </span>
+            )}
+          </div>
+          {onSelectEarSubcategory && (
+            <button
+              type="button"
+              onClick={() => onSelectEarSubcategory(null)}
+              className="text-[11px] font-medium text-gold-200 hover:text-gold-100 underline"
+            >
+              Show All Earrings
+            </button>
+          )}
+        </div>
+      )}
       </AnimatedContent>
 
       {/* Product Grid */}
-      {catalogLoading && totalCount === 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6">
-          {[1, 2, 3, 4].map((skeleton) => (
-            <div
-              key={skeleton}
-              className="rounded-2xl bg-[#091933] border border-[#1E3B6E] p-4 animate-pulse"
-            >
-              <div className="aspect-[4/3] rounded-xl bg-white/10 mb-4" />
-              <div className="h-4 w-3/4 rounded bg-white/10 mb-2" />
-              <div className="h-3 w-1/3 rounded bg-white/10 mb-4" />
-              <div className="h-9 w-full rounded-full bg-white/10" />
-            </div>
-          ))}
+      {(catalogLoading && totalCount === 0) || subCategoryProductsLoading ? (
+        <div className="space-y-4">
+          {subCategoryProductsLoading && activeEarSubcategory && (
+            <p className="text-sm font-medium text-[#091933]">
+              Loading {activeEarSubcategory.subCategoryName} earrings...
+            </p>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6">
+            {[1, 2, 3, 4].map((skeleton) => (
+              <div
+                key={skeleton}
+                className="rounded-2xl bg-[#091933] border border-[#1E3B6E] p-4 animate-pulse"
+              >
+                <div className="aspect-[4/3] rounded-xl bg-white/10 mb-4" />
+                <div className="h-4 w-3/4 rounded bg-white/10 mb-2" />
+                <div className="h-3 w-1/3 rounded bg-white/10 mb-4" />
+                <div className="h-9 w-full rounded-full bg-white/10" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : subCategoryProductsError ? (
+        <div className="rounded-2xl bg-[#091933] border border-rose-400/35 p-10 text-center text-white">
+          <p className="text-lg font-semibold mb-1.5">
+            Unable to Load Subcategory Products
+          </p>
+          <p className="text-sm text-rose-200 max-w-lg mx-auto mb-5">
+            {subCategoryProductsError}
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            {onRetrySubCategoryProducts && (
+              <button
+                type="button"
+                onClick={onRetrySubCategoryProducts}
+                className="gold-shimmer-btn rounded-full px-6 py-2.5 text-xs font-semibold shadow"
+              >
+                <span className="relative z-10">Retry</span>
+              </button>
+            )}
+            {onSelectEarSubcategory && (
+              <button
+                type="button"
+                onClick={() => onSelectEarSubcategory(null)}
+                className="rounded-full bg-white/10 hover:bg-white/20 px-6 py-2.5 text-xs font-semibold text-white border border-white/20 transition"
+              >
+                Back to All Earrings
+              </button>
+            )}
+          </div>
         </div>
       ) : apiError && totalCount === 0 ? (
         <div className="rounded-2xl bg-[#091933] border border-rose-400/35 p-10 text-center text-white">
@@ -410,17 +497,38 @@ export default function JewelleryCollectionHome({
         </div>
       ) : pieces.length === 0 ? (
         <div className="rounded-2xl bg-[#091933] border border-[#1E3B6E] p-10 text-center text-white">
-          <p className="text-lg font-semibold mb-1.5">No matching jewellery pieces found</p>
-          <p className="text-sm text-[#B7C3D7] mb-5">
-            Try clearing your search query or selecting another collection, category, or metal filter.
+          <p className="text-lg font-semibold mb-1.5">
+            {activeEarSubcategory
+              ? `No ${activeEarSubcategory.subCategoryName} earrings available yet`
+              : 'No matching jewellery pieces found'}
           </p>
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="gold-shimmer-btn rounded-full px-6 py-2 text-xs font-semibold shadow"
-          >
-            <span className="relative z-10">Reset Filters</span>
-          </button>
+          <p className="text-sm text-[#B7C3D7] mb-5">
+            {activeEarSubcategory
+              ? `Products assigned to the ${activeEarSubcategory.subCategoryName} subcategory will appear here.`
+              : 'Try clearing your search query or selecting another collection, category, or metal filter.'}
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            {activeEarSubcategory && onSelectEarSubcategory && (
+              <button
+                type="button"
+                onClick={() => onSelectEarSubcategory(null)}
+                className="gold-shimmer-btn rounded-full px-6 py-2 text-xs font-semibold shadow"
+              >
+                <span className="relative z-10">View All Earrings</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onResetFilters}
+              className={
+                activeEarSubcategory
+                  ? 'rounded-full bg-white/10 hover:bg-white/20 px-6 py-2 text-xs font-semibold text-white border border-white/20 transition'
+                  : 'gold-shimmer-btn rounded-full px-6 py-2 text-xs font-semibold shadow'
+              }
+            >
+              <span className="relative z-10">Reset Filters</span>
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6">

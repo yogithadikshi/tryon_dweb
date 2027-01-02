@@ -112,6 +112,24 @@ export const genderCategoriesApi = {
   remove: (id) => request(`/api/gender-categories/${id}`, { method: 'DELETE' }),
 };
 
+export const subCategoriesApi = {
+  getAll: () => request('/api/subcategories'),
+  getByGenderCategory: (genderCategoryId) =>
+    request(`/api/subcategories/gender-category/${genderCategoryId}`),
+  create: (data) =>
+    request('/api/subcategories', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  update: (id, data) =>
+    request(`/api/subcategories/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  remove: (id) =>
+    request(`/api/subcategories/${id}`, { method: 'DELETE' }),
+};
+
 export const metalTypesApi = {
   getAll: async () => {
     const res = await request('/api/metal-types');
@@ -126,15 +144,18 @@ export const metalTypesApi = {
 };
 
 export const productsApi = {
-  getAll: ({ search, genderId, categoryId, pageNumber = 1, pageSize = 100 } = {}) => {
+  getAll: ({ search, genderId, categoryId, subCategoryId, pageNumber = 1, pageSize = 100 } = {}) => {
     const params = new URLSearchParams();
     if (search && search.trim()) params.set('search', search.trim());
     if (genderId) params.set('genderId', String(genderId));
     if (categoryId) params.set('categoryId', String(categoryId));
+    if (subCategoryId) params.set('subCategoryId', String(subCategoryId));
     params.set('pageNumber', String(pageNumber));
     params.set('pageSize', String(pageSize));
     return request(`/api/products?${params.toString()}`);
   },
+  getBySubCategory: (subCategoryId) =>
+    request(`/api/products/subcategory/${subCategoryId}`),
   getById: (id) => request(`/api/products/${id}`),
   create: (data) =>
     request('/api/products', { method: 'POST', body: JSON.stringify(data) }),

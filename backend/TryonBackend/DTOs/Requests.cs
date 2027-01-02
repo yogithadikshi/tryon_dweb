@@ -22,10 +22,17 @@ public record ProductRequest(
     [Required, MaxLength(200)] string ProductName,
     [Required, MaxLength(100)] string ItemCode,
     [Required, MaxLength(100)] string MetalType,
-    string? Description
+    string? Description,
+    int? SubCategoryId = null
 );
 
 // Metal Type Request
 public record MetalTypeRequest(
     [Required, MaxLength(100)] string MetalName
+);
+
+public record SubCategoryRequest(
+    [Range(1, int.MaxValue)] int GenderCategoryId,
+    [Required, MaxLength(100)] string SubCategoryName,
+    [MaxLength(250)] string? Description = null
 );

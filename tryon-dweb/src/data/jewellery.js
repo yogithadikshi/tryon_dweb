@@ -349,6 +349,8 @@ export function normalizeBackendProduct(product, genderCategories = []) {
     gender: genderName,
     genderId: matchedGc?.genderId || null,
     genderCategoryId: product.genderCategoryId,
+    subCategoryId: product.subCategoryId ?? null,
+    subCategoryName: product.subCategoryName || '',
     category: categoryName,
     metal: product.metalType,
     metalType: product.metalType,

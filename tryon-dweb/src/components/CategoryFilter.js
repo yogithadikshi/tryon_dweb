@@ -17,6 +17,13 @@ export default function CategoryFilter({
   metalOptions = [],
   includeAllAudience = false,
   compact = false,
+  showEarSubcategories = false,
+  earSubcategories = [],
+  selectedEarSubcategoryId = null,
+  onSelectEarSubcategory = null,
+  earSubcategoriesLoading = false,
+  earSubcategoriesError = '',
+  onRetryEarSubcategories = null,
 }) {
   const baseOptions =
     audienceOptions && audienceOptions.length > 0
@@ -99,6 +106,92 @@ export default function CategoryFilter({
           );
         })}
       </div>
+
+      {/* Dynamic Female Earrings Subcategories (e.g. Helix, Upper Lobe, Lobe) */}
+      {showEarSubcategories && onSelectEarSubcategory && (
+        <div
+          aria-label="Female Earrings Subcategories"
+          className="pt-2 mt-1 border-t border-white/15 space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] uppercase tracking-[0.16em] text-gold-300 font-semibold">
+              Earring Placement Styles
+            </span>
+            {earSubcategoriesLoading && (
+              <span className="text-[11px] text-gold-200 animate-pulse">
+                Loading styles...
+              </span>
+            )}
+          </div>
+
+          {earSubcategoriesError ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-rose-950/50 border border-rose-400/35 px-3 py-2 text-xs text-rose-100">
+              <span>{earSubcategoriesError}</span>
+              {onRetryEarSubcategories && (
+                <button
+                  type="button"
+                  onClick={onRetryEarSubcategories}
+                  className="rounded-full bg-white/15 hover:bg-white/25 px-3 py-0.5 text-[11px] font-semibold text-white transition"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          ) : earSubcategoriesLoading && earSubcategories.length === 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {[1, 2, 3].map((sk) => (
+                <div
+                  key={sk}
+                  className="h-9 w-28 rounded-xl bg-white/10 animate-pulse"
+                />
+              ))}
+            </div>
+          ) : earSubcategories.length > 0 ? (
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onSelectEarSubcategory(null)}
+                className={`rounded-xl px-3.5 py-2 text-left text-xs font-semibold border transition ${
+                  selectedEarSubcategoryId === null
+                    ? 'gold-shimmer-btn border-gold-300 shadow-[0_0_16px_rgba(229,202,138,0.32)]'
+                    : 'bg-[#050F21]/80 border-white/15 text-slate-200 hover:border-gold-300/60 hover:text-white'
+                }`}
+              >
+                <span className="relative z-10 block">All Earrings</span>
+              </button>
+
+              {earSubcategories.map((sub) => {
+                const isActive = selectedEarSubcategoryId === sub.subCategoryId;
+                return (
+                  <button
+                    key={sub.subCategoryId}
+                    type="button"
+                    onClick={() => onSelectEarSubcategory(sub.subCategoryId)}
+                    className={`rounded-xl px-3.5 py-2 text-left border transition ${
+                      isActive
+                        ? 'gold-shimmer-btn border-gold-300 shadow-[0_0_16px_rgba(229,202,138,0.35)]'
+                        : 'bg-[#050F21]/80 border-white/15 text-white hover:border-gold-300/60 hover:bg-[#081A36]'
+                    }`}
+                  >
+                    <span className="relative z-10 block text-xs font-semibold leading-tight">
+                      {sub.subCategoryName}
+                    </span>
+                    {!compact && sub.description && (
+                      <span
+                        className={`relative z-10 block text-[10px] mt-0.5 leading-snug ${
+                          isActive ? 'text-[#091933]/85 font-medium' : 'text-[#B7C3D7]'
+                        }`}
+                      >
+                        {sub.description}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      )}
 
       {/* Metal Type Pills (from /api/metal-types when available) */}
       {onSelectMetal && metalOptions.length > 0 && (

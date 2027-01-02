@@ -12,6 +12,7 @@ import {
   productImagesApi,
   productsApi,
   resolveImageUrl,
+  subCategoriesApi,
 } from '../services/api';
 import JewelleryVisual from './JewelleryVisual';
 
@@ -1278,6 +1279,7 @@ const TABS = [
   { id: 'genders', label: 'Genders' },
   { id: 'categories', label: 'Categories' },
   { id: 'mappings', label: 'Gender-Category Mappings' },
+  { id: 'subcategories', label: 'Subcategories' },
   { id: 'metals', label: 'Metal Types' },
 ];
 
@@ -1291,6 +1293,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   const [genders, setGenders] = useState([]);
   const [categories, setCategories] = useState([]);
   const [genderCategories, setGenderCategories] = useState([]);
+  const [subCategories, setSubCategories] = useState([]);
   const [metalTypes, setMetalTypes] = useState([]);
 
   // Products state
@@ -1313,6 +1316,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     genderId: '',
     categoryId: '',
     genderCategoryId: '',
+    subCategoryId: '',
     productName: '',
     itemCode: '',
     metalType: '',
@@ -1386,6 +1390,14 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     categoryId: '',
   });
 
+  // Subcategories form (e.g. Female -> Earrings -> Helix / Upper Lobe / Lobe)
+  const [editingSubCategoryId, setEditingSubCategoryId] = useState(null);
+  const [subCategoryForm, setSubCategoryForm] = useState({
+    genderCategoryId: '',
+    subCategoryName: '',
+    description: '',
+  });
+
   // MetalTypes form
   const [editingMetalId, setEditingMetalId] = useState(null);
   const [metalName, setMetalName] = useState('');
@@ -1399,16 +1411,18 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
 
   const loadReferenceData = useCallback(async () => {
     try {
-      const [gList, cList, gcList, mList] = await Promise.all([
+      const [gList, cList, gcList, mList, scList] = await Promise.all([
         gendersApi.getAll(),
         categoriesApi.getAll(),
         genderCategoriesApi.getAll(),
         metalTypesApi.getAll(),
+        subCategoriesApi.getAll().catch(() => []),
       ]);
       setGenders(gList || []);
       setCategories(cList || []);
       setGenderCategories(gcList || []);
       setMetalTypes(mList || []);
+      setSubCategories(Array.isArray(scList) ? scList : scList?.data || []);
     } catch (err) {
       showError(err);
     }
@@ -1451,6 +1465,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
       genderId: '',
       categoryId: '',
       genderCategoryId: '',
+      subCategoryId: '',
       productName: '',
       itemCode: '',
       metalType: '',
@@ -1524,6 +1539,9 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     try {
       const payload = {
         genderCategoryId: Number(productForm.genderCategoryId),
+        subCategoryId: productForm.subCategoryId
+          ? Number(productForm.subCategoryId)
+          : null,
         productName: productForm.productName.trim(),
         itemCode: productForm.itemCode.trim(),
         metalType: productForm.metalType.trim(),
@@ -1783,6 +1801,37 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
     }
   };
 
+  // --- Subcategories handlers ---
+  const handleSubCategorySubmit = async (e) => {
+    e.preventDefault();
+    if (!subCategoryForm.genderCategoryId || !subCategoryForm.subCategoryName.trim()) {
+      showError({ message: 'Please select a Gender-Category and enter a Subcategory Name.' });
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = {
+        genderCategoryId: Number(subCategoryForm.genderCategoryId),
+        subCategoryName: subCategoryForm.subCategoryName.trim(),
+        description: subCategoryForm.description.trim() || null,
+      };
+      if (editingSubCategoryId) {
+        await subCategoriesApi.update(editingSubCategoryId, payload);
+        showSuccess('Subcategory updated.');
+      } else {
+        await subCategoriesApi.create(payload);
+        showSuccess('Subcategory created.');
+      }
+      setEditingSubCategoryId(null);
+      setSubCategoryForm({ genderCategoryId: '', subCategoryName: '', description: '' });
+      await refreshAll();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // --- MetalTypes handlers ---
   const handleMetalSubmit = async (e) => {
     e.preventDefault();
@@ -1837,6 +1886,14 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
   const filterCategories = filterCategoryIds
     ? activeCategories.filter((c) => filterCategoryIds.has(c.categoryId))
     : activeCategories;
+  const formSubCategoriesForGc = productForm.genderCategoryId
+    ? subCategories.filter(
+        (sc) =>
+          sc.isActive !== false &&
+          String(sc.genderCategoryId) === String(productForm.genderCategoryId)
+      )
+    : [];
+  const activeSubCategories = subCategories.filter((sc) => sc.isActive !== false);
   const selectedFormCategoryName =
     formCategoriesForGender.find(
       (gc) => String(gc.categoryId) === String(productForm.categoryId)
@@ -2118,6 +2175,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                       genderId: e.target.value,
                       categoryId: '',
                       genderCategoryId: '',
+                      subCategoryId: '',
                     }))
                   }
                   className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
@@ -2147,6 +2205,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                       ...prev,
                       categoryId: selectedCatId,
                       genderCategoryId: mapping ? String(mapping.genderCategoryId) : '',
+                      subCategoryId: '',
                     }));
                   }}
                   className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white disabled:opacity-50"
@@ -2162,6 +2221,32 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                 </select>
               </div>
             </div>
+
+            {formSubCategoriesForGc.length > 0 && (
+              <div>
+                <label className="block text-xs text-[#C8B99B] mb-1">
+                  Subcategory (Optional)
+                </label>
+                <select
+                  aria-label="Product Subcategory"
+                  value={productForm.subCategoryId}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({
+                      ...prev,
+                      subCategoryId: e.target.value,
+                    }))
+                  }
+                  className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+                >
+                  <option value="">No Subcategory (All)</option>
+                  {formSubCategoriesForGc.map((sc) => (
+                    <option key={sc.subCategoryId} value={sc.subCategoryId}>
+                      {sc.subCategoryName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -3377,7 +3462,8 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                             </div>
                             <div className="flex flex-wrap items-center gap-2 mt-1">
                               <p className="text-xs text-slate-600">
-                                {p.gender} · {p.category} · {p.metalType}
+                                {p.gender} · {p.category}
+                                {p.subCategoryName ? ` · ${p.subCategoryName}` : ''} · {p.metalType}
                               </p>
                               <span
                                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -3415,6 +3501,7 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
                                 genderId: matchedGc ? String(matchedGc.genderId) : '',
                                 categoryId: matchedGc ? String(matchedGc.categoryId) : '',
                                 genderCategoryId: String(p.genderCategoryId),
+                                subCategoryId: p.subCategoryId ? String(p.subCategoryId) : '',
                                 productName: p.productName,
                                 itemCode: p.itemCode,
                                 metalType: p.metalType,
@@ -3816,6 +3903,156 @@ export default function CatalogAdmin({ onCatalogMutated, onTryProduct }) {
         </div>
         );
       })()}
+
+      {/* 4B. SUBCATEGORIES */}
+      {activeTab === 'subcategories' && (
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleSubCategorySubmit}
+            className="md:col-span-4 rounded-2xl bg-[#091933] text-white p-5 space-y-3 h-fit"
+          >
+            <h2 className="text-lg font-bold">
+              {editingSubCategoryId ? 'Update Subcategory' : 'Add Subcategory'}
+            </h2>
+            <select
+              required
+              aria-label="Subcategory Parent Mapping"
+              value={subCategoryForm.genderCategoryId}
+              onChange={(e) =>
+                setSubCategoryForm((prev) => ({
+                  ...prev,
+                  genderCategoryId: e.target.value,
+                }))
+              }
+              className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+            >
+              <option value="">Select Gender &amp; Category</option>
+              {activeGenderCategories.map((gc) => (
+                <option key={gc.genderCategoryId} value={gc.genderCategoryId}>
+                  {gc.genderName} → {gc.categoryName}
+                </option>
+              ))}
+            </select>
+            <input
+              required
+              maxLength={100}
+              aria-label="Subcategory Name"
+              value={subCategoryForm.subCategoryName}
+              onChange={(e) =>
+                setSubCategoryForm((prev) => ({
+                  ...prev,
+                  subCategoryName: e.target.value,
+                }))
+              }
+              placeholder="e.g., Helix, Upper Lobe, Lobe"
+              className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+            />
+            <input
+              maxLength={250}
+              aria-label="Subcategory Description"
+              value={subCategoryForm.description}
+              onChange={(e) =>
+                setSubCategoryForm((prev) => ({
+                  ...prev,
+                  description: e.target.value,
+                }))
+              }
+              placeholder="Optional description"
+              className="w-full rounded-xl bg-[#050F21] border border-white/15 px-3 py-2 text-sm text-white"
+            />
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={busy}
+                className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold"
+              >
+                <span className="relative z-10">
+                  {editingSubCategoryId ? 'Update Subcategory' : 'Create Subcategory'}
+                </span>
+              </button>
+              {editingSubCategoryId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingSubCategoryId(null);
+                    setSubCategoryForm({
+                      genderCategoryId: '',
+                      subCategoryName: '',
+                      description: '',
+                    });
+                  }}
+                  className="rounded-full px-4 py-2 text-xs bg-white/10"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          <div className="md:col-span-8 rounded-2xl bg-white p-5 border border-[#E2D6BE] divide-y divide-slate-200">
+            {activeSubCategories.length === 0 ? (
+              <p className="py-4 text-sm text-slate-500">No active subcategories created yet.</p>
+            ) : (
+              activeSubCategories.map((sc) => {
+                const matchedGc = activeGenderCategories.find(
+                  (gc) => gc.genderCategoryId === sc.genderCategoryId
+                );
+                const parentLabel = matchedGc
+                  ? `${matchedGc.genderName} → ${matchedGc.categoryName}`
+                  : sc.genderName && sc.categoryName
+                    ? `${sc.genderName} → ${sc.categoryName}`
+                    : `Mapping #${sc.genderCategoryId}`;
+                return (
+                  <div
+                    key={sc.subCategoryId}
+                    className="py-3 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="font-semibold text-sm text-[#091933]">
+                        {sc.subCategoryName}{' '}
+                        <span className="text-xs font-normal text-slate-500">
+                          ({parentLabel})
+                        </span>
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Subcategory #{sc.subCategoryId}
+                        {sc.description ? ` · ${sc.description}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSubCategoryId(sc.subCategoryId);
+                          setSubCategoryForm({
+                            genderCategoryId: String(sc.genderCategoryId),
+                            subCategoryName: sc.subCategoryName,
+                            description: sc.description || '',
+                          });
+                        }}
+                        className="rounded-full px-3 py-1 text-xs border border-slate-300"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await subCategoriesApi.remove(sc.subCategoryId);
+                          showSuccess('Subcategory deactivated.');
+                          await refreshAll();
+                        }}
+                        className="rounded-full px-3 py-1 text-xs text-rose-700 border border-rose-200"
+                      >
+                        Deactivate
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 5. METAL TYPES */}
       {activeTab === 'metals' && (
