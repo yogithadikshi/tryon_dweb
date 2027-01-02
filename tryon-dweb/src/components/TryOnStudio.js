@@ -61,11 +61,9 @@ import { resolveImageUrl } from '../services/api';
 import { drapeNecklaceImage } from '../services/necklaceDrapeService';
 import JewelleryVisual from './JewelleryVisual';
 import MaangTikkaOverlay from './MaangTikkaOverlay';
-import HairLayer from './HairLayer';
 import RingTryOnCanvas from './RingTryOnCanvas';
 import StudioCollectionPanel from './StudioCollectionPanel';
 import StudioToolbar, { StudioIcon, ToolButton } from './StudioToolbar';
-import SubjectPicker, { SubjectMarkers } from './SubjectPicker';
 import { isBanglePiece } from '../services/bangleAssetService';
 
 // Serialize physical camera open/close across React StrictMode double-mounts and rapid view switches
@@ -192,7 +190,7 @@ export default function TryOnStudio({
   const [bangleTurnDeg, setBangleTurnDeg] = useState(0);
   const [bangleSpinning, setBangleSpinning] = useState(false);
   const [selectedNoseSide, setSelectedNoseSide] = useState('auto'); // 'auto' | 'left' | 'right'
-  const [trackingStatus, setTrackingStatus] = useState('Standby');
+  const setTrackingStatus = () => {};
   const [trackedAnchorsByZone, setTrackedAnchorsByZone] = useState({});
   const [ringPose, setRingPose] = useState(null);
   const [braceletPose, setBraceletPose] = useState(null);
@@ -1326,16 +1324,6 @@ export default function TryOnStudio({
     return url ? () => URL.revokeObjectURL(url) : undefined;
   }, [photoView]);
 
-  const handleSelectSubject = (id) => {
-    if (displayImage) setPhotoPick({ source: displayImage, id });
-    else subjectTrackerRef.current.select(id, performance.now());
-  };
-
-  const handleAutoSubject = () => {
-    if (displayImage) setPhotoPick({ source: displayImage, id: null });
-    else subjectTrackerRef.current.release();
-  };
-
   const handleCaptureFrame = () => {
     const video = videoRef.current;
     if (!video || !cameraReady) return;
@@ -1508,9 +1496,6 @@ export default function TryOnStudio({
 
   const displayImage = uploadedImage || snapshotUrl;
   const shownPhoto = photoView?.source === displayImage && autoTrack ? photoView.url : displayImage;
-  const showSubjects =
-    Boolean(subjects) && autoTrack && hasTrackableZone && Boolean(wearer) &&
-    subjects.live === !displayImage && (Boolean(displayImage) || cameraReady);
   const photoCanZoom = autoTrack && (Boolean(photoView) || !closeUp);
   // An earring style (Helix, Lobe, ...) has its own product list from the server
   const earStyleSelected =
@@ -2071,23 +2056,7 @@ export default function TryOnStudio({
           return overlayNode;
         })}
 
-        {(displayImage || cameraReady) &&
-          activeOverlays.some((ov) => ov.drapeNecklace && ov.isTracked) && (
-          <HairLayer
-            mediaRef={displayImage ? imageRef : videoRef}
-            mediaKey={displayImage ? shownPhoto : 'camera'}
-            live={!displayImage}
-            zIndex={12}
-            pendants={activeOverlays
-              .filter((ov) => ov.drapeNecklace && ov.isTracked)
-              .map((ov) => ({ x: ov.x, y: ov.y, size: ov.scale * 38 }))}
-          />
-        )}
         </div>
-
-        {showSubjects && (
-          <SubjectMarkers people={subjects.people} onSelect={handleSelectSubject} />
-        )}
       </div>
 
       {/* Selected jewellery and tracking status */}
@@ -2121,12 +2090,6 @@ export default function TryOnStudio({
               <p className="text-[12.5px] leading-snug">Select a piece from Collection Pieces to try on</p>
             )}
           </div>
-          {(cameraReady || displayImage) && (
-            <span className="studio-glass inline-flex items-center gap-1.5 rounded-2xl px-3 py-1 text-[11px] leading-snug text-emerald-300">
-              <span className="shrink-0 w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              {trackingStatus}
-            </span>
-          )}
         </div>
       </div>
 
@@ -2153,18 +2116,6 @@ export default function TryOnStudio({
         </div>
       )}
 
-
-      {showSubjects && (
-        <div className="pointer-events-none absolute inset-x-3 bottom-[100px] z-20 flex justify-center">
-          <SubjectPicker
-            people={subjects.people}
-            manual={subjects.manual}
-            paused={subjects.paused}
-            onSelect={handleSelectSubject}
-            onAuto={handleAutoSubject}
-          />
-        </div>
-      )}
 
       {/* Fit controls: at the left on large screens, a sheet above the toolbar on small ones */}
       <section
