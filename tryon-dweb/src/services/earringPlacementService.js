@@ -1,3 +1,4 @@
+import { getMediaTransform } from './mediaTransform';
 import {
   LOBE_V,
   getEarringPlacement,
@@ -212,11 +213,10 @@ function createSkinSampler({
     }
     if (!earCtx) return null;
 
-    const fit = objectFit === 'contain' ? Math.min : Math.max;
-    const scale = fit(boxW / mediaW, boxH / mediaH);
+    const { scale, offsetX, offsetY } = getMediaTransform(mediaW, mediaH, boxW, boxH, objectFit);
     const toSrc = (x, y) => {
-      const sx = (x - (boxW - mediaW * scale) / 2) / scale;
-      return { x: mirrored ? mediaW - sx : sx, y: (y - (boxH - mediaH * scale) / 2) / scale };
+      const sx = (x - offsetX) / scale;
+      return { x: mirrored ? mediaW - sx : sx, y: (y - offsetY) / scale };
     };
     const read = (x, y, w, h, outW, outH) => {
       earCanvas.width = outW;
@@ -352,8 +352,8 @@ function placeOnEar(anchor, spec, { v, u, key, maxMm }) {
   return {
     ...anchor,
     key,
-    x: clamp(anchor.x + p.x * frame.kx * anchor.scale, 1, 99),
-    y: clamp(anchor.y + p.y * frame.ky * anchor.scale, 1, 99),
+    x: anchor.x + p.x * frame.kx * anchor.scale,
+    y: anchor.y + p.y * frame.ky * anchor.scale,
     rotation: upDeg * (spec.rollFollow || 0) + curveDeg * (spec.contourFollow || 0),
     rotateY: (anchor.rotateY || 0) * (1 - surface) + frame.surfaceDeg * surface,
     maxEarringMm: maxMm || null,

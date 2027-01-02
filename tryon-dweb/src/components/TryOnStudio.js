@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AUDIENCE_CATEGORIES,
   filterJewelleryPieces,
-  getTryOnZoneForCategory,
 } from '../data/jewellery';
 import {
   EARRING_PLACEMENTS,
@@ -17,17 +16,10 @@ import {
 import { resolveEarringPlacementAnchors } from '../services/earringPlacementService';
 import {
   FINGER_OPTIONS,
-  computeBracelet3DPose,
-  computeFaceAnchors,
-  computePoseBracelet3DPose,
-  computeRing3DPose,
+  getFaceFinder,
   getFaceLandmarker,
   getHandLandmarker,
   getPoseLandmarker,
-  isFaceZone,
-  isHandZone,
-  selectPrimaryFaceLandmarks,
-  selectPrimaryPoseLandmarks,
   setTrackedSubjects,
   createHandednessStabilizer,
   smoothAnchors,
@@ -35,12 +27,44 @@ import {
   createWristMotionPredictor,
   smoothRingPose,
 } from '../services/mediapipeTryOn';
+import {
+  canPlaceNecklaceOnBody,
+  computePlacements,
+  describePlacements,
+  getDetectionNeeds,
+  getNeckTierRank,
+  getPieceWearSlot,
+  getPieceZone,
+  isTrackableZone,
+} from '../services/placementEngine';
+import {
+  analysisInRegion,
+  analyzePortrait,
+  cropPhoto,
+  findPeople,
+  fromRegion,
+  regionAround,
+  getCloseUpRegion,
+} from '../services/portraitAnalysisService';
+import {
+  MAX_LIVE_PEOPLE,
+  buildPeople,
+  choosePrimaryPerson,
+  createSubjectTracker,
+  hasLandmarks,
+  measureHand,
+  pickSubjectHand,
+} from '../services/subjectTracker';
+import { getMediaTransform } from '../services/mediaTransform';
+import { renderTryOnPhoto } from '../services/saveTryOnService';
 import { resolveImageUrl } from '../services/api';
 import { drapeNecklaceImage } from '../services/necklaceDrapeService';
 import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
 import MaangTikkaOverlay from './MaangTikkaOverlay';
+import HairLayer from './HairLayer';
 import RingTryOnCanvas from './RingTryOnCanvas';
+import SubjectPicker, { SubjectMarkers } from './SubjectPicker';
 import { isBanglePiece } from '../services/bangleAssetService';
 
 // Serialize physical camera open/close across React StrictMode double-mounts and rapid view switches
@@ -48,12 +72,31 @@ let cameraAcquisitionChain = Promise.resolve();
 
 // Hold the last good pose this many frames so brief tracking gaps (e.g. an edge-on hand) don't blink
 const HAND_HOLD_FRAMES = 10;
-// Frames with exactly one / no person before locking onto one / searching for several again
-const SINGLE_PERSON_FRAMES = 15;
-const PERSON_LOST_FRAMES = 15;
+// Frames the number of people must stay the same before the models look for just that many
+const SAME_PEOPLE_FRAMES = 15;
+const LOST_PEOPLE_FRAMES = 15;
+// Looking for more people may take at most about this share of the time
+const FIND_FACES_INTERVAL_MS = 500;
+const FIND_FACES_TIME_SHARE = 0.05;
+// A wearer whose face is narrower than this share of the frame is followed in a zoomed area
+const ZOOM_BELOW = 0.1;
+const ZOOM_SIDE = 640;
+// How often bodies are read only to tell whose hand is whose
+const BODY_CHECK_MS = 500;
+const BODY_CHECK_CROWD_MS = 150;
+const MAX_LIVE_HANDS = 4;
+// With the wearer out of sight this long, nothing is shown
+const WEARER_GONE_MS = 600;
 
-function getPieceZone(piece) {
-  return piece?.tryOnZone || getTryOnZoneForCategory(piece?.category || '');
+/** Where to put a person's number: above the head, in percent of the stage. */
+function getMarkerPosition(head, { mediaW, mediaH, boxW, boxH, mirrored, objectFit }) {
+  const t = getMediaTransform(mediaW, mediaH, boxW, boxH, objectFit);
+  const x = ((head.x * t.scale + t.offsetX) / boxW) * 100;
+  const y = (((head.y - head.size * 1.15) * t.scale + t.offsetY) / boxH) * 100;
+  const headY = ((head.y * t.scale + t.offsetY) / boxH) * 100;
+  const px = mirrored ? 100 - x : x;
+  if (px < 0 || px > 100 || headY < 0 || headY > 100) return { x: null, y: null };
+  return { x: px, y: Math.max(13, y) };
 }
 
 // Men's jewellery is only for men and women's only for women
@@ -61,18 +104,14 @@ function isPieceForWearer(piece, wearer) {
   return !wearer || !piece?.audience || piece.audience === wearer;
 }
 
-function getNeckTierRank(piece) {
-  const c = (piece?.category || '').toLowerCase();
-  const n = (piece?.name || '').toLowerCase();
-  if (c.includes('choker') || n.includes('choker')) return 0;
-  if (c.includes('haram') || c.includes('dollar') || n.includes('haram')) return 2;
-  return 1;
-}
-
-function getPieceWearSlot(piece) {
-  const zone = getPieceZone(piece);
-  if (zone !== 'necklace') return zone;
-  return getNeckTierRank(piece) >= 2 ? 'necklace-haram' : 'necklace';
+async function loadPhoto(url) {
+  const img = new Image();
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = reject;
+    img.src = url;
+  });
+  return img;
 }
 
 export default function TryOnStudio({
@@ -141,6 +180,21 @@ export default function TryOnStudio({
   const [trackedAnchorsByZone, setTrackedAnchorsByZone] = useState({});
   const [ringPose, setRingPose] = useState(null);
   const [braceletPose, setBraceletPose] = useState(null);
+  const [ankletPoses, setAnkletPoses] = useState([]);
+  const smoothedAnkletsRef = useRef({});
+  // Uploaded photos can be shown closer, so the jewellery is large enough to see
+  const [closeUp, setCloseUp] = useState(true);
+  const [photoView, setPhotoView] = useState(null); // { source, key, region, url }
+  const photoRef = useRef({ source: null });
+  // Who wears the jewellery when several people are in view
+  const subjectTrackerRef = useRef(null);
+  if (!subjectTrackerRef.current) subjectTrackerRef.current = createSubjectTracker();
+  const [subjects, setSubjects] = useState(null); // { live, people, manual, paused }
+  const [photoPick, setPhotoPick] = useState(null); // { source, id }
+  const wearerInFrameRef = useRef(null);
+  const snapshotWearerRef = useRef(null);
+  // Set when the detection models can't load; pieces are then placed by hand
+  const [trackingFailed, setTrackingFailed] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [draggingPieceId, setDraggingPieceId] = useState(null);
   const [draggingAnchorKey, setDraggingAnchorKey] = useState(null);
@@ -224,6 +278,11 @@ export default function TryOnStudio({
   const wornIsBangleRef = useRef(false);
   wornIsBangleRef.current = wornIsBangle;
 
+  const wornAnkletPiece = useMemo(
+    () => wornPieces.find((p) => getPieceZone(p) === 'anklet') || null,
+    [wornPieces]
+  );
+
   const wornNosePiece = useMemo(
     () => wornPieces.find((p) => getPieceZone(p) === 'nosepin') || null,
     [wornPieces]
@@ -246,7 +305,7 @@ export default function TryOnStudio({
   analyzeEarRef.current = analyzeEar;
 
   const hasTrackableZone = useMemo(
-    () => wornZones.some((z) => isFaceZone(z) || isHandZone(z)),
+    () => wornZones.some(isTrackableZone),
     [wornZones]
   );
 
@@ -570,9 +629,24 @@ export default function TryOnStudio({
     let cancelled = false;
     let rafId = null;
     let lastFrameAt = null;
-    let subjects = 2;
-    let subjectFrames = 0;
+    const tracker = subjectTrackerRef.current;
+    let peopleLimit = MAX_LIVE_PEOPLE;
+    let handLimit = 1;
+    let sameCountFrames = 0;
+    let lastCount = -1;
+    let retryAt = 0;
     let switchingSubjects = false;
+    let findFaces = null;
+    let foundFacesAt = 0;
+    let findFacesInterval = FIND_FACES_INTERVAL_MS;
+    let zoom = null; // region of the frame the models look at; null = all of it
+    let zoomCanvas = null;
+    let bodies = null;
+    let bodiesAt = -Infinity;
+    let found = { status: 'searching', primary: null, people: [] };
+    let wearerSeenAt = performance.now();
+    let lastHand = null;
+    let otherHandsUntil = 0;
     lastVideoTimeRef.current = -1;
     handednessRef.current.reset();
     smoothedAnchorsByZoneRef.current = {};
@@ -582,12 +656,14 @@ export default function TryOnStudio({
     async function startTracking() {
       try {
         const activeZones = wornZonesKey ? wornZonesKey.split(',').filter(Boolean) : [];
-        const needsFace = activeZones.some((z) => isFaceZone(z));
-        const needsHand = activeZones.some((z) => isHandZone(z));
-        const needsPose =
-          activeZones.includes('necklace') || activeZones.includes('bracelet');
+        const needs = getDetectionNeeds(activeZones);
+        const needsFace = needs.face;
+        const needsHand = needs.hand;
+        // Hands also need the body: it tells whose hand it is
+        const needsPose = needs.body || needsHand;
+        const everyFrame = needsFace || needs.body;
 
-        await setTrackedSubjects(2);
+        await setTrackedSubjects(peopleLimit, handLimit);
         const [faceLandmarker, handLandmarker, poseLandmarker] = await Promise.all([
           needsFace ? getFaceLandmarker('VIDEO') : Promise.resolve(null),
           needsHand ? getHandLandmarker('VIDEO') : Promise.resolve(null),
@@ -602,23 +678,111 @@ export default function TryOnStudio({
             ? 'Show face, neck, or hand to auto-fit all ornaments'
             : needsHand
               ? 'Show hand in camera to auto-fit'
-              : activeZones.includes('necklace')
+              : needs.fullBody
+                ? 'Step back until your whole body is visible'
+                : activeZones.includes('necklace')
                 ? 'Show shoulders & neckline to auto-fit'
                 : 'Center face in camera to auto-fit'
         );
 
-        const updateSubjectLock = (people) => {
-          const wanted = subjects === 2 ? people === 1 : people === 0;
-          subjectFrames = wanted ? subjectFrames + 1 : 0;
-          if (subjectFrames < (subjects === 2 ? SINGLE_PERSON_FRAMES : PERSON_LOST_FRAMES)) return;
-          subjects = subjects === 2 ? 1 : 2;
-          subjectFrames = 0;
+        if (everyFrame) {
+          getFaceFinder().then((finder) => {
+            findFaces = finder;
+          });
+        }
+
+        const lookFor = (people, hands) => {
+          if (people === peopleLimit && hands === handLimit) return;
+          peopleLimit = people;
+          handLimit = hands;
+          sameCountFrames = 0;
           switchingSubjects = true;
-          setTrackedSubjects(subjects)
+          setTrackedSubjects(people, hands)
             .catch(() => { })
             .finally(() => {
               switchingSubjects = false;
             });
+        };
+
+        // The models are fastest when told exactly how many people there are
+        const updateLimits = (now, frameW) => {
+          const measured = found.people.filter((p) => hasLandmarks(p.person));
+          const count = measured.length;
+          const hands =
+            needsHand && (found.people.length > 1 || now < otherHandsUntil) ? MAX_LIVE_HANDS : 1;
+          let people = peopleLimit;
+          if (everyFrame) {
+            sameCountFrames = count === lastCount ? sameCountFrames + 1 : 0;
+            lastCount = count;
+            const wearerMeasured = hasLandmarks(found.primary);
+            if (peopleLimit === MAX_LIVE_PEOPLE) {
+              if (count > 0 && wearerMeasured && sameCountFrames >= SAME_PEOPLE_FRAMES) people = count;
+            } else if (
+              (count < peopleLimit && sameCountFrames >= LOST_PEOPLE_FRAMES) ||
+              (!wearerMeasured && count > 0) ||
+              // Someone new is close enough to be measured too
+              (now > retryAt &&
+                !zoom &&
+                found.people.some((p) => !hasLandmarks(p.person) && p.person.head.size > frameW * 0.08))
+            ) {
+              people = MAX_LIVE_PEOPLE;
+              retryAt = now + 12000;
+            }
+          }
+          lookFor(people, hands);
+        };
+
+        // Someone far away is too small for the models in the whole frame
+        const updateZoom = (W, H) => {
+          const head = found.primary?.head;
+          if (!everyFrame || !head) {
+            if (found.status !== 'tracking') zoom = null;
+            return;
+          }
+          if (head.size > W * ZOOM_BELOW * 1.3) zoom = null;
+          else if (zoom || (!hasLandmarks(found.primary) && head.size < W * ZOOM_BELOW)) {
+            const fits =
+              zoom &&
+              Math.hypot(head.x - zoom.cx, head.y + head.size * 1.5 - zoom.cy) < head.size &&
+              Math.abs(Math.log(head.size / zoom.head)) < 0.3;
+            if (!fits) {
+              const cy = head.y + head.size * 1.5;
+              const side = head.size * (needs.fullBody ? 14 : 8);
+              zoom = { ...regionAround(head.x, cy, side, W, H), cx: head.x, cy, head: head.size };
+            }
+          }
+        };
+
+        const getSource = (video) => {
+          if (!zoom) return video;
+          if (!zoomCanvas) zoomCanvas = document.createElement('canvas');
+          const scale = ZOOM_SIDE / Math.max(zoom.w, zoom.h);
+          const w = Math.round(zoom.w * scale);
+          const h = Math.round(zoom.h * scale);
+          if (zoomCanvas.width !== w || zoomCanvas.height !== h) {
+            zoomCanvas.width = w;
+            zoomCanvas.height = h;
+          }
+          zoomCanvas.getContext('2d').drawImage(video, zoom.x, zoom.y, zoom.w, zoom.h, 0, 0, w, h);
+          return zoomCanvas;
+        };
+
+        const forgetPlacements = (keepHands) => {
+          smoothedAnchorsByZoneRef.current = {};
+          missedFramesByZoneRef.current = {};
+          lastNecklacePoseRef.current = null;
+          smoothedAnkletsRef.current = {};
+          setTrackedAnchorsByZone((prev) => (Object.keys(prev).length ? {} : prev));
+          setAnkletPoses((prev) => (prev.length ? [] : prev));
+          if (keepHands) return;
+          lastHand = null;
+          handednessRef.current.reset();
+          smoothedRingPoseRef.current = null;
+          smoothedBraceletPoseRef.current = null;
+          wristPredictorRef.current.reset();
+          wristHandLostFramesRef.current = HAND_HOLD_FRAMES;
+          setRingPose(null);
+          setBraceletPose(null);
         };
 
         const tick = () => {
@@ -639,169 +803,131 @@ export default function TryOnStudio({
             const now = performance.now();
             const dtMs = lastFrameAt === null ? undefined : now - lastFrameAt;
             lastFrameAt = now;
+            const W = video.videoWidth;
+            const H = video.videoHeight;
+            const source = getSource(video);
+            const inFrame = (list) =>
+              zoom ? (list || []).map((lm) => fromRegion(lm, zoom, W, H)) : list || [];
             const faceResult = faceLandmarker
-              ? faceLandmarker.detectForVideo(video, now)
+              ? faceLandmarker.detectForVideo(source, now)
               : null;
             const handResult = handLandmarker
-              ? handLandmarker.detectForVideo(video, now)
+              ? handLandmarker.detectForVideo(source, now)
               : null;
-            // For bracelets the body model is only the fallback for a hand that isn't visible
-            const poseResult =
+            const faces = inFrame(faceResult?.faceLandmarks);
+            const hands = inFrame(handResult?.landmarks);
+            let heads = [];
+            if (findFaces && now - foundFacesAt > findFacesInterval) {
+              foundFacesAt = now;
+              try {
+                const startedAt = performance.now();
+                heads = findFaces(video, W, H);
+                findFacesInterval = Math.min(
+                  1400,
+                  Math.max(
+                    FIND_FACES_INTERVAL_MS,
+                    (performance.now() - startedAt) / FIND_FACES_TIME_SHARE
+                  )
+                );
+              } catch {
+                findFaces = null;
+              }
+            }
+            // Necklaces, and bracelets without a visible hand, are placed on the body itself
+            const readBody =
               poseLandmarker &&
-                (activeZones.includes('necklace') || !handResult?.landmarks?.length)
-                ? poseLandmarker.detectForVideo(video, now)
-                : null;
-
-            if (faceResult || poseResult) {
-              updateSubjectLock(
-                Math.max(
-                  faceResult?.faceLandmarks?.length || 0,
-                  poseResult?.landmarks?.length || 0
-                )
-              );
+              (needs.body ||
+                (needs.bodyFallback && !hands.length) ||
+                now - bodiesAt > (found.people.length > 1 ? BODY_CHECK_CROWD_MS : BODY_CHECK_MS));
+            if (readBody) {
+              bodies = inFrame(poseLandmarker.detectForVideo(source, now)?.landmarks);
+              bodiesAt = now;
             }
 
-            const faceLm = selectPrimaryFaceLandmarks(faceResult?.faceLandmarks);
-            const handLm = handResult?.landmarks?.[0] || null;
-            const poseLm = selectPrimaryPoseLandmarks(poseResult?.landmarks, faceLm);
+            const previousWearer = found.primaryId ?? null;
+            if (needsFace || readBody) {
+              found = tracker.update(
+                buildPeople(faces, bodies, W, H, { attachOnly: !readBody, heads }),
+                { now, W, H, media: video }
+              );
+            }
+            const { primary } = found;
+            const measured = hasLandmarks(primary);
+            if (measured) wearerSeenAt = now;
+            wearerInFrameRef.current = primary
+              ? { x: primary.head.x / W, y: primary.head.y / H, manual: found.manual }
+              : null;
+            updateLimits(now, W);
+            updateZoom(W, H);
+
+            // From here on only the wearer's own landmarks are used
+            const everyone = found.people.map((p) => p.person);
+            const handIndex = pickSubjectHand(hands, everyone, primary, W, H, lastHand);
+            if (hands.length && handIndex === -1) otherHandsUntil = now + 3000;
+            const faceLm = primary?.face || null;
+            const handLm = hands[handIndex] || null;
+            const poseLm = (readBody && primary?.body) || null;
+
+            if (found.primaryId !== previousWearer && previousWearer !== null) {
+              forgetPlacements(false);
+            } else if (
+              !measured &&
+              ((found.status !== 'tracking' && everyone.length > 0) || now - wearerSeenAt > WEARER_GONE_MS)
+            ) {
+              forgetPlacements(Boolean(handLm) || everyone.length === 0);
+            }
+            if (handLm) {
+              const hand = measureHand(handLm, W, H);
+              if (lastHand && Math.hypot(hand.x - lastHand.x, hand.y - lastHand.y) > lastHand.size * 1.6) {
+                // The other hand: start there instead of gliding across
+                smoothedRingPoseRef.current = null;
+                smoothedBraceletPoseRef.current = null;
+                wristPredictorRef.current.reset();
+                handednessRef.current.reset();
+              }
+              lastHand = hand;
+            } else if (missedHandFramesRef.current >= HAND_HOLD_FRAMES) {
+              lastHand = null;
+            }
             const handedness = handLm
               ? handednessRef.current.update(
-                handResult?.handednesses?.[0]?.[0]?.categoryName || null
+                handResult?.handednesses?.[handIndex]?.[0]?.categoryName || null
               )
               : null;
 
-            const activeLabels = [];
-            const nextAnchorsMap = { ...smoothedAnchorsByZoneRef.current };
-            let anchorsChanged = false;
-
-            if (activeZones.includes('ring')) {
-              if (handLm) {
-                missedHandFramesRef.current = 0;
-                const rawPose = computeRing3DPose(handLm, {
-                  fingerId: selectedFinger,
-                  handedness,
-                  mediaEl: video,
-                  mediaW: video.videoWidth,
-                  mediaH: video.videoHeight,
-                  boxW: box.width,
-                  boxH: box.height,
-                  mirrored: true,
-                });
-                if (rawPose) {
-                  const smoothedPose = smoothRingPose(
-                    smoothedRingPoseRef.current,
-                    rawPose,
-                    dtMs
-                  );
-                  smoothedRingPoseRef.current = smoothedPose;
-                  setRingPose(smoothedPose);
-                  activeLabels.push(smoothedPose.trackedLabel);
-                }
-              } else {
-                missedHandFramesRef.current += 1;
-                if (missedHandFramesRef.current >= HAND_HOLD_FRAMES) {
-                  smoothedRingPoseRef.current = null;
-                  setRingPose(null);
-                }
-              }
-            }
-
-            if (activeZones.includes('bracelet')) {
-              let rawBraceletPose = null;
-              if (handLm) {
-                wristHandLostFramesRef.current = 0;
-                rawBraceletPose = computeBracelet3DPose(handLm, {
-                  handedness,
-                  mediaEl: video,
-                  mediaW: video.videoWidth,
-                  mediaH: video.videoHeight,
-                  boxW: box.width,
-                  boxH: box.height,
-                  mirrored: true,
-                });
-              } else if (wristHandLostFramesRef.current < HAND_HOLD_FRAMES) {
-                // The body model places the wrist elsewhere; switching for a few missed frames
-                // would make the bracelet jump back and forth, so hold the last hand pose first
-                wristHandLostFramesRef.current += 1;
-              } else if (poseLm) {
-                rawBraceletPose = computePoseBracelet3DPose(poseLm, {
-                  mediaEl: video,
-                  mediaW: video.videoWidth,
-                  mediaH: video.videoHeight,
-                  boxW: box.width,
-                  boxH: box.height,
-                  mirrored: true,
-                });
-              }
-              if (rawBraceletPose) {
-                missedBraceletFramesRef.current = 0;
-                const smoothedB = smoothBraceletPose(
-                  smoothedBraceletPoseRef.current,
-                  rawBraceletPose,
-                  dtMs
-                );
-                smoothedBraceletPoseRef.current = smoothedB;
-                setBraceletPose(
-                  wornIsBangleRef.current
-                    ? wristPredictorRef.current.update(smoothedB, dtMs)
-                    : smoothedB
-                );
-                activeLabels.push(smoothedB.trackedLabel);
-              } else {
-                missedBraceletFramesRef.current += 1;
-                if (missedBraceletFramesRef.current >= HAND_HOLD_FRAMES) {
-                  smoothedBraceletPoseRef.current = null;
-                  wristPredictorRef.current.reset();
-                  setBraceletPose(null);
-                }
-              }
-            }
-
-            const trackEntries = activeZones
-              .filter((z) => z !== 'ring' && z !== 'bracelet' && z !== 'manual')
-              .flatMap((zone) => {
-                if (zone !== 'necklace') {
-                  return [
-                    {
-                      zone,
-                      trackKey: zone,
-                      piece: wornPieces.find((p) => getPieceZone(p) === zone),
-                    },
-                  ];
-                }
-                const bySlot = [];
-                const seenSlots = new Set();
-                for (const p of wornPieces) {
-                  if (getPieceZone(p) !== 'necklace') continue;
-                  const slot = getPieceWearSlot(p);
-                  if (!seenSlots.has(slot)) {
-                    seenSlots.add(slot);
-                    bySlot.push({ zone: 'necklace', trackKey: slot, piece: p });
+            const view = {
+              mediaEl: video,
+              mediaW: video.videoWidth,
+              mediaH: video.videoHeight,
+              boxW: box.width,
+              boxH: box.height,
+              mirrored: true,
+              objectFit: 'cover',
+            };
+            const landmarks = { face: faceLm, hand: handLm, handedness, body: poseLm };
+            const paused = found.status === 'paused' && now - wearerSeenAt > WEARER_GONE_MS;
+            const showPicker =
+              everyone.length > 1 || (paused && (found.manual || everyone.length > 0));
+            setSubjects((prev) =>
+              showPicker
+                ? {
+                    live: true,
+                    manual: found.manual,
+                    paused,
+                    people: found.people.map(({ id, number, isPrimary, person }) => ({
+                      id,
+                      number,
+                      isPrimary,
+                      ...getMarkerPosition(person.head, view),
+                    })),
                   }
-                }
-                return bySlot;
-              });
+                : prev && null
+            );
 
-            const hasSharedNeckPose = trackEntries.some((e) => e.zone === 'necklace');
-            let sharedPoseLm = poseLm;
-            if (hasSharedNeckPose) {
-              const refEntry = trackEntries.find((e) => e.zone === 'necklace');
-              const probeBody = poseLm
-                ? computeFaceAnchors(faceLm, 'necklace', {
-                    mediaEl: video,
-                    mediaW: video.videoWidth,
-                    mediaH: video.videoHeight,
-                    boxW: box.width,
-                    boxH: box.height,
-                    mirrored: true,
-                    objectFit: 'cover',
-                    category: refEntry?.piece?.category || '',
-                    audience: refEntry?.piece?.audience || '',
-                    poseLandmarks: poseLm,
-                    noseSide: selectedNoseSide,
-                  })
-                : null;
-              if (probeBody && probeBody.trackedLabel === 'Body & Collarbone Active') {
+            // A necklace keeps its last good body reading through short gaps
+            landmarks.neckBody = poseLm;
+            if (activeZones.includes('necklace')) {
+              if (canPlaceNecklaceOnBody(landmarks, wornPieces, view)) {
                 lastNecklacePoseRef.current = poseLm;
                 missedNecklacePoseFramesRef.current = 0;
               } else if (
@@ -809,49 +935,112 @@ export default function TryOnStudio({
                 missedNecklacePoseFramesRef.current < 16
               ) {
                 missedNecklacePoseFramesRef.current += 1;
-                sharedPoseLm = lastNecklacePoseRef.current;
+                landmarks.neckBody = lastNecklacePoseRef.current;
               } else {
                 lastNecklacePoseRef.current = null;
               }
             }
 
-            trackEntries.forEach(({ zone, trackKey, piece: zonePiece }) => {
-              let computed = null;
-              const effectivePoseLm = zone === 'necklace' ? sharedPoseLm : poseLm;
-              if (faceLm || (zone === 'necklace' && effectivePoseLm)) {
-                computed = computeFaceAnchors(faceLm, zone, {
-                  mediaEl: video,
-                  mediaW: video.videoWidth,
-                  mediaH: video.videoHeight,
-                  boxW: box.width,
-                  boxH: box.height,
-                  mirrored: true,
-                  objectFit: 'cover',
-                  category: zonePiece?.category || '',
-                  audience: zonePiece?.audience || '',
-                  poseLandmarks: effectivePoseLm,
-                  noseSide: selectedNoseSide,
-                  analyzeEar: analyzeEarRef.current,
-                });
-              }
+            // The body model places the wrist elsewhere; switching for a few missed frames
+            // would make the bracelet jump back and forth, so hold the last hand pose first
+            const allowBodyWrist = wristHandLostFramesRef.current >= HAND_HOLD_FRAMES;
+            if (handLm) {
+              wristHandLostFramesRef.current = 0;
+              missedHandFramesRef.current = 0;
+            } else if (!activeZones.includes('ring')) missedHandFramesRef.current += 1;
+            if (handLm) wristHandLostFramesRef.current = 0;
+            else if (!allowBodyWrist) wristHandLostFramesRef.current += 1;
 
-              if (computed && computed.anchors?.length) {
-                missedFramesByZoneRef.current[trackKey] = 0;
+            const placed = computePlacements(landmarks, wornPieces, view, {
+              fingerId: selectedFinger,
+              noseSide: selectedNoseSide,
+              analyzeEar: analyzeEarRef.current,
+              allowBodyWrist,
+            });
+
+            // Video only: steady the computed positions over time
+            if (placed.ringPose) {
+              missedHandFramesRef.current = 0;
+              smoothedRingPoseRef.current = smoothRingPose(
+                smoothedRingPoseRef.current,
+                placed.ringPose,
+                dtMs
+              );
+              setRingPose(smoothedRingPoseRef.current);
+            } else if (activeZones.includes('ring')) {
+              missedHandFramesRef.current += 1;
+              if (missedHandFramesRef.current >= HAND_HOLD_FRAMES) {
+                smoothedRingPoseRef.current = null;
+                setRingPose(null);
+              }
+            }
+
+            if (placed.braceletPose) {
+              missedBraceletFramesRef.current = 0;
+              const smoothedB = smoothBraceletPose(
+                smoothedBraceletPoseRef.current,
+                placed.braceletPose,
+                dtMs
+              );
+              smoothedBraceletPoseRef.current = smoothedB;
+              setBraceletPose(
+                wornIsBangleRef.current
+                  ? wristPredictorRef.current.update(smoothedB, dtMs)
+                  : smoothedB
+              );
+            } else if (activeZones.includes('bracelet')) {
+              missedBraceletFramesRef.current += 1;
+              if (missedBraceletFramesRef.current >= HAND_HOLD_FRAMES) {
+                smoothedBraceletPoseRef.current = null;
+                wristPredictorRef.current.reset();
+                setBraceletPose(null);
+              }
+            }
+
+            if (activeZones.includes('anklet')) {
+              const held = smoothedAnkletsRef.current;
+              const next = {};
+              ['left', 'right'].forEach((side) => {
+                const raw = placed.ankletPoses.find((p) => p.side === side);
+                const before = held[side];
+                if (raw) {
+                  next[side] = {
+                    missed: 0,
+                    pose: { ...smoothBraceletPose(before?.pose || null, raw, dtMs), side },
+                  };
+                } else if (before && before.missed < HAND_HOLD_FRAMES) {
+                  next[side] = { ...before, missed: before.missed + 1 };
+                }
+              });
+              smoothedAnkletsRef.current = next;
+              setAnkletPoses(Object.values(next).map((entry) => entry.pose));
+            }
+
+            const nextAnchorsMap = { ...smoothedAnchorsByZoneRef.current };
+            let anchorsChanged = false;
+            const slots = new Set(
+              wornPieces
+                .filter((p) => !['ring', 'bracelet', 'anklet', 'manual'].includes(getPieceZone(p)))
+                .map(getPieceWearSlot)
+            );
+            slots.forEach((slot) => {
+              const anchors = placed.anchorsBySlot[slot];
+              if (anchors) {
+                missedFramesByZoneRef.current[slot] = 0;
                 const smoothed = smoothAnchors(
-                  smoothedAnchorsByZoneRef.current[trackKey],
-                  computed.anchors,
+                  smoothedAnchorsByZoneRef.current[slot],
+                  anchors,
                   dtMs
                 );
-                smoothedAnchorsByZoneRef.current[trackKey] = smoothed;
-                nextAnchorsMap[trackKey] = smoothed;
+                smoothedAnchorsByZoneRef.current[slot] = smoothed;
+                nextAnchorsMap[slot] = smoothed;
                 anchorsChanged = true;
-                activeLabels.push(computed.trackedLabel);
               } else {
-                const missed = (missedFramesByZoneRef.current[trackKey] || 0) + 1;
-                missedFramesByZoneRef.current[trackKey] = missed;
-                if (missed >= 18 && nextAnchorsMap[trackKey]) {
-                  delete smoothedAnchorsByZoneRef.current[trackKey];
-                  delete nextAnchorsMap[trackKey];
+                const missed = (missedFramesByZoneRef.current[slot] || 0) + 1;
+                missedFramesByZoneRef.current[slot] = missed;
+                if (missed >= 18 && nextAnchorsMap[slot]) {
+                  delete smoothedAnchorsByZoneRef.current[slot];
+                  delete nextAnchorsMap[slot];
                   anchorsChanged = true;
                 }
               }
@@ -861,12 +1050,10 @@ export default function TryOnStudio({
               setTrackedAnchorsByZone(nextAnchorsMap);
             }
 
-            if (activeLabels.length > 0) {
-              setTrackingStatus(
-                activeLabels.length > 1
-                  ? `Tracking ${activeLabels.length} zones active`
-                  : activeLabels[0]
-              );
+            if (paused && !placed.labels.length && (found.manual || everyone.length > 0)) {
+              setTrackingStatus('Paused · The wearer is not in view');
+            } else if (placed.labels.length > 0) {
+              setTrackingStatus(describePlacements(placed));
             } else {
               setTrackingStatus(
                 activeZones.length === 1 && activeZones[0] === 'ring'
@@ -875,6 +1062,8 @@ export default function TryOnStudio({
                     ? 'Show wrist in camera to fit 3D bracelet'
                     : needsHand && !needsFace
                       ? 'Show hand in camera to auto-fit'
+                      : needs.fullBody && !needsFace
+                      ? 'Step back until your whole body is visible'
                       : 'Center face or body in camera to auto-fit'
               );
             }
@@ -907,6 +1096,7 @@ export default function TryOnStudio({
     const displayImage = uploadedImage || snapshotUrl;
     if (!autoTrack || !displayImage || !hasTrackableZone) {
       if (!autoTrack) {
+        setAnkletPoses([]);
         setRingPose(null);
         setBraceletPose(null);
         setTrackedAnchorsByZone({});
@@ -917,47 +1107,108 @@ export default function TryOnStudio({
     let cancelled = false;
     const imgEl = imageRef.current;
     if (!imgEl) return undefined;
+    const isCancelled = () => cancelled;
 
     const runImageDetect = async () => {
       if (!imgEl.complete || imgEl.naturalWidth === 0 || !stageRef.current) return;
       try {
-        setTrackingStatus('Detecting landmarks…');
+        setTrackingFailed(false);
         const activeZones = wornZonesKey ? wornZonesKey.split(',').filter(Boolean) : [];
-        const needsFace = activeZones.some((z) => isFaceZone(z));
-        const needsHand = activeZones.some((z) => isHandZone(z));
-        const needsPose =
-          activeZones.includes('necklace') || activeZones.includes('bracelet');
+        const needs = getDetectionNeeds(activeZones);
+        if (photoRef.current.source !== displayImage) {
+          photoRef.current = { source: displayImage, original: null, people: null, bySubject: {} };
+        }
+        const photo = photoRef.current;
+        const shown = photoView?.source === displayImage ? photoView : null;
 
-        await setTrackedSubjects(2);
-        const [faceLandmarker, handLandmarker, poseLandmarker] = await Promise.all([
-          needsFace ? getFaceLandmarker('IMAGE') : Promise.resolve(null),
-          needsHand ? getHandLandmarker('IMAGE') : Promise.resolve(null),
-          needsPose
-            ? getPoseLandmarker('IMAGE').catch(() => null)
-            : Promise.resolve(null),
-        ]);
-        if (cancelled) return;
+        // People and body parts are always measured in the original photo, never in the close-up
+        const loadOriginal = async () => {
+          if (!photo.original) photo.original = await loadPhoto(displayImage);
+          return photo.original;
+        };
+        const peopleKey = `${needs.face || needs.body}|${needs.hand || needs.body || needs.fullBody}`;
+        if (photo.peopleKey !== peopleKey) {
+          setTrackingStatus('Analysing photo…');
+          const people = await findPeople(shown ? await loadOriginal() : imgEl, needs, {
+            previous: photo.people,
+            isCancelled,
+          });
+          if (!people || cancelled) return;
+          photo.people = people;
+          photo.peopleKey = peopleKey;
+        }
+        const people = photo.people.list;
+        const size = { W: photo.width || imgEl.naturalWidth, H: photo.height || imgEl.naturalHeight };
+        if (!shown) {
+          photo.width = size.W;
+          photo.height = size.H;
+        }
+        const picked =
+          photoPick?.source === displayImage ? people.find((p) => p.id === photoPick.id) : null;
+        // A snapshot stays on the person who wore the jewellery in the camera
+        const seenWearer = displayImage === snapshotUrl && !photoPick ? snapshotWearerRef.current : null;
+        const fromCamera =
+          seenWearer &&
+          people.find(
+            ({ head }) =>
+              Math.hypot(head.x - seenWearer.x * size.W, head.y - seenWearer.y * size.H) < head.size
+          );
+        const showingHands = people.filter((p) => p.showsHand);
+        const subject =
+          picked ||
+          fromCamera ||
+          choosePrimaryPerson(showingHands.length ? showingHands : people, size.W);
+        const subjectKey = subject?.id ?? 'none';
+        const mine = photo.bySubject[subjectKey] || (photo.bySubject[subjectKey] = {});
+
+        const done = mine.analysis?.done || {};
+        if (['face', 'hand', 'body', 'fullBody'].some((part) => needs[part] && !done[part])) {
+          setTrackingStatus('Analysing photo…');
+          const analysis = await analyzePortrait(shown ? await loadOriginal() : imgEl, needs, {
+            previous: mine.analysis,
+            people,
+            subject,
+            isCancelled,
+          });
+          if (!analysis || cancelled) return;
+          mine.analysis = analysis;
+        }
 
         const box = stageRef.current.getBoundingClientRect();
-        const faceResult = faceLandmarker ? faceLandmarker.detect(imgEl) : null;
-        const handResult = handLandmarker ? handLandmarker.detect(imgEl) : null;
-        const poseResult = poseLandmarker ? poseLandmarker.detect(imgEl) : null;
+        const region =
+          closeUp && !mine.noCloseUp
+            ? getCloseUpRegion(mine.analysis, activeZones, box.width / box.height, {
+                longNecklace: wornPieces.some((p) => getPieceWearSlot(p) === 'necklace-haram'),
+              })
+            : null;
+        const viewKey = region ? [region.x, region.y, region.w, region.h].join() : 'full';
+        if (viewKey !== (shown?.key || 'full')) {
+          let url = null;
+          if (region) {
+            url = await cropPhoto(await loadOriginal(), region);
+            if (cancelled) {
+              if (url) URL.revokeObjectURL(url);
+              return;
+            }
+          }
+          if (url || !region) {
+            // Runs again once the new framing is on screen
+            setPhotoView(url ? { source: displayImage, key: viewKey, region, url } : null);
+            return;
+          }
+          mine.noCloseUp = true;
+        }
 
-        const faceLm = selectPrimaryFaceLandmarks(faceResult?.faceLandmarks);
-        const handLm = handResult?.landmarks?.[0] || null;
-        const poseLm = selectPrimaryPoseLandmarks(poseResult?.landmarks, faceLm);
-
-        const nextAnchorsMap = {};
-        let nextRingPose = null;
-        let nextBraceletPose = null;
-        const activeLabels = [];
-
-        if (activeZones.includes('ring') && handLm) {
-          const handedness =
-            handResult?.handednesses?.[0]?.[0]?.categoryName || null;
-          nextRingPose = computeRing3DPose(handLm, {
-            fingerId: selectedFinger,
-            handedness,
+        const seen = analysisInRegion(mine.analysis, shown?.region);
+        const placed = computePlacements(
+          {
+            face: seen.faceLm,
+            hand: seen.handLm,
+            handedness: seen.handedness,
+            body: seen.poseLm,
+          },
+          wornPieces,
+          {
             mediaEl: imgEl,
             mediaW: imgEl.naturalWidth,
             mediaH: imgEl.naturalHeight,
@@ -965,98 +1216,44 @@ export default function TryOnStudio({
             boxH: box.height,
             mirrored: false,
             objectFit: 'contain',
-          });
-          if (nextRingPose) activeLabels.push(nextRingPose.trackedLabel);
-        }
-
-        if (activeZones.includes('bracelet')) {
-          if (handLm) {
-            const handedness =
-              handResult?.handednesses?.[0]?.[0]?.categoryName || null;
-            nextBraceletPose = computeBracelet3DPose(handLm, {
-              handedness,
-              mediaEl: imgEl,
-              mediaW: imgEl.naturalWidth,
-              mediaH: imgEl.naturalHeight,
-              boxW: box.width,
-              boxH: box.height,
-              mirrored: false,
-              objectFit: 'contain',
-            });
-          } else if (poseLm) {
-            nextBraceletPose = computePoseBracelet3DPose(poseLm, {
-              mediaEl: imgEl,
-              mediaW: imgEl.naturalWidth,
-              mediaH: imgEl.naturalHeight,
-              boxW: box.width,
-              boxH: box.height,
-              mirrored: false,
-              objectFit: 'contain',
-            });
-          }
-          if (nextBraceletPose) activeLabels.push(nextBraceletPose.trackedLabel);
-        }
-
-        activeZones
-          .filter((z) => z !== 'ring' && z !== 'bracelet' && z !== 'manual')
-          .flatMap((zone) => {
-            if (zone !== 'necklace') {
-              return [
-                {
-                  zone,
-                  trackKey: zone,
-                  piece: wornPieces.find((p) => getPieceZone(p) === zone),
-                },
-              ];
-            }
-            const bySlot = [];
-            const seenSlots = new Set();
-            for (const p of wornPieces) {
-              if (getPieceZone(p) !== 'necklace') continue;
-              const slot = getPieceWearSlot(p);
-              if (!seenSlots.has(slot)) {
-                seenSlots.add(slot);
-                bySlot.push({ zone: 'necklace', trackKey: slot, piece: p });
-              }
-            }
-            return bySlot;
-          })
-          .forEach(({ zone, trackKey, piece: zonePiece }) => {
-            let computed = null;
-            if (faceLm || (zone === 'necklace' && poseLm)) {
-              computed = computeFaceAnchors(faceLm, zone, {
-                mediaEl: imgEl,
-                mediaW: imgEl.naturalWidth,
-                mediaH: imgEl.naturalHeight,
-                boxW: box.width,
-                boxH: box.height,
-                mirrored: false,
-                objectFit: 'contain',
-                category: zonePiece?.category || '',
-                audience: zonePiece?.audience || '',
-                poseLandmarks: poseLm,
-                noseSide: selectedNoseSide,
-                analyzeEar,
-              });
-            }
-            if (computed && computed.anchors?.length) {
-              nextAnchorsMap[trackKey] = computed.anchors;
-              activeLabels.push(computed.trackedLabel);
-            }
-          });
+          },
+          { fingerId: selectedFinger, noseSide: selectedNoseSide, analyzeEar }
+        );
 
         if (!cancelled) {
-          setRingPose(nextRingPose);
-          setBraceletPose(nextBraceletPose);
-          setTrackedAnchorsByZone(nextAnchorsMap);
+          const { x = 0, y = 0, w = size.W, h = size.H } = shown?.region || {};
+          setSubjects(
+            people.length > 1
+              ? {
+                  live: false,
+                  manual: Boolean(picked),
+                  paused: false,
+                  people: people.map(({ id, number, head }) => ({
+                    id,
+                    number,
+                    isPrimary: id === subject?.id,
+                    ...getMarkerPosition(
+                      { x: head.x - x, y: head.y - y, size: head.size },
+                      { mediaW: w, mediaH: h, boxW: box.width, boxH: box.height, objectFit: 'contain' }
+                    ),
+                  })),
+                }
+              : null
+          );
+          setRingPose(placed.ringPose);
+          setBraceletPose(placed.braceletPose);
+          setAnkletPoses(placed.ankletPoses);
+          setTrackedAnchorsByZone(placed.anchorsBySlot);
+          const missing = placed.missingParts.join(' & ');
           setTrackingStatus(
-            activeLabels.length > 1
-              ? `Tracking ${activeLabels.length} zones active`
-              : activeLabels[0] || 'No landmark found · Drag manually'
+            [describePlacements(placed), missing && `Can't see the ${missing} in this photo`]
+              .filter(Boolean)
+              .join(' · ')
           );
         }
       } catch {
         if (!cancelled) {
+          setTrackingFailed(true);
           setTrackingStatus('MediaPipe offline · Drag manually');
           setTrackedAnchorsByZone({});
           setRingPose(null);
@@ -1086,7 +1283,23 @@ export default function TryOnStudio({
       if (resizeObserver) resizeObserver.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uploadedImage, snapshotUrl, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger, selectedNoseSide, analyzeEar]);
+  }, [uploadedImage, snapshotUrl, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger, selectedNoseSide, analyzeEar, closeUp, photoView, photoPick]);
+
+  // Free each close-up once it is no longer shown
+  useEffect(() => {
+    const url = photoView?.url;
+    return url ? () => URL.revokeObjectURL(url) : undefined;
+  }, [photoView]);
+
+  const handleSelectSubject = (id) => {
+    if (displayImage) setPhotoPick({ source: displayImage, id });
+    else subjectTrackerRef.current.select(id, performance.now());
+  };
+
+  const handleAutoSubject = () => {
+    if (displayImage) setPhotoPick({ source: displayImage, id: null });
+    else subjectTrackerRef.current.release();
+  };
 
   const handleCaptureFrame = () => {
     const video = videoRef.current;
@@ -1098,54 +1311,32 @@ export default function TryOnStudio({
     ctx.translate(canvas.width, 0);
     ctx.scale(-1, 1);
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    // The snapshot is mirrored
+    const wearerAt = wearerInFrameRef.current;
+    snapshotWearerRef.current = wearerAt && { ...wearerAt, x: 1 - wearerAt.x };
+    setPhotoPick(null);
     setSnapshotUrl(canvas.toDataURL('image/png'));
   };
 
-  const handleSaveComposite = () => {
+  const handleSaveComposite = async () => {
     const stage = stageRef.current;
     const sourceEl = imageRef.current || videoRef.current;
     if (!stage || !sourceEl) return;
-
-    const rect = stage.getBoundingClientRect();
-    const outW = Math.max(1, Math.round(rect.width * (window.devicePixelRatio || 1)));
-    const outH = Math.max(1, Math.round(rect.height * (window.devicePixelRatio || 1)));
-    const out = document.createElement('canvas');
-    out.width = outW;
-    out.height = outH;
-    const ctx = out.getContext('2d');
-    if (!ctx) return;
-
-    const srcW = sourceEl.naturalWidth || sourceEl.videoWidth || outW;
-    const srcH = sourceEl.naturalHeight || sourceEl.videoHeight || outH;
-    const fitScale = displayImage
-      ? Math.min(outW / srcW, outH / srcH)
-      : Math.max(outW / srcW, outH / srcH);
-    const drawW = srcW * fitScale;
-    const drawH = srcH * fitScale;
-    const drawX = (outW - drawW) / 2;
-    const drawY = (outH - drawH) / 2;
-
-    if (!displayImage) {
-      ctx.save();
-      ctx.translate(outW, 0);
-      ctx.scale(-1, 1);
-      ctx.drawImage(sourceEl, drawX, drawY, drawW, drawH);
-      ctx.restore();
-    } else {
-      ctx.drawImage(sourceEl, drawX, drawY, drawW, drawH);
+    try {
+      const url = await renderTryOnPhoto(
+        stage,
+        sourceEl,
+        displayImage
+          ? { mirrored: false, objectFit: 'contain' }
+          : { mirrored: true, objectFit: 'cover' }
+      );
+      const link = document.createElement('a');
+      link.download = `dikshi-tryon-${selectedPiece?.itemCode || 'look'}.png`;
+      link.href = url;
+      link.click();
+    } catch {
+      setTrackingStatus('Could not save the photo · Please try again');
     }
-
-    if (ringCanvasRef.current && wornRingPiece) {
-      ctx.drawImage(ringCanvasRef.current, 0, 0, outW, outH);
-    }
-    if (braceletCanvasRef.current && wornBraceletPiece) {
-      ctx.drawImage(braceletCanvasRef.current, 0, 0, outW, outH);
-    }
-
-    const link = document.createElement('a');
-    link.download = `dikshi-tryon-${selectedPiece?.itemCode || 'ring'}.png`;
-    link.href = out.toDataURL('image/png');
-    link.click();
   };
 
   const getPlacedAnchors = (piece, anchors) =>
@@ -1241,6 +1432,11 @@ export default function TryOnStudio({
           y: pointerY - braceletPose.yPct,
         },
       });
+    } else if (autoTrack && targetZone === 'anklet' && ankletPoses.length) {
+      const grabbed = ankletPoses.find((p) => p.side === draggingAnchorKey) || ankletPoses[0];
+      updatePieceAdj(targetPiece.id, {
+        manualOffset: { x: pointerX - grabbed.xPct, y: pointerY - grabbed.yPct },
+      });
     } else if (autoTrack && targetAnchors?.length) {
       const grabbedAnchor =
         (draggingAnchorKey &&
@@ -1280,6 +1476,11 @@ export default function TryOnStudio({
     : 'max-w-[1360px] mx-auto px-5 sm:px-10 pt-4 sm:pt-5 pb-8';
 
   const displayImage = uploadedImage || snapshotUrl;
+  const shownPhoto = photoView?.source === displayImage && autoTrack ? photoView.url : displayImage;
+  const showSubjects =
+    Boolean(subjects) && autoTrack && hasTrackableZone && Boolean(wearer) &&
+    subjects.live === !displayImage && (Boolean(displayImage) || cameraReady);
+  const photoCanZoom = autoTrack && (Boolean(photoView) || !closeUp);
   const filteredPieces = wearer
     ? filterJewelleryPieces(pieces, {
         audience: wearer,
@@ -1298,7 +1499,7 @@ export default function TryOnStudio({
   // Build live overlays for every worn non-ring/non-bracelet ornament simultaneously
   const activeOverlays = wornPieces.flatMap((wornPiece) => {
     const zone = getPieceZone(wornPiece);
-    if (zone === 'ring' || zone === 'bracelet') return [];
+    if (zone === 'ring' || zone === 'bracelet' || zone === 'anklet') return [];
     const wearSlot = getPieceWearSlot(wornPiece);
     const adj = getPieceAdj(wornPiece);
     const pieceVisual = getEffectivePiece(wornPiece);
@@ -1324,7 +1525,7 @@ export default function TryOnStudio({
           pieceVisual,
           isFocused,
           x: anchor.x + (offset?.x || 0),
-          y: Math.min(94, anchor.y + neckTierOffsetY + (offset?.y || 0)),
+          y: anchor.y + neckTierOffsetY + (offset?.y || 0),
           scale: anchor.scale * neckTierScaleMult * adj.scaleMultiplier,
           rotation: anchor.rotation + adj.rotation,
           rotateX: anchor.rotateX || 0,
@@ -1337,6 +1538,7 @@ export default function TryOnStudio({
           ambientLight: anchor.ambientLight ?? null,
           drapeNecklace: zone === 'necklace',
           fitNosePin: zone === 'nosepin',
+          fitWaist: zone === 'waist',
           noseSide:
             anchor.noseSide ||
             (selectedNoseSide === 'left' ? 'left' : 'right'),
@@ -1356,32 +1558,8 @@ export default function TryOnStudio({
       });
     }
 
-    if (activeMode !== 'preview' && autoTrack && isFaceZone(zone)) {
-      if (activeMode === 'upload' || activeMode === 'snapshot') {
-        return [
-          {
-            key: `${wornPiece.id}-manual`,
-            piece: wornPiece,
-            pieceVisual,
-            isFocused,
-            x: adj.overlayPos.x,
-            y: Math.min(94, adj.overlayPos.y + neckTierOffsetY),
-            scale: adj.overlayPos.scale * neckTierScaleMult * adj.scaleMultiplier,
-            rotation: adj.rotation,
-            rotateX: 0,
-            rotateY: 0,
-            opacity: 1,
-            singleEarring: zone === 'earrings',
-            foldMaangTikka: zone === 'maang-tikka',
-            drapeNecklace: zone === 'necklace',
-            fitNosePin: zone === 'nosepin',
-            noseSide: selectedNoseSide === 'left' ? 'left' : 'right',
-            earSide: zone === 'earrings' ? 'left' : null,
-            chainFlexPct: 104,
-            chainLengthPx: null,
-          },
-        ];
-      }
+    // Nothing is shown where the body part wasn't found, unless the user places it by hand
+    if (activeMode !== 'preview' && autoTrack && !trackingFailed && isTrackableZone(zone)) {
       return [];
     }
 
@@ -1542,7 +1720,7 @@ export default function TryOnStudio({
             {displayImage ? (
               <img
                 ref={imageRef}
-                src={displayImage}
+                src={shownPhoto}
                 alt="Uploaded portrait for jewellery try-on"
                 className="w-full h-full object-contain"
               />
@@ -1594,6 +1772,7 @@ export default function TryOnStudio({
             )}
 
             {/* 3D Ring & Bracelet WebGL Renderers (with finger/wrist occlusion & lighting) AND 2D Tracked Overlay(s) */}
+            <div data-try-on-layer className="contents">
             {wornRingPiece && (() => {
               const ringAdj = getPieceAdj(wornRingPiece);
               const ringVisual = getEffectivePiece(wornRingPiece);
@@ -1671,6 +1850,33 @@ export default function TryOnStudio({
               );
             })()}
 
+            {wornAnkletPiece && (() => {
+              const aAdj = getPieceAdj(wornAnkletPiece);
+              const poses = autoTrack && ankletPoses.length ? ankletPoses : [null];
+              return poses.map((pose) => (
+                <RingTryOnCanvas
+                  key={pose?.side || 'manual'}
+                  variant="bracelet"
+                  piece={getEffectivePiece(wornAnkletPiece)}
+                  ringPose={pose}
+                  rendererVersion="natural-3d-v2"
+                  hideWhenUntracked={autoTrack && !trackingFailed && activeMode !== 'preview'}
+                  manualOffset={aAdj.manualOffset}
+                  scaleMultiplier={aAdj.scaleMultiplier}
+                  rotationOffset={aAdj.rotation}
+                  fallbackPos={aAdj.overlayPos}
+                  interactive={!wornRingPiece && !wornBraceletPiece}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    onSelectPiece?.(wornAnkletPiece);
+                    setDraggingPieceId(wornAnkletPiece.id);
+                    setDraggingAnchorKey(pose?.side || null);
+                    setIsDragging(true);
+                  }}
+                />
+              ));
+            })()}
+
             {(() => {
               const jawContour = activeOverlays.find(
                 (o) => o.drapeNecklace && Array.isArray(o.faceJawContour) && o.faceJawContour.length >= 12
@@ -1715,9 +1921,13 @@ export default function TryOnStudio({
                   ? ov.scale * 0.72
                   : ov.drapeNecklace
                     ? ov.scale * 0.89
-                    : ov.fitNosePin
+                    : ov.fitNosePin || ov.fitWaist
                       ? ov.scale
                       : ov.scale * 0.85;
+              // Necklaces lie under the hair layer, everything else above it
+              const zIndex = ov.drapeNecklace
+                ? ov.isFocused ? 11 : 10
+                : ov.isFocused ? 20 : 13;
               const rx = ov.rotateX || 0;
               const ry = ov.rotateY || 0;
               const yawVal = ov.yawOffset || 0;
@@ -1754,9 +1964,11 @@ export default function TryOnStudio({
                     left: `${ov.x}%`,
                     top: `${ov.y}%`,
                     opacity: ov.opacity ?? 1,
-                    zIndex: ov.isFocused ? 20 : 12,
+                    zIndex,
                     transition: 'opacity 100ms ease',
-                    willChange: 'transform',
+                    // A promoted layer is drawn at its unscaled size and then enlarged, which
+                    // softens the design; a photo doesn't move, so it doesn't need one
+                    willChange: displayImage ? undefined : 'transform',
                     WebkitMaskImage: turnMaskGradient,
                     maskImage: turnMaskGradient,
                     transformOrigin: ov.singleEarring
@@ -1839,7 +2051,7 @@ export default function TryOnStudio({
                     sizeMultiplier={ov.userScale}
                     rotation={ov.userRotation}
                     opacity={ov.opacity ?? 1}
-                    zIndex={ov.isFocused ? 20 : 12}
+                    zIndex={zIndex}
                     shadowOffsetX={ov.ambientLight?.shadowOffsetX}
                     onPointerDown={overlayNode.props.onPointerDown}
                     fallback={overlayNode}
@@ -1853,7 +2065,7 @@ export default function TryOnStudio({
                     key={ov.key}
                     className="pointer-events-none absolute inset-0"
                     style={{
-                      zIndex: ov.isFocused ? 20 : 12,
+                      zIndex,
                       WebkitMask: 'url(#face-neck-occlusion-mask)',
                       mask: 'url(#face-neck-occlusion-mask)',
                     }}
@@ -1864,6 +2076,20 @@ export default function TryOnStudio({
               }
               return overlayNode;
             })}
+
+            {(displayImage || cameraReady) &&
+              activeOverlays.some((ov) => ov.drapeNecklace && ov.isTracked) && (
+              <HairLayer
+                mediaRef={displayImage ? imageRef : videoRef}
+                mediaKey={displayImage ? shownPhoto : 'camera'}
+                live={!displayImage}
+                zIndex={12}
+                pendants={activeOverlays
+                  .filter((ov) => ov.drapeNecklace && ov.isTracked)
+                  .map((ov) => ({ x: ov.x, y: ov.y, size: ov.scale * 4.5 }))}
+              />
+            )}
+            </div>
 
             {!wearer && (
               <div
@@ -1888,6 +2114,10 @@ export default function TryOnStudio({
               </div>
             )}
 
+            {showSubjects && (
+              <SubjectMarkers people={subjects.people} onSelect={handleSelectSubject} />
+            )}
+
             {/* Top Overlay Badges */}
             <div className="absolute top-4 left-4 right-4 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
               <div className="flex flex-wrap items-center gap-2">
@@ -1906,9 +2136,19 @@ export default function TryOnStudio({
                 )}
               </div>
 
-              {(cameraReady || snapshotUrl) && (
+              {(cameraReady || displayImage) && (
                 <div className="pointer-events-auto flex items-center gap-2">
-                  {!snapshotUrl ? (
+                  {displayImage && photoCanZoom && (
+                    <button
+                      type="button"
+                      aria-pressed={closeUp}
+                      onClick={() => setCloseUp((prev) => !prev)}
+                      className="rounded-full px-4 py-1.5 text-xs font-medium bg-[#091933]/90 text-white border border-white/20"
+                    >
+                      {closeUp ? 'Show Full Photo' : 'Show Close-up'}
+                    </button>
+                  )}
+                  {!displayImage ? (
                     <button
                       type="button"
                       onClick={handleCaptureFrame}
@@ -1925,19 +2165,31 @@ export default function TryOnStudio({
                       >
                         <span className="relative z-10">Save Photo</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setSnapshotUrl(null)}
-                        className="rounded-full px-4 py-1.5 text-xs font-medium bg-[#091933]/90 text-white border border-white/20"
-                      >
-                        Retake
-                      </button>
+                      {!uploadedImage && (
+                        <button
+                          type="button"
+                          onClick={() => setSnapshotUrl(null)}
+                          className="rounded-full px-4 py-1.5 text-xs font-medium bg-[#091933]/90 text-white border border-white/20"
+                        >
+                          Retake
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
               )}
             </div>
           </div>
+
+          {showSubjects && (
+            <SubjectPicker
+              people={subjects.people}
+              manual={subjects.manual}
+              paused={subjects.paused}
+              onSelect={handleSelectSubject}
+              onAuto={handleAutoSubject}
+            />
+          )}
 
           {/* Product Gallery Strip (when backend product has multiple images) */}
           {selectedPiece?.images?.length > 1 && (

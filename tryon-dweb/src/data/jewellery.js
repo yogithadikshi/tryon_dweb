@@ -104,6 +104,9 @@ export function getTryOnZoneForCategory(category = '') {
   if (/nose|\bnath|mookuthi/.test(c)) return 'nosepin';
   if (/\bear|stud|jhumk|jimik/.test(c)) return 'earrings';
   if (/maang|tikka|\btika/.test(c)) return 'maang-tikka';
+  // Waist and ankle pieces are often named "... chain", so they are checked before necklaces
+  if (/anklet|payal|kolusu|golusu/.test(c)) return 'anklet';
+  if (/ot+iyan|od+iyan|vad+anam|waist|kamarband|\bhip\b|\bbelt/.test(c)) return 'waist';
   if (/bracelet|bangle|\bkadas?\b|kangan|\bcuff/.test(c)) return 'bracelet';
   if (/necklace|chain|haa?ram|dollar|choker|pendant|locket|mangalsutra|\bmala\b/.test(c)) {
     return 'necklace';

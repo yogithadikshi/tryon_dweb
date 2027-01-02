@@ -1,3 +1,4 @@
+import { getMediaTransform } from './mediaTransform';
 import { buildHeadFrame, smoothHeadFrame } from './headSurfaceService';
 import { buildEarFrame, refineEarFrame, smoothEarFrame } from './earringPlacementService';
 
@@ -8,6 +9,10 @@ const FACE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const HAND_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const FACE_FINDER_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
+const HAIR_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/image_segmenter/hair_segmenter/float32/latest/hair_segmenter.tflite';
 const POSE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
@@ -24,10 +29,13 @@ let filesetPromise = null;
 let faceLandmarkerPromise = null;
 let handLandmarkerPromise = null;
 let poseLandmarkerPromise = null;
+let hairSegmenterPromise = null;
 let currentFaceMode = null;
 let currentHandMode = null;
 let currentPoseMode = null;
+let faceFinderPromise = null;
 let currentSubjects = 2;
+let currentHands = 1;
 let sampleCanvas = null;
 let sampleCtx = null;
 let earSampleCanvas = null;
@@ -84,18 +92,63 @@ export async function getFaceLandmarker(runningMode = 'VIDEO') {
 }
 
 /**
- * Sets how many people the face/body models look for. While fewer people than this are in view
- * the models re-run full detection on every frame, which doubles the cost, so live tracking
- * drops to 1 once it is clear that only one person is present.
+ * Sets how many people and hands the models look for. While fewer than this are in view the
+ * models re-run full detection on every frame, which doubles the cost, so live tracking lowers
+ * the numbers to what is really there.
  */
-export async function setTrackedSubjects(count) {
-  if (currentSubjects === count) return;
+export async function setTrackedSubjects(count, hands = currentHands) {
+  if (currentSubjects === count && currentHands === hands) return;
+  const peopleChanged = currentSubjects !== count;
+  const handsChanged = currentHands !== hands;
   currentSubjects = count;
-  const [face, pose] = await Promise.all([
+  currentHands = hands;
+  const [face, pose, hand] = await Promise.all([
     faceLandmarkerPromise?.catch(() => null),
     poseLandmarkerPromise?.catch(() => null),
+    handLandmarkerPromise?.catch(() => null),
   ]);
-  await Promise.all([face?.setOptions({ numFaces: count }), pose?.setOptions({ numPoses: count })]);
+  await Promise.all([
+    peopleChanged && face?.setOptions({ numFaces: count }),
+    peopleChanged && pose?.setOptions({ numPoses: count }),
+    handsChanged && hand?.setOptions({ numHands: hands }),
+  ]);
+}
+
+/**
+ * Small, fast model that only finds where faces are: also people too far away for the landmark
+ * models. Resolves to a function (media, width, height) => [{ x, y, size }] in media pixels, or to
+ * null when unavailable. Each call searches one half of the frame, in turn.
+ */
+export async function getFaceFinder() {
+  if (!faceFinderPromise) {
+    faceFinderPromise = (async () => {
+      const { FaceDetector } = await getVisionModule();
+      const detector = await FaceDetector.createFromOptions(await getFilesetResolver(), {
+        baseOptions: { modelAssetPath: FACE_FINDER_MODEL_URL },
+        runningMode: 'IMAGE',
+        minDetectionConfidence: 0.55,
+      });
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      let rightHalf = false;
+      return (media, width, height) => {
+        // The model works on a very small picture, so it gets half the frame at a time
+        const part = width * 0.56;
+        canvas.width = 448;
+        canvas.height = Math.round((448 * height) / part);
+        const scale = part / canvas.width;
+        const left = rightHalf ? width - part : 0;
+        rightHalf = !rightHalf;
+        ctx.drawImage(media, left, 0, part, height, 0, 0, canvas.width, canvas.height);
+        return (detector.detect(canvas)?.detections || []).map(({ boundingBox: b }) => ({
+          x: left + (b.originX + b.width / 2) * scale,
+          y: (b.originY + b.height / 2) * scale,
+          size: b.width * scale,
+        }));
+      };
+    })().catch(() => null);
+  }
+  return faceFinderPromise;
 }
 
 /**
@@ -135,7 +188,7 @@ export async function getHandLandmarker(runningMode = 'VIDEO') {
         delegate: 'GPU',
       },
       runningMode,
-      numHands: 1,
+      numHands: currentHands,
       minHandDetectionConfidence: 0.45,
       minHandPresenceConfidence: 0.45,
       minTrackingConfidence: 0.45,
@@ -145,7 +198,7 @@ export async function getHandLandmarker(runningMode = 'VIDEO') {
           modelAssetPath: HAND_MODEL_URL,
         },
         runningMode,
-        numHands: 1,
+        numHands: currentHands,
       })
     );
   }
@@ -192,6 +245,25 @@ export async function getPoseLandmarker(runningMode = 'VIDEO') {
   return instance;
 }
 
+/** Finds hair, so necklaces and covered ears can go behind it. Resolves to null when unavailable. */
+export async function getHairSegmenter() {
+  if (!hairSegmenterPromise) {
+    hairSegmenterPromise = (async () => {
+      const { ImageSegmenter } = await getVisionModule();
+      const vision = await getFilesetResolver();
+      const create = (delegate) =>
+        ImageSegmenter.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: HAIR_MODEL_URL, ...(delegate ? { delegate } : {}) },
+          runningMode: 'IMAGE',
+          outputConfidenceMasks: true,
+          outputCategoryMask: false,
+        });
+      return create('GPU').catch(() => create(null));
+    })().catch(() => null);
+  }
+  return hairSegmenterPromise;
+}
+
 export function isHandZone(zone) {
   return zone === 'ring' || zone === 'bracelet';
 }
@@ -205,8 +277,13 @@ export function isFaceZone(zone) {
   );
 }
 
+/** Zones placed from the body model. */
+export function isBodyZone(zone) {
+  return zone === 'waist' || zone === 'anklet';
+}
+
 /**
- * Maps MediaPipe normalized coordinates (0..1) through CSS object-cover framing
+ * Maps MediaPipe normalized coordinates (0..1) through the stage framing
  * into container pixel and percentage coordinates.
  */
 function mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored, objectFit = 'cover') {
@@ -223,14 +300,9 @@ function mapPointToBox(pt, mediaW, mediaH, boxW, boxH, mirrored, objectFit = 'co
     };
   }
 
-  const scale =
-    objectFit === 'contain'
-      ? Math.min(boxW / mediaW, boxH / mediaH)
-      : Math.max(boxW / mediaW, boxH / mediaH);
-  const renderedW = mediaW * scale;
-  const renderedH = mediaH * scale;
-  const offsetX = (boxW - renderedW) / 2;
-  const offsetY = (boxH - renderedH) / 2;
+  const { renderedW, renderedH, offsetX, offsetY } = getMediaTransform(
+    mediaW, mediaH, boxW, boxH, objectFit
+  );
 
   const px = normX * renderedW + offsetX;
   const py = normY * renderedH + offsetY;
@@ -309,14 +381,9 @@ export function sampleFingerWidthAndLight(
     const imgData = sampleCtx.getImageData(0, 0, targetW, targetH).data;
 
     // Inverse object-cover/object-contain transform: container px -> sampleCanvas px
-    const coverScale =
-      objectFit === 'contain'
-        ? Math.min(boxW / srcW, boxH / srcH)
-        : Math.max(boxW / srcW, boxH / srcH);
-    const renderedW = srcW * coverScale;
-    const renderedH = srcH * coverScale;
-    const offsetX = (boxW - renderedW) / 2;
-    const offsetY = (boxH - renderedH) / 2;
+    const { renderedW, renderedH, offsetX, offsetY } = getMediaTransform(
+      srcW, srcH, boxW, boxH, objectFit
+    );
 
     const isBoxPxInBounds = (cx, cy) => {
       const normX = (cx - offsetX) / renderedW;
@@ -593,6 +660,15 @@ export function sampleFingerWidthAndLight(
 const REF_STAGE_W = 845;
 
 /**
+ * Position in percent of the stage. Jewellery stays on the body even where the body leaves the
+ * frame; holding it inside the stage would push it off the body, differently for each stage shape.
+ */
+const stagePct = (value) => clamp(value, -100, 200);
+
+/** Width at which the waist belt picture is laid out before scaling. */
+export const WAIST_ART_WIDTH_PX = 208;
+
+/**
  * Samples pixel brightness/color upward along the forehead midline from glabella (9)
  * past canonical landmark 10 to detect the customer's actual hairline and hair/crown reach
  * so Maang Tikka pendants stay off the eyebrows and chains flex onto the head for any face shape.
@@ -644,14 +720,9 @@ export function sampleForeheadHairline(
     sampleCtx.drawImage(mediaEl, 0, 0, targetW, targetH);
     const imgData = sampleCtx.getImageData(0, 0, targetW, targetH).data;
 
-    const coverScale =
-      objectFit === 'contain'
-        ? Math.min(boxW / srcW, boxH / srcH)
-        : Math.max(boxW / srcW, boxH / srcH);
-    const renderedW = srcW * coverScale;
-    const renderedH = srcH * coverScale;
-    const offsetX = (boxW - renderedW) / 2;
-    const offsetY = (boxH - renderedH) / 2;
+    const { renderedW, renderedH, offsetX, offsetY } = getMediaTransform(
+      srcW, srcH, boxW, boxH, objectFit
+    );
 
     const readAtBoxPx = (bx, by) => {
       const normX = (bx - offsetX) / renderedW;
@@ -1321,9 +1392,9 @@ export function computeNecklaceBodyAnchor(
     anchors: [
       {
         key: 'necklace',
-        x: clamp((anchorPx / safeBoxW) * 100, 6, 94),
-        y: clamp((anchorPy / safeBoxH) * 100, 10, 92),
-        scale: clamp(neckRefUnit / 20.0, 0.3, 2.25),
+        x: stagePct((anchorPx / safeBoxW) * 100),
+        y: stagePct((anchorPy / safeBoxH) * 100),
+        scale: clamp(neckRefUnit / 20.0, 0.05, 4),
         neckWidthPct: clamp((neckWidthPx / safeBoxW) * 100, 10, 64),
         rotation: bodyRoll,
         rotateX: 6,
@@ -1372,8 +1443,8 @@ export function computePoseWristAnchor(
     anchors: [
       {
         key: 'bracelet',
-        x: clamp(wrist.x, 6, 94),
-        y: clamp(wrist.y, 6, 94),
+        x: stagePct(wrist.x),
+        y: stagePct(wrist.y),
         scale: clamp(forearmRefUnit / 18, 0.28, 1.65),
         rotation: angle,
       },
@@ -1547,14 +1618,9 @@ export function computeFaceAnchors(
         }
         if (!earSampleCtx) return fallback;
 
-        const scale =
-          objectFit === 'contain'
-            ? Math.min(safeBoxW / mediaW, safeBoxH / mediaH)
-            : Math.max(safeBoxW / mediaW, safeBoxH / mediaH);
-        const renderedW = mediaW * scale;
-        const renderedH = mediaH * scale;
-        const offsetX = (safeBoxW - renderedW) / 2;
-        const offsetY = (safeBoxH - renderedH) / 2;
+        const { scale, renderedW, renderedH, offsetX, offsetY } = getMediaTransform(
+          mediaW, mediaH, safeBoxW, safeBoxH, objectFit
+        );
 
         const boxToSrc = (bx, by) => {
           const normX = (bx - offsetX) / renderedW;
@@ -1786,12 +1852,8 @@ export function computeFaceAnchors(
 
     const leftAnchor = {
       key: 'ear-left',
-      x: clamp(toPctX(leftLobeBasePx + leftOutDirX * leftProjPx), 2, 98),
-      y: clamp(
-        toPctY(leftLobeBasePy + leftOutDirY * leftProjPx - (leftLiftPx || 0)),
-        6,
-        94
-      ),
+      x: stagePct(toPctX(leftLobeBasePx + leftOutDirX * leftProjPx)),
+      y: stagePct(toPctY(leftLobeBasePy + leftOutDirY * leftProjPx - (leftLiftPx || 0))),
       lobeLift: leftLiftPx === null ? null : toPctY(leftLiftPx),
       scale: earScale * (leftFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.35,
@@ -1801,12 +1863,8 @@ export function computeFaceAnchors(
     };
     const rightAnchor = {
       key: 'ear-right',
-      x: clamp(toPctX(rightLobeBasePx + rightOutDirX * rightProjPx), 2, 98),
-      y: clamp(
-        toPctY(rightLobeBasePy + rightOutDirY * rightProjPx - (rightLiftPx || 0)),
-        6,
-        94
-      ),
+      x: stagePct(toPctX(rightLobeBasePx + rightOutDirX * rightProjPx)),
+      y: stagePct(toPctY(rightLobeBasePy + rightOutDirY * rightProjPx - (rightLiftPx || 0))),
       lobeLift: rightLiftPx === null ? null : toPctY(rightLiftPx),
       scale: earScale * (rightFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.35,
@@ -1976,9 +2034,9 @@ export function computeFaceAnchors(
       anchors: [
         {
           key: 'nosepin',
-          x: clamp(toPctX(anchorPx), 6, 94),
-          y: clamp(toPctY(anchorPy), 6, 94),
-          scale: clamp(faceScaleUnit / 50, 0.20, 1.35),
+          x: stagePct(toPctX(anchorPx)),
+          y: stagePct(toPctY(anchorPy)),
+          scale: clamp(faceScaleUnit / 50, 0.03, 3),
           noseSide: resolvedSide,
           rotation: roll * 0.55,
           rotateX: clamp(pitchDeg * 0.4, -8, 8),
@@ -2002,7 +2060,7 @@ export function computeFaceAnchors(
 
     let tikkaPx = forehead.px;
     let tikkaPy = forehead.py;
-    let tikkaScale = clamp(faceScaleUnit / 34, 0.22, 1.50);
+    let tikkaScale = clamp(faceScaleUnit / 34, 0.04, 3);
     let chainFlexPct = 104;
     let head = null;
     let tikkaAmbient = metrics?.ambientLight || null;
@@ -2051,8 +2109,8 @@ export function computeFaceAnchors(
       tikkaScale = clamp(
         (foreheadWidthUnit / 32) *
           clamp(Math.pow(foreheadHeightPx / (foreheadWidthPx * 0.33), 0.3), 0.8, 1.1),
-        0.22,
-        1.45
+        0.04,
+        3
       );
       const { unitPx, ...frame } = fitted.frame;
       head = { ...frame, unitPct: toPctX(unitPx) };
@@ -2083,8 +2141,8 @@ export function computeFaceAnchors(
       anchors: [
         {
           key: 'maang-tikka',
-          x: clamp(toPctX(tikkaPx), 6, 94),
-          y: clamp(toPctY(tikkaPy), 4, 92),
+          x: stagePct(toPctX(tikkaPx)),
+          y: stagePct(toPctY(tikkaPy)),
           scale: tikkaScale,
           chainFlexPct,
           chainLengthPx,
@@ -2125,9 +2183,9 @@ export function computeFaceAnchors(
     anchors: [
       {
         key: 'necklace',
-        x: clamp(toPctX(neckCenterPx), 6, 94),
-        y: clamp(toPctY(chin.py + faceHeightPx * neckDrop), 8, 92),
-        scale: clamp((faceScaleUnit / 19.0) * longWidthMult, 0.3, 2.45),
+        x: stagePct(toPctX(neckCenterPx)),
+        y: stagePct(toPctY(chin.py + faceHeightPx * neckDrop)),
+        scale: clamp((faceScaleUnit / 19.0) * longWidthMult, 0.05, 4),
         neckWidthPct: clamp(
           toPctX(
             neutralWidthPx *
@@ -2311,8 +2369,8 @@ export function computeRing3DPose(
     fingerId: finger.id,
     fingerLabel: finger.label,
     trackedLabel: `${finger.label} Finger 3D Fit Active`,
-    xPct: clamp((centerPx / Math.max(1, boxW)) * 100, 4, 96),
-    yPct: clamp((centerPy / Math.max(1, boxH)) * 100, 4, 96),
+    xPct: stagePct((centerPx / Math.max(1, boxW)) * 100),
+    yPct: stagePct((centerPy / Math.max(1, boxH)) * 100),
     centerTx,
     centerTy,
     // Keep anchor at z=0 so PerspectiveCamera maps (centerTx, centerTy) directly to (centerPx, centerPy)
@@ -2691,8 +2749,8 @@ export function computeBracelet3DPose(
   return {
     zone: 'bracelet',
     trackedLabel: `Wrist 3D · ${sideLabel} (${Math.round(wristWidthPx)}px)`,
-    xPct: clamp((centerPx / Math.max(1, boxW)) * 100, 4, 96),
-    yPct: clamp((centerPy / Math.max(1, boxH)) * 100, 4, 96),
+    xPct: stagePct((centerPx / Math.max(1, boxW)) * 100),
+    yPct: stagePct((centerPy / Math.max(1, boxH)) * 100),
     centerTx,
     centerTy,
     centerTz: 0,
@@ -2720,10 +2778,11 @@ export function computeBracelet3DPose(
  */
 export function computePoseBracelet3DPose(
   poseLandmarks,
-  { mediaEl = null, mediaW = 1280, mediaH = 720, boxW = 1280, boxH = 720, mirrored = false, objectFit = 'cover' } = {}
+  { mediaEl = null, mediaW = 1280, mediaH = 720, boxW = 1280, boxH = 720, mirrored = false, objectFit = 'cover', limbs = null } = {}
 ) {
   if (!poseLandmarks || poseLandmarks.length < 17) return null;
-  const pairs = [
+  // `limbs` lets the same fit be used for ankles (knee -> ankle)
+  const pairs = limbs || [
     { elbow: poseLandmarks[13], wrist: poseLandmarks[15] },
     { elbow: poseLandmarks[14], wrist: poseLandmarks[16] },
   ];
@@ -2792,8 +2851,8 @@ export function computePoseBracelet3DPose(
   return {
     zone: 'bracelet',
     trackedLabel: `Body Wrist 3D (${Math.round(wristWidthPx)}px)`,
-    xPct: clamp((centerPx / Math.max(1, boxW)) * 100, 4, 96),
-    yPct: clamp((centerPy / Math.max(1, boxH)) * 100, 4, 96),
+    xPct: stagePct((centerPx / Math.max(1, boxW)) * 100),
+    yPct: stagePct((centerPy / Math.max(1, boxH)) * 100),
     centerTx: centerPx - boxW / 2,
     centerTy: -(centerPy - boxH / 2),
     centerTz: 0,
@@ -2811,6 +2870,61 @@ export function computePoseBracelet3DPose(
     angleDeg: (Math.atan2(dir2DY, dir2DX) * 180) / Math.PI + 90,
     handedness: 'Body',
     ambient,
+  };
+}
+
+/** One anklet pose per visible ankle, worn just above the ankle bone. */
+export function computeAnklet3DPoses(poseLandmarks, options = {}) {
+  if (!poseLandmarks || poseLandmarks.length < 29) return [];
+  return [
+    { side: 'left', elbow: poseLandmarks[25], wrist: poseLandmarks[27] },
+    { side: 'right', elbow: poseLandmarks[26], wrist: poseLandmarks[28] },
+  ].flatMap((limb) => {
+    const pose = isPoseLandmarkVisible(limb.elbow)
+      ? computePoseBracelet3DPose(poseLandmarks, { ...options, limbs: [limb] })
+      : null;
+    return pose
+      ? [{ ...pose, zone: 'anklet', side: limb.side, limbLabel: 'Ankle', trackedLabel: `Ankle 3D (${pose.wristWidthPx}px)` }]
+      : [];
+  });
+}
+
+/** Waist belt (ottiyanam): level, width and tilt from the shoulders and hips. */
+export function computeWaistAnchor(
+  poseLandmarks,
+  { mediaW, mediaH, boxW, boxH, mirrored = false, objectFit = 'cover' } = {}
+) {
+  if (!poseLandmarks || poseLandmarks.length < 25) return null;
+  const points = [11, 12, 23, 24].map((i) => poseLandmarks[i]);
+  if (!points.every(isPoseLandmarkVisible)) return null;
+  const [s1, s2, h1, h2] = points.map((p) =>
+    mapPointToBox(p, mediaW, mediaH, boxW, boxH, mirrored, objectFit)
+  );
+  const mid = (a, b) => ({ px: (a.px + b.px) / 2, py: (a.py + b.py) / 2 });
+  const shoulders = mid(s1, s2);
+  const hips = mid(h1, h2);
+  const torsoPx = Math.hypot(hips.px - shoulders.px, hips.py - shoulders.py);
+  if (torsoPx < 12) return null;
+  const shoulderPx = Math.hypot(s1.px - s2.px, s1.py - s2.py);
+  const hipPx = Math.hypot(h1.px - h2.px, h1.py - h2.py);
+  // The model marks joints, which lie inside the body; the outline is wider
+  const waistPx = Math.max(shoulderPx * 0.8, hipPx * 1.42, torsoPx * 0.3);
+  const [l, r] = h1.px <= h2.px ? [h1, h2] : [h2, h1];
+  const level = 0.74;
+  return {
+    trackedLabel: 'Waist Landmark Active',
+    anchors: [
+      {
+        key: 'waist',
+        x: ((shoulders.px + (hips.px - shoulders.px) * level) / boxW) * 100,
+        y: ((shoulders.py + (hips.py - shoulders.py) * level) / boxH) * 100,
+        scale: waistPx / WAIST_ART_WIDTH_PX,
+        rotation: clamp((Math.atan2(r.py - l.py, r.px - l.px) * 180) / Math.PI, -35, 35),
+        rotateX: 0,
+        rotateY: 0,
+        opacity: 1,
+      },
+    ],
   };
 }
 
@@ -2940,7 +3054,9 @@ export function smoothBraceletPose(prev, next, dtMs = REF_FRAME_MS) {
 
   return {
     ...next,
-    trackedLabel: `Wrist 3D · ${sideLabel} (${wristWidthPx}px)`,
+    trackedLabel: next.limbLabel
+      ? `${next.limbLabel} 3D (${wristWidthPx}px)`
+      : `Wrist 3D · ${sideLabel} (${wristWidthPx}px)`,
     xPct: lerp(prev.xPct, next.xPct),
     yPct: lerp(prev.yPct, next.yPct),
     centerTx: lerp(prev.centerTx, target.centerTx),
@@ -3045,8 +3161,8 @@ export function computeHandAnchors(
       anchors: [
         {
           key: 'ring',
-          x: clamp(ringMcp.x * 0.56 + ringPip.x * 0.44, 6, 94),
-          y: clamp(ringMcp.y * 0.56 + ringPip.y * 0.44, 6, 94),
+          x: stagePct(ringMcp.x * 0.56 + ringPip.x * 0.44),
+          y: stagePct(ringMcp.y * 0.56 + ringPip.y * 0.44),
           scale: clamp(knuckleUnit / 4.2, 0.25, 1.35),
           rotation: angle,
         },
@@ -3064,8 +3180,8 @@ export function computeHandAnchors(
     anchors: [
       {
         key: 'bracelet',
-        x: clamp(((wrist.px - wxPx * 0.14) / safeBoxW) * 100, 6, 94),
-        y: clamp(((wrist.py - wyPx * 0.14) / safeBoxH) * 100, 6, 94),
+        x: stagePct(((wrist.px - wxPx * 0.14) / safeBoxW) * 100),
+        y: stagePct(((wrist.py - wyPx * 0.14) / safeBoxH) * 100),
         scale: clamp(palmUnit / 10, 0.28, 1.65),
         rotation: angle,
       },

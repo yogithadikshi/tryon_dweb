@@ -1000,7 +1000,8 @@ export function drapeNecklaceImage(imageUrl, { isChain = false } = {}) {
       }
 
       try {
-        const maxDim = 540;
+        // Large enough to stay sharp when a necklace fills the stage on a high-density screen
+        const maxDim = 960;
         const rawW = img.naturalWidth || img.width;
         const rawH = img.naturalHeight || img.height;
         if (!rawW || !rawH) return null;
