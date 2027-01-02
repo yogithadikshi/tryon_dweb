@@ -137,8 +137,9 @@ function getLobeU(frame) {
  * Rows hidden by hair, or without a clear edge (neck or bare scalp behind the ear), stay null.
  */
 export function measureEarContour(frame, lobe, neutralWidthPx, isSkin) {
+  let shape = { ...frame, rimRatio: null, topRatio: null };
   const at = (v, u) => {
-    const p = locateOnEar({ ...frame, rimRatio: null, topRatio: null }, v, u);
+    const p = locateOnEar(shape, v, u);
     return isSkin(lobe.px + p.x * neutralWidthPx, lobe.py + p.y * neutralWidthPx);
   };
   // Last skin sample before a clear gap. Gaps before `from` are ignored: folds cast shadows there.
@@ -168,14 +169,15 @@ export function measureEarContour(frame, lobe, neutralWidthPx, isSkin) {
     return edge >= 0.65 && edge <= 1.5 ? edge : null;
   });
 
-  const tops = [0.5, 0.6, 0.7]
-    .map((u) => findEdge((v) => at(v, u), 0.72, 1.4, 0.02, 0.1))
-    .filter((e) => e !== null)
-    .sort((a, b) => a - b);
-  const top = tops.length >= 2 ? (tops[Math.floor(tops.length / 2)] - LOBE_V) / (1 - LOBE_V) : null;
+  // Hair usually falls over the front of the ear's top, so the highest visible point counts
+  shape = { ...shape, rimRatio };
+  const tops = [0.5, 0.6, 0.7, 0.8, 0.88]
+    .map((u) => findEdge((v) => at(v, u), 0.66, 1.4, 0.02, 0.1))
+    .filter((e) => e !== null);
+  const top = tops.length >= 2 ? (Math.max(...tops) - LOBE_V) / (1 - LOBE_V) : null;
   return {
     rimRatio: rimRatio.some((r) => r !== null) ? rimRatio : null,
-    topRatio: top !== null && top >= 0.8 && top <= 1.22 ? top : null,
+    topRatio: top !== null && top >= 0.85 && top <= 1.22 ? top : null,
   };
 }
 
