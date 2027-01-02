@@ -3721,6 +3721,38 @@ function unwrapAlongCenterlineRidge(
   if (!allowSingleTurnOpen) {
     if (aspect < 0.65 || aspect > 1.48) return null;
 
+    // Reject tilted 3/4 oval multi-wire bracelets (whose axis-aligned bbox is square while PCA elongation >= 1.48)
+    let pArea = 0;
+    let psx = 0;
+    let psy = 0;
+    let psxx = 0;
+    let psyy = 0;
+    let psxy = 0;
+    for (let y = minY; y <= maxY; y += 2) {
+      const row = y * w * 4;
+      for (let x = minX; x <= maxX; x += 2) {
+        if (srcData[row + x * 4 + 3] > 32) {
+          pArea++;
+          psx += x;
+          psy += y;
+          psxx += x * x;
+          psyy += y * y;
+          psxy += x * y;
+        }
+      }
+    }
+    if (pArea > 24) {
+      const pcx = psx / pArea;
+      const pcy = psy / pArea;
+      const vx = Math.max(0, psxx / pArea - pcx * pcx);
+      const vy = Math.max(0, psyy / pArea - pcy * pcy);
+      const cv = psxy / pArea - pcx * pcy;
+      const tr = vx + vy;
+      const disc = Math.sqrt(Math.max(0, (vx - vy) * (vx - vy) + 4 * cv * cv));
+      const pcaAspect = Math.sqrt(Math.max(0.25, 0.5 * (tr + disc)) / Math.max(0.25, 0.5 * (tr - disc)));
+      if (pcaAspect >= 1.48) return null;
+    }
+
     const multiGapThresh = Math.max(5, Math.floor(halfMax * 0.04));
     let validRays = 0;
     let multiRunRays = 0;
@@ -3984,6 +4016,7 @@ function unwrapAlongCenterlineRidge(
   const endNorm = Math.max(1, Math.hypot(vAx, vAy) * Math.hypot(vBx, vBy));
   const endDot = (vAx * vBx + vAy * vBy) / endNorm;
   if (!allowSingleTurnOpen) {
+    if (totalArcLen / Math.max(1, halfMax) < 5.6) return null;
     if (endDot > 0.15 && totalArcLen / halfMax < 6.4) return null;
   } else if (!allowClosedLoopClasp) {
     if (endDist < maxDim * 0.45 && endDot > 0.15 && totalArcLen / halfMax < 6.4) return null;
@@ -4560,6 +4593,232 @@ export function levelBraceletArcStrip(srcCanvas, { isOpenBack = false } = {}) {
   };
 }
 
+function findBestStripTilePeriod(strip, outW, outH, srcStart, srcEnd) {
+  const srcW = srcEnd - srcStart;
+  const minP = Math.max(18, Math.floor(srcW * 0.14));
+  const maxP = Math.min(srcW - 18, Math.floor(srcW * 0.58));
+  if (maxP <= minP) return { period: 0, score: Infinity };
+
+  let bestP = 0;
+  let bestScore = Infinity;
+  const pad = Math.min(12, Math.floor(srcW * 0.05));
+  for (let p = minP; p <= maxP; p += 2) {
+    let errSum = 0;
+    let count = 0;
+    for (let x = srcStart + pad; x < srcEnd - pad - p; x += 3) {
+      for (let y = 4; y < outH - 4; y += 4) {
+        const i0 = (y * outW + x) * 4;
+        const i1 = (y * outW + x + p) * 4;
+        const a0 = strip[i0 + 3];
+        const a1 = strip[i1 + 3];
+        if (a0 < 40 && a1 < 40) continue;
+        const dr = strip[i0] - strip[i1];
+        const dg = strip[i0 + 1] - strip[i1 + 1];
+        const db = strip[i0 + 2] - strip[i1 + 2];
+        const da = (a0 - a1) * 1.4;
+        errSum += Math.sqrt((dr * dr + dg * dg + db * db + da * da) * 0.25);
+        count++;
+      }
+    }
+    if (count > 24) {
+      const score = errSum / count;
+      if (score < bestScore) {
+        bestScore = score;
+        bestP = p;
+      }
+    }
+  }
+  return { period: bestP, score: bestScore };
+}
+
+function sampleStripRegionStats(strip, outW, outH, ranges) {
+  let rSum = 0;
+  let gSum = 0;
+  let bSum = 0;
+  let fgCount = 0;
+  let coreTot = 0;
+  let coreOpen = 0;
+
+  for (const [x0Raw, x1Raw] of ranges) {
+    const x0 = Math.max(0, Math.floor(x0Raw));
+    const x1 = Math.min(outW, Math.ceil(x1Raw));
+    for (let x = x0; x < x1; x += 2) {
+      let yMin = outH;
+      let yMax = -1;
+      for (let y = 0; y < outH; y++) {
+        const i = (y * outW + x) * 4;
+        const a = strip[i + 3];
+        if (a > 110) {
+          if (y < yMin) yMin = y;
+          if (y > yMax) yMax = y;
+          rSum += strip[i];
+          gSum += strip[i + 1];
+          bSum += strip[i + 2];
+          fgCount++;
+        }
+      }
+      if (yMax > yMin + 8) {
+        const span = yMax - yMin;
+        const cy0 = Math.floor(yMin + span * 0.26);
+        const cy1 = Math.ceil(yMax - span * 0.26);
+        for (let y = cy0; y <= cy1; y += 2) {
+          coreTot++;
+          if (strip[(y * outW + x) * 4 + 3] < 60) coreOpen++;
+        }
+      }
+    }
+  }
+
+  if (fgCount < 20) return null;
+  const r = rSum / fgCount;
+  const g = gSum / fgCount;
+  const b = bSum / fgCount;
+  const sum = Math.max(1, r + g + b);
+  return {
+    r,
+    g,
+    b,
+    rn: r / sum,
+    gn: g / sum,
+    bn: b / sum,
+    luma: 0.299 * r + 0.587 * g + 0.114 * b,
+    sat: Math.max(r, g, b) - Math.min(r, g, b),
+    openFrac: coreTot > 0 ? coreOpen / coreTot : 0,
+  };
+}
+
+/**
+ * When a closed continuous 3/4 oval bracelet photo shows a crisp full-height outer design on the
+ * facing front half while the perspective-tilted back half is severely foreshortened (< 0.72x span)
+ * into a blurry interior wall with no color/clasp/openwork contrast, extends the real facing front
+ * pattern seamlessly around 360° so the palm wrist preserves exact product fidelity.
+ */
+function reconstructForeshortenedBraceletBack(
+  strip,
+  outW,
+  outH,
+  { backMidSpan, frontMidSpan, hasFrontCenterpiece, seamAngleRad }
+) {
+  if (!frontMidSpan || frontMidSpan < 6) return false;
+  if (hasFrontCenterpiece) return false;
+  if (backMidSpan / frontMidSpan >= 0.78) return false;
+
+  // Locate which u-coordinate corresponds to +Y (camera-facing front) and -Y (foreshortened back)
+  const frontU = (((Math.PI * 0.5 - seamAngleRad) / (Math.PI * 2)) % 1 + 1) % 1;
+  if (Math.abs(frontU - 0.5) > 0.14) return false;
+
+  const frontStart = Math.round(outW * 0.42);
+  const frontEnd = Math.round(outW * 0.61);
+  const centerStart = Math.round(outW * 0.45);
+  const centerEnd = Math.round(outW * 0.56);
+  if (frontEnd - frontStart < 48) return false;
+
+  const frontStats = sampleStripRegionStats(strip, outW, outH, [[frontStart, frontEnd]]);
+  const backStats = sampleStripRegionStats(strip, outW, outH, [
+    [0, Math.round(outW * 0.14)],
+    [Math.round(outW * 0.86), outW],
+  ]);
+  if (!frontStats || !backStats) return false;
+
+  // Preserve genuinely two-tone (e.g. pavé front + plain gold back shank) or openwork-front vs solid-back cuffs
+  const chromaDist =
+    Math.abs(frontStats.rn - backStats.rn) +
+    Math.abs(frontStats.gn - backStats.gn) +
+    Math.abs(frontStats.bn - backStats.bn);
+  if (chromaDist > 0.15) return false;
+  if (Math.abs(frontStats.sat - backStats.sat) > 48) return false;
+  if (Math.abs(frontStats.openFrac - backStats.openFrac) > 0.10) return false;
+
+  // Protect front-clasp / box-lock bracelets whose center differs visibly in brightness/color from flanks
+  const cStats = sampleStripRegionStats(strip, outW, outH, [[centerStart, centerEnd]]);
+  const fFlankStats = sampleStripRegionStats(strip, outW, outH, [
+    [frontStart, centerStart - 4],
+    [centerEnd + 4, frontEnd],
+  ]);
+  if (cStats && fFlankStats) {
+    if (Math.abs(cStats.luma - fFlankStats.luma) > 28) return false;
+    if (Math.abs(cStats.sat - fFlankStats.sat) > 28) return false;
+  }
+
+  // Reconstruct corners and foreshortened back seamlessly from the distortion-free front core
+  const srcCopy = new Uint8ClampedArray(strip);
+  const { period, score } = findBestStripTilePeriod(srcCopy, outW, outH, frontStart, frontEnd);
+  const usePeriodic = period >= 16 && score < 38;
+  const srcW = frontEnd - frontStart;
+  const maxPing = Math.max(1, srcW - 1);
+
+  const samplePingPong = (offsetFromEdge, fromEnd) => {
+    const cycle = 2 * maxPing;
+    const mod = ((offsetFromEdge % cycle) + cycle) % cycle;
+    const step = mod <= maxPing ? mod : cycle - mod;
+    return fromEnd ? frontEnd - 1 - step : frontStart + step;
+  };
+
+  const fadeW = usePeriodic ? Math.min(12, Math.floor(period * 0.16)) : 0;
+
+  const samplePeriodicCol = (dist, isRight) => {
+    const k = ((dist % period) + period) % period;
+    if (isRight) {
+      const xA = frontEnd - period + k;
+      const xWrap = xA - period;
+      if (fadeW > 0 && k >= period - fadeW && xWrap >= frontStart) {
+        const w = 0.5 - 0.5 * Math.cos(((k - (period - fadeW)) / fadeW) * Math.PI);
+        return { x0: xA, x1: xWrap, w1: w };
+      }
+      return { x0: xA, x1: xA, w1: 0 };
+    }
+    const xA = frontStart + period - 1 - k;
+    const xWrap = xA + period;
+    if (fadeW > 0 && k >= period - fadeW && xWrap < frontEnd) {
+      const w = 0.5 - 0.5 * Math.cos(((k - (period - fadeW)) / fadeW) * Math.PI);
+      return { x0: xA, x1: xWrap, w1: w };
+    }
+    return { x0: xA, x1: xA, w1: 0 };
+  };
+
+  for (let x = 0; x < outW; x++) {
+    if (x >= frontStart && x < frontEnd) continue;
+    const distRight = x >= frontEnd ? x - frontEnd : outW - frontEnd + x;
+    const distLeft = x < frontStart ? frontStart - 1 - x : frontStart - 1 + (outW - x);
+
+    const pPingR = !usePeriodic ? samplePingPong(distRight, true) : 0;
+    const pPingL = !usePeriodic ? samplePingPong(distLeft, false) : 0;
+    const rSamp = usePeriodic
+      ? samplePeriodicCol(distRight, true)
+      : { x0: pPingR, x1: pPingR, w1: 0 };
+    const lSamp = usePeriodic
+      ? samplePeriodicCol(distLeft, false)
+      : { x0: pPingL, x1: pPingL, w1: 0 };
+
+    // Cross-fade smoothly at the back midpoint (u = 0 / 1) across 72px so no seam occurs anywhere
+    const totalBack = outW - srcW;
+    const seamPos = distRight / Math.max(1, totalBack);
+    const blendSpan = Math.min(0.18, 48 / Math.max(1, totalBack));
+    const t = Math.min(1, Math.max(0, (seamPos - (0.5 - blendSpan)) / Math.max(0.001, blendSpan * 2)));
+    const wRight = 0.5 + 0.5 * Math.cos(t * Math.PI);
+    const wLeft = 1 - wRight;
+
+    for (let y = 0; y < outH; y++) {
+      const dst = (y * outW + x) * 4;
+      const ir0 = (y * outW + rSamp.x0) * 4;
+      const ir1 = (y * outW + rSamp.x1) * 4;
+      const il0 = (y * outW + lSamp.x0) * 4;
+      const il1 = (y * outW + lSamp.x1) * 4;
+      const rw0 = 1 - rSamp.w1;
+      const rw1 = rSamp.w1;
+      const lw0 = 1 - lSamp.w1;
+      const lw1 = lSamp.w1;
+      for (let c = 0; c < 4; c++) {
+        const vr = srcCopy[ir0 + c] * rw0 + srcCopy[ir1 + c] * rw1;
+        const vl = srcCopy[il0 + c] * lw0 + srcCopy[il1 + c] * lw1;
+        strip[dst + c] = Math.round(vr * wRight + vl * wLeft);
+      }
+    }
+  }
+
+  return true;
+}
+
 /**
  * Unwraps 3/4 perspective oval/elliptical bracelets (open-top cuffs like GGB001/GBR001 and
  * closed 3/4 link/Cuban loops like GDB001) into a seamless 360° polar strip (`polar360`)
@@ -4780,12 +5039,15 @@ export function unwrapEllipticalBraceletData(
   const aspect = bw / Math.max(1, bh);
   if (aspect < 1.15 || aspect > (allowWideAspect ? 3.3 : 2.95)) return null;
 
-  const cx = (minX + maxX) * 0.5;
-  const cy = (minY + maxY) * 0.5;
+  let cx = (minX + maxX) * 0.5;
+  let cy = (minY + maxY) * 0.5;
   const rx = bw * 0.5;
   const ry = bh * 0.5;
+  let rayCy = cy;
+  let openWireLoop = false;
 
-  // Reject center-crown female cuffs (infinity heart, triple leaves, floral cluster filling inside loop)
+  // Reject center-crown female cuffs (infinity heart, triple leaves, floral cluster filling inside loop),
+  // while detecting offset hollow oval cavities in wide multi-strand 3/4 bracelets (e.g. 5-wire front + clasp back).
   let cFg = 0;
   let cTot = 0;
   for (let y = Math.floor(cy - ry * 0.18); y <= Math.ceil(cy + ry * 0.18); y++) {
@@ -4796,7 +5058,67 @@ export function unwrapEllipticalBraceletData(
       if (workData[row + x * 4 + 3] > 40) cFg++;
     }
   }
-  if (cFg / Math.max(1, cTot) > 0.16) return null;
+  if (cFg / Math.max(1, cTot) > 0.16) {
+    if (!allowWideAspect) return null;
+    const scanY0 = Math.max(minY + 4, Math.floor(cy - ry * 0.55));
+    const scanY1 = Math.min(maxY - 4, Math.ceil(cy + ry * 0.55));
+    const sliceX0 = Math.max(minX, Math.floor(cx - rx * 0.20));
+    const sliceX1 = Math.min(maxX, Math.ceil(cx + rx * 0.20));
+    let bestStart = -1;
+    let bestEnd = -1;
+    let curStart = -1;
+    for (let y = scanY0; y <= scanY1; y++) {
+      let rowFg = 0;
+      let rowTot = 0;
+      const rowOff = y * workW * 4;
+      for (let x = sliceX0; x <= sliceX1; x++) {
+        rowTot++;
+        if (workData[rowOff + x * 4 + 3] > 40) rowFg++;
+      }
+      if (rowTot > 0 && rowFg / rowTot <= 0.10) {
+        if (curStart < 0) curStart = y;
+        if (y - curStart > bestEnd - bestStart) {
+          bestStart = curStart;
+          bestEnd = y;
+        }
+      } else {
+        curStart = -1;
+      }
+    }
+    const minHoleSpan = Math.max(10, Math.round(ry * 0.16));
+    if (bestStart < 0 || bestEnd - bestStart + 1 < minHoleSpan) return null;
+    rayCy = (bestStart + bestEnd) * 0.5;
+    openWireLoop = true;
+
+    // Orient wider multi-strand decorative side onto bottom (+Y -> u=0.5 wrist front)
+    const topBandSpan = bestStart - minY;
+    const botBandSpan = maxY - bestEnd;
+    if (allowFullAnglePCA && topBandSpan > botBandSpan * 1.32) {
+      const flipped = new Uint8ClampedArray(workData.length);
+      for (let y = 0; y < workH; y++) {
+        for (let x = 0; x < workW; x++) {
+          const sIdx = (y * workW + x) * 4;
+          const dIdx = ((workH - 1 - y) * workW + (workW - 1 - x)) * 4;
+          flipped[dIdx] = workData[sIdx];
+          flipped[dIdx + 1] = workData[sIdx + 1];
+          flipped[dIdx + 2] = workData[sIdx + 2];
+          flipped[dIdx + 3] = workData[sIdx + 3];
+        }
+      }
+      workData = flipped;
+      const oldMinX = minX;
+      const oldMinY = minY;
+      minX = workW - 1 - maxX;
+      maxX = workW - 1 - oldMinX;
+      minY = workH - 1 - maxY;
+      maxY = workH - 1 - oldMinY;
+      cx = (minX + maxX) * 0.5;
+      cy = (minY + maxY) * 0.5;
+      rayCy = workH - 1 - rayCy;
+    }
+  }
+  const rayRyUp = Math.max(ry * 0.45, rayCy - minY);
+  const rayRyDn = Math.max(ry * 0.45, maxY - rayCy);
 
   const angleBins = 180;
   const sInBins = new Float32Array(angleBins);
@@ -4823,9 +5145,11 @@ export function unwrapEllipticalBraceletData(
     let inFg = false;
     let emptyRun = 0;
     if (b < angleBins) {
+      const fLocal = Math.min(1, Math.max(0, (sinT + 0.32) / 0.64));
+      const ryLocal = openWireLoop ? rayRyUp * (1 - fLocal) + rayRyDn * fLocal : ry;
       for (let s = 0.18; s <= 1.18; s += 0.008) {
         const sx = Math.round(cx + cosT * rx * s);
-        const sy = Math.round(cy + sinT * ry * s);
+        const sy = Math.round(rayCy + sinT * ryLocal * s);
         const fg =
           sx >= 0 &&
           sx < workW &&
@@ -4878,7 +5202,7 @@ export function unwrapEllipticalBraceletData(
 
   // Detect radial clasp overlaps / open loop discontinuities (e.g. unlatched lobster claw + jump ring)
   // and hand off to centerline ridge tracing + seam locking so both ends connect cleanly.
-  if (interiorGapRays >= 1) {
+  if (interiorGapRays >= 1 && !openWireLoop) {
     let maxStepJump = 0;
     for (let bi = 0; bi < angleBins; bi++) {
       const b2 = (bi + 2) % angleBins;
@@ -4903,7 +5227,9 @@ export function unwrapEllipticalBraceletData(
   const backSpans = [];
   const goldRichBins = new Float32Array(angleBins);
   const maxScanPx = Math.max(ry, rx) * 0.85;
-  const maxWireMiss = Math.max(4, Math.min(12, Math.round(ry * 0.085)));
+  const maxWireMiss = openWireLoop
+    ? Math.max(10, Math.round(ry * 0.22))
+    : Math.max(4, Math.min(12, Math.round(ry * 0.085)));
 
   for (let b = 0; b < angleBins; b++) {
     if (!validBins[b]) continue;
@@ -4911,8 +5237,10 @@ export function unwrapEllipticalBraceletData(
     const cosT = Math.cos(theta);
     const sinT = Math.sin(theta);
     const sMid = (sInBins[b] + sOutBins[b]) * 0.5;
+    const fLocal = Math.min(1, Math.max(0, (sinT + 0.32) / 0.64));
+    const ryLocal = openWireLoop ? rayRyUp * (1 - fLocal) + rayRyDn * fLocal : ry;
     const mx = cx + cosT * rx * sMid;
-    const my = cy + sinT * ry * sMid;
+    const my = rayCy + sinT * ryLocal * sMid;
     pxMidBins[b] = mx;
     pyMidBins[b] = my;
 
@@ -4923,9 +5251,13 @@ export function unwrapEllipticalBraceletData(
     dirXBins[b] = dX;
     dirYBins[b] = dY;
 
-    // Only guard against crossing the central hole in the middle half where empty cavity separates front/back
-    const inHoleZone = Math.abs(sinT) > 0.62 && Math.abs(mx - cx) < rx * 0.78;
-    const cavityLimit = inHoleZone ? Math.max(6, Math.abs(my - cy) * 0.95) : maxScanPx;
+    // Never let vertical scans cross the hollow interior cavity (especially across corner wire gaps):
+    // solid back strap uses tight gap stopping while separated front wires allow wider intra-wire gaps.
+    const solidMiss = Math.max(4, Math.min(8, Math.round(ry * 0.06)));
+    const activeMiss = openWireLoop && sinT < 0.08 ? solidMiss : maxWireMiss;
+    const inHoleZone =
+      (openWireLoop ? Math.abs(sinT) > 0.14 && Math.abs(mx - cx) < rx * 0.86 : Math.abs(sinT) > 0.62 && Math.abs(mx - cx) < rx * 0.78);
+    const cavityLimit = inHoleZone ? Math.max(4, Math.abs(my - rayCy) * 0.94) : maxScanPx;
     let binGoldScore = 0;
     const scanDir = (sign, limit) => {
       let lastHit = 0;
@@ -4941,14 +5273,15 @@ export function unwrapEllipticalBraceletData(
           if (workData[idx] > workData[idx + 2] + 28) binGoldScore += 1;
         } else if (t > 4) {
           missRun++;
-          if (missRun >= maxWireMiss) break;
+          if (missRun >= activeMiss) break;
         }
       }
       return lastHit;
     };
 
-    const upReach = scanDir(-1, sinT > 0.62 ? Math.min(maxScanPx, cavityLimit) : maxScanPx);
-    const dnReach = scanDir(1, sinT < -0.62 ? Math.min(maxScanPx, cavityLimit) : maxScanPx);
+    const holeThresh = openWireLoop ? 0.14 : 0.62;
+    const upReach = scanDir(-1, sinT > holeThresh ? Math.min(maxScanPx, cavityLimit) : maxScanPx);
+    const dnReach = scanDir(1, sinT < -holeThresh ? Math.min(maxScanPx, cavityLimit) : maxScanPx);
     tInBins[b] = -Math.max(2, upReach);
     tOutBins[b] = Math.max(2, dnReach);
     goldRichBins[b] = binGoldScore;
@@ -4957,18 +5290,52 @@ export function unwrapEllipticalBraceletData(
     if (sinT <= -0.35 && spanT > 4) backSpans.push(spanT);
   }
 
+  // Strictly avoid curved corner chords (|sinT| < 0.52) when measuring true front & back thickness;
+  // use central apex arcs (|sinT| >= 0.70) to accurately measure perspective foreshortening ratio.
+  const frontCoreSpans = [];
+  const backCoreSpans = [];
+  const frontApexSpans = [];
+  const backApexSpans = [];
+  for (let b = 0; b < angleBins; b++) {
+    if (!validBins[b]) continue;
+    const sinT = Math.sin((b / angleBins) * Math.PI * 2);
+    const spanT = tOutBins[b] - tInBins[b];
+    if (spanT <= 4) continue;
+    if (sinT >= 0.52) frontCoreSpans.push(spanT);
+    else if (sinT <= -0.52) backCoreSpans.push(spanT);
+    if (sinT >= 0.70) frontApexSpans.push(spanT);
+    else if (sinT <= -0.70) backApexSpans.push(spanT);
+  }
+
   normalThicks.sort((a, b) => a - b);
   frontSpans.sort((a, b) => a - b);
   backSpans.sort((a, b) => a - b);
-  const frontPeakSpan = frontSpans.length
-    ? frontSpans[Math.min(frontSpans.length - 1, Math.floor(frontSpans.length * 0.96))]
+  frontCoreSpans.sort((a, b) => a - b);
+  backCoreSpans.sort((a, b) => a - b);
+  frontApexSpans.sort((a, b) => a - b);
+  backApexSpans.sort((a, b) => a - b);
+
+  const frontMeasure = frontCoreSpans.length >= 8 ? frontCoreSpans : frontSpans;
+  const backMeasure = backCoreSpans.length >= 8 ? backCoreSpans : backSpans;
+  const frontPeakSpan = frontMeasure.length
+    ? frontMeasure[Math.min(frontMeasure.length - 1, Math.floor(frontMeasure.length * 0.94))]
     : Math.max(6, normalThicks[Math.floor(normalThicks.length * 0.5)]);
-  const frontMedSpan = frontSpans.length
-    ? frontSpans[Math.floor(frontSpans.length * 0.5)]
+  const frontMedSpan = frontMeasure.length
+    ? frontMeasure[Math.floor(frontMeasure.length * 0.5)]
     : frontPeakSpan;
-  const backPeakSpan = backSpans.length
-    ? backSpans[Math.min(backSpans.length - 1, Math.floor(backSpans.length * 0.94))]
-    : frontPeakSpan * 0.85;
+  const backMidSpan = backMeasure.length
+    ? backMeasure[Math.floor(backMeasure.length * 0.5)]
+    : frontMedSpan * 0.85;
+  const frontApexMid = frontApexSpans.length >= 4
+    ? frontApexSpans[Math.floor(frontApexSpans.length * 0.5)]
+    : frontMedSpan;
+  const backApexMid = backApexSpans.length >= 4
+    ? backApexSpans[Math.floor(backApexSpans.length * 0.5)]
+    : backMidSpan;
+  const backRawPeak = backMeasure.length
+    ? backMeasure[Math.min(backMeasure.length - 1, Math.floor(backMeasure.length * 0.90))]
+    : backMidSpan;
+  const backPeakSpan = Math.min(backRawPeak, backMidSpan * 1.28);
   const ellipCirc =
     Math.PI * (3 * (rx + ry) - Math.sqrt((3 * rx + ry) * (rx + 3 * ry)));
   // Use upper decorative peak height so chunky medallions/octagons never compress vertically
@@ -4980,10 +5347,11 @@ export function unwrapEllipticalBraceletData(
   // Seam (u=0/1 -> inner wrist -Z): center on open clasp gap if open; otherwise automatically
   // center u=0.5 (+Z wrist front) on the focal centerpiece (gold medallion / lion shield / diamond box).
   let seamAngleRad = -Math.PI * 0.5;
+  let hasFrontCenterpiece = false;
   if (maxGapRun >= 3 && maxGapEnd >= 0) {
     const gapCenterBin = (maxGapEnd - (maxGapRun - 1) * 0.5 + angleBins) % angleBins;
     seamAngleRad = (gapCenterBin / angleBins) * Math.PI * 2;
-  } else {
+  } else if (!openWireLoop) {
     const frontGoldVals = [];
     for (let b = 0; b < angleBins; b++) {
       if (validBins[b] && Math.sin((b / angleBins) * Math.PI * 2) >= 0.50) {
@@ -5001,27 +5369,34 @@ export function unwrapEllipticalBraceletData(
     for (let b = 0; b < angleBins; b++) {
       if (!validBins[b]) continue;
       const sinT = Math.sin((b / angleBins) * Math.PI * 2);
-      if (sinT < 0.55) continue;
+      if (sinT < 0.72) continue;
       let spanSum = 0;
       let excessGoldSum = 0;
+      let spanCount = 0;
       for (let k = -3; k <= 3; k++) {
         const nb = (b + k + angleBins) % angleBins;
         if (!validBins[nb]) continue;
+        if (Math.sin((nb / angleBins) * Math.PI * 2) < 0.55) continue;
         spanSum += tOutBins[nb] - tInBins[nb];
         excessGoldSum += Math.max(0, goldRichBins[nb] - frontMedGold);
+        spanCount++;
       }
-      const sc = spanSum + excessGoldSum * 0.5;
+      if (spanCount < 5) continue;
+      const normSpanSum = (spanSum / spanCount) * 7;
+      const sc = normSpanSum + excessGoldSum * 0.5;
       if (sc > bestScore) {
         bestScore = sc;
         bestBin = b;
-        bestSpanSum = spanSum;
+        bestSpanSum = normSpanSum;
         bestExcessGold = excessGoldSum;
       }
     }
+    const refSpan = Math.max(frontMedSpan, frontApexMid);
     if (
       bestBin >= 0 &&
-      (bestSpanSum > frontMedSpan * 7 * 1.14 || bestExcessGold > frontMedSpan * 2.2)
+      (bestSpanSum > refSpan * 7 * 1.16 || bestExcessGold > refSpan * 3.6)
     ) {
+      hasFrontCenterpiece = true;
       seamAngleRad = (bestBin / angleBins) * Math.PI * 2 + Math.PI;
     }
   }
@@ -5086,14 +5461,29 @@ export function unwrapEllipticalBraceletData(
     const dX = dXRaw / dNorm;
     const dY = dYRaw / dNorm;
 
-    // Uniform front/back vertical height scaling so tall centerpieces stay 1:1 round/octagonal
-    // while slimmer multi-wire straps stay laser-straight without stretching or zigzagging.
-    const tMidLocal = (tStartLocal + tEndLocal) * 0.5;
-    const frontFactor = Math.min(1, Math.max(0, (sinT + 0.3) / 0.6));
-    const uniformSpan = (backPeakSpan * (1 - frontFactor) + frontPeakSpan * frontFactor) * 1.12;
-    const sideBlend = Math.min(1, Math.max(0, (Math.abs(sinT) - 0.08) / 0.28));
-    const localSpan = Math.max(4, tEndLocal - tStartLocal) * 1.04;
-    const effSpan = localSpan * (1 - sideBlend) + uniformSpan * sideBlend;
+    // Smooth radial + corner alignment: dampen corner vertical shift toward ellipse centerline
+    // so curved side turns never jump in S-shaped horns while medallions keep full headroom.
+    const absSin = Math.abs(sinT);
+    const cornerMidBlend = openWireLoop
+      ? Math.min(1, Math.max(0, (absSin - 0.12) / 0.18))
+      : Math.min(1, Math.max(0, (absSin - 0.22) / 0.32));
+    const tMidLocal = (tStartLocal + tEndLocal) * 0.5 * cornerMidBlend;
+    const frontFactor = Math.min(1, Math.max(0, (sinT + 0.35) / 0.70));
+    const smoothTargetSpan = (backPeakSpan * (1 - frontFactor) + frontPeakSpan * frontFactor) * 1.10;
+    const localSafe = Math.min(
+      (openWireLoop ? frontPeakSpan * 1.15 : smoothTargetSpan * 1.24),
+      Math.max(4, tEndLocal - tStartLocal) * 1.04
+    );
+    let effSpan;
+    if (openWireLoop) {
+      // Multi-wire cuffs keep slim solid back strap width on -Y and smoothly fan across +Y beads & parallel strands
+      const frontExpand = Math.min(1, Math.max(0, (sinT + 0.08) / 0.45));
+      const wireTarget = Math.max(smoothTargetSpan, localSafe);
+      effSpan = (backPeakSpan * 1.12) * (1 - frontExpand) + wireTarget * frontExpand;
+    } else {
+      const centerAllowance = Math.min(1, Math.max(0, (absSin - 0.55) / 0.25)) * 0.5;
+      effSpan = smoothTargetSpan * (1 - centerAllowance) + Math.max(smoothTargetSpan, localSafe) * centerAllowance;
+    }
     const rayMinT = tMidLocal - effSpan * 0.5;
     const raySpanT = effSpan;
 
@@ -5109,6 +5499,15 @@ export function unwrapEllipticalBraceletData(
       out[dIdx + 2] = pb;
       out[dIdx + 3] = pa;
     }
+  }
+
+  if (maxGapRun < 3) {
+    reconstructForeshortenedBraceletBack(out, outW, outH, {
+      backMidSpan: backApexMid,
+      frontMidSpan: frontApexMid,
+      hasFrontCenterpiece,
+      seamAngleRad,
+    });
   }
 
   enhanceBraceletCrispnessRGBA(out, outW, outH, { sharpen: 0.46 });
@@ -5148,7 +5547,7 @@ export async function prepareBraceletTextureStrip(
       : null;
 
   const isBangle = isBanglePiece(piece);
-  const cacheKey = `bracelet-v20|${imageUrl}|${backAngleUrl || ''}|${
+  const cacheKey = `bracelet-v26|${imageUrl}|${backAngleUrl || ''}|${
     isBangle ? 'bangle' : isGents ? 'gents' : 'std'
   }|${rawImage ? 'raw' : ringView}`;
   if (textureCache.has(cacheKey)) {

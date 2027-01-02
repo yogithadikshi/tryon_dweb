@@ -3682,6 +3682,111 @@ test('unwrapEllipticalBraceletData unwraps 3/4 Cuban links without twisting at c
   const backPx = (Math.floor(outH * 0.5) * outW + Math.floor(outW * 0.04)) * 4;
   expect(diagRes.data[frontPx + 2]).toBeGreaterThan(180); // Ornate white pavé front
   expect(diagRes.data[backPx] - diagRes.data[backPx + 2]).toBeGreaterThan(90); // Plain gold back shank
+
+  // Continuous 3/4 tilted uniform-pattern bracelet whose foreshortened back arch is thin & interior-shadowed
+  // must unwrap to full-height crisp faceted design across 360° (front, side corners, and palm back) with zero corner spikes.
+  const tiltData = new Uint8ClampedArray(360 * 240 * 4);
+  for (let y = 0; y < 240; y++) {
+    for (let x = 0; x < 360; x++) {
+      const ex = (x - 180) / 145;
+      const ey = (y - 120) / 56;
+      const th = Math.atan2(ey, ex);
+      const bx = 180 + Math.cos(th) * 145;
+      const by = 120 + Math.sin(th) * 56;
+      const sinV = Math.sin(th);
+      // Camera-facing front half (sinV > 0) has full 18px half-height; far foreshortened back half shrinks to 7px
+      const halfSpan = sinV >= 0 ? 18 : 7 + 11 * Math.pow(1 + sinV, 2);
+      if (Math.abs(x - bx) <= 13 && Math.abs(y - by) <= halfSpan) {
+        const idx = (y * 360 + x) * 4;
+        const tile = ((Math.floor((x + 360) / 14) + Math.floor((y - by + 20) / 8)) % 2) === 0;
+        const scaleDark = sinV >= 0 ? 1.0 : 0.72;
+        tiltData[idx] = Math.round((tile ? 232 : 178) * scaleDark);
+        tiltData[idx + 1] = Math.round((tile ? 192 : 142) * scaleDark);
+        tiltData[idx + 2] = Math.round((tile ? 82 : 52) * scaleDark);
+        tiltData[idx + 3] = 255;
+      }
+    }
+  }
+  const tiltRes = unwrapEllipticalBraceletData(tiltData, 360, 240, outW, outH, {
+    allowWideAspect: true,
+    allowFullAnglePCA: true,
+  });
+  expect(tiltRes).toBeTruthy();
+  const measureOccupiedSpan = (uPos) => {
+    const col = Math.min(outW - 1, Math.max(0, Math.round(outW * uPos)));
+    let yMin = outH;
+    let yMax = -1;
+    for (let y = 0; y < outH; y++) {
+      if (tiltRes.data[(y * outW + col) * 4 + 3] > 180) {
+        if (y < yMin) yMin = y;
+        if (y > yMax) yMax = y;
+      }
+    }
+    return { yMin, yMax, span: yMax >= yMin ? yMax - yMin + 1 : 0 };
+  };
+  const fSpan = measureOccupiedSpan(0.50);
+  const cLeftSpan = measureOccupiedSpan(0.24);
+  const cRightSpan = measureOccupiedSpan(0.76);
+  const bSpan = measureOccupiedSpan(0.05);
+  expect(fSpan.span).toBeGreaterThan(outH * 0.65);
+  expect(bSpan.span).toBeGreaterThan(fSpan.span * 0.58);
+  expect(cLeftSpan.span).toBeGreaterThan(fSpan.span * 0.58);
+  expect(cRightSpan.span).toBeGreaterThan(fSpan.span * 0.58);
+  expect(Math.abs(bSpan.yMin - fSpan.yMin)).toBeLessThan(24);
+  expect(Math.abs(cLeftSpan.yMin - fSpan.yMin)).toBeLessThan(24);
+
+  // Diagonal 3/4 multi-wire oval cuff (5 parallel strands on front + narrower solid clasp strap on back):
+  // coiled detector must reject it and elliptical unwrapper must keep the 5 separated strands centered at u = 0.5.
+  const multiWireData = new Uint8ClampedArray(360 * 360 * 4);
+  const mwRad = (45 * Math.PI) / 180;
+  const cm = Math.cos(mwRad);
+  const sm = Math.sin(mwRad);
+  for (let y = 0; y < 360; y++) {
+    for (let x = 0; x < 360; x++) {
+      const lx = (x - 180) * cm + (y - 180) * sm;
+      const ly = -(x - 180) * sm + (y - 180) * cm;
+      const nx = lx / 150;
+      const topStrap = ly < 0 && Math.abs(Math.hypot(nx, ly / 68) - 0.90) <= 0.14;
+      let wireHit = false;
+      if (ly >= -18 && Math.abs(nx) <= 0.96) {
+        const yBotBase = 74 * Math.sqrt(Math.max(0, 1 - nx * nx * 0.92));
+        for (let k = 0; k < 5; k++) {
+          const wy = (k === 0 ? 1 : 1 - k * 0.22) * yBotBase - k * 5;
+          if (Math.abs(ly - wy) <= 2.6) {
+            wireHit = true;
+            break;
+          }
+        }
+      }
+      if (topStrap || wireHit) {
+        const idx = (y * 360 + x) * 4;
+        multiWireData[idx] = 228;
+        multiWireData[idx + 1] = 176;
+        multiWireData[idx + 2] = 52;
+        multiWireData[idx + 3] = 255;
+      }
+    }
+  }
+  expect(unwrapCoiledBraceletData(multiWireData, 360, 360, outW, outH)).toBeNull();
+  const multiRes = unwrapEllipticalBraceletData(multiWireData, 360, 360, outW, outH, {
+    allowWideAspect: true,
+    allowFullAnglePCA: true,
+  });
+  expect(multiRes).toBeTruthy();
+  // Front u = 0.50 preserves distinct separated parallel wire bands with clear air gaps between wires
+  const fCol = Math.floor(outW * 0.50);
+  let wireRuns = 0;
+  let inWire = false;
+  for (let y = 0; y < outH; y++) {
+    const fg = multiRes.data[(y * outW + fCol) * 4 + 3] > 140;
+    if (fg && !inWire) {
+      wireRuns++;
+      inWire = true;
+    } else if (!fg) {
+      inWire = false;
+    }
+  }
+  expect(wireRuns).toBeGreaterThanOrEqual(4);
 });
 
 test('unwrapCurvedStrapBraceletData straightens arbitrary S-curved open chains while rejecting closed bypass cuffs', () => {
