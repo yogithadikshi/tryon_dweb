@@ -4,6 +4,7 @@ import {
   computeBracelet3DPose,
   computeFaceAnchors,
   computePoseBracelet3DPose,
+  computePoseBracelet3DPoses,
   computeRing3DPose,
   computeWaistAnchor,
   isBodyZone,
@@ -103,10 +104,19 @@ export function computePlacements(
   view,
   { fingerId = 'ring', noseSide = 'auto', analyzeEar = false, allowBodyWrist = true } = {}
 ) {
-  const { face, hand, handedness = null, body, neckBody = body } = landmarks;
+  const {
+    face,
+    hand,
+    hands = null,
+    handedness = null,
+    handednessList = null,
+    body,
+    neckBody = body,
+  } = landmarks;
   const result = {
     ringPose: null,
     braceletPose: null,
+    braceletPoses: [],
     ankletPoses: [],
     anchorsBySlot: {},
     labels: [],
@@ -119,8 +129,27 @@ export function computePlacements(
       result.ringPose = hand ? computeRing3DPose(hand, { ...view, fingerId, handedness }) : null;
       label = result.ringPose?.trackedLabel;
     } else if (zone === 'bracelet') {
-      if (hand) result.braceletPose = computeBracelet3DPose(hand, { ...view, handedness });
-      else if (body && allowBodyWrist) result.braceletPose = computePoseBracelet3DPose(body, view);
+      const handList = hands?.length ? hands : hand ? [hand] : [];
+      const sideList = handednessList?.length ? handednessList : handedness ? [handedness] : [];
+      if (handList.length > 0) {
+        const seenSides = new Set();
+        handList.forEach((h, i) => {
+          const hSide = sideList[i] || null;
+          const pose = computeBracelet3DPose(h, { ...view, handedness: hSide });
+          if (!pose) return;
+          const sideKey = hSide
+            ? String(hSide).toLowerCase()
+            : seenSides.has('left')
+              ? 'right'
+              : 'left';
+          if (seenSides.has(sideKey)) return;
+          seenSides.add(sideKey);
+          result.braceletPoses.push({ ...pose, side: sideKey });
+        });
+      } else if (body && allowBodyWrist) {
+        result.braceletPoses = computePoseBracelet3DPoses(body, view);
+      }
+      result.braceletPose = result.braceletPoses[0] || null;
       label = result.braceletPose?.trackedLabel;
     } else if (zone === 'anklet') {
       result.ankletPoses = computeAnklet3DPoses(body, view);

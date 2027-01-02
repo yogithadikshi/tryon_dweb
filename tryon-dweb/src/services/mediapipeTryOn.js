@@ -2873,6 +2873,20 @@ export function computePoseBracelet3DPose(
   };
 }
 
+/** One bracelet/bangle pose per visible wrist from body landmarks. */
+export function computePoseBracelet3DPoses(poseLandmarks, options = {}) {
+  if (!poseLandmarks || poseLandmarks.length < 17) return [];
+  return [
+    { side: 'left', elbow: poseLandmarks[13], wrist: poseLandmarks[15] },
+    { side: 'right', elbow: poseLandmarks[14], wrist: poseLandmarks[16] },
+  ].flatMap((limb) => {
+    const pose = isPoseLandmarkVisible(limb.wrist)
+      ? computePoseBracelet3DPose(poseLandmarks, { ...options, limbs: [limb] })
+      : null;
+    return pose ? [{ ...pose, side: limb.side }] : [];
+  });
+}
+
 /** One anklet pose per visible ankle, worn just above the ankle bone. */
 export function computeAnklet3DPoses(poseLandmarks, options = {}) {
   if (!poseLandmarks || poseLandmarks.length < 29) return [];
