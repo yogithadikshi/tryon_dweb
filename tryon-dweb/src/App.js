@@ -173,6 +173,10 @@ export default function App() {
     setSelectedAudience(audienceId);
     setSelectedSubcategory('All');
     setSelectedMetal('All');
+    // Never keep a men's piece selected for women, or the other way round
+    setSelectedPiece((prev) =>
+      prev?.audience && audienceId !== 'all' && prev.audience !== audienceId ? null : prev
+    );
   };
 
   const handleSearchChange = (value) => {

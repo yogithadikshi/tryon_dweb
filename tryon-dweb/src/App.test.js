@@ -297,6 +297,11 @@ test('renders DIKSHI header, shows jewellery collection catalogue on homepage, a
   ).toBeInTheDocument();
   expect(screen.queryByText(/Wearing \(/i)).not.toBeInTheDocument();
 
+  // Nothing is offered until the user says who is trying on
+  expect(screen.queryByRole('button', { name: /Layer Traditional Gold Necklace/i })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: "Try on Women's jewellery" }));
+  expect(screen.queryByRole('button', { name: /Layer Mens Gold Chain onto look/i })).not.toBeInTheDocument();
+
   // Manually clicking Traditional Gold Necklace inside Collection Pieces applies it, and Remove clears it
   fireEvent.click(screen.getByRole('button', { name: /Layer Traditional Gold Necklace onto look/i }));
   expect(screen.getByText(/Wearing \(1\):/i)).toBeInTheDocument();
@@ -1197,6 +1202,7 @@ test('TryOnStudio wears 3+ ornaments simultaneously, supports same-zone layering
     id: 1,
     name: 'Traditional Gold Necklace',
     category: 'Necklace',
+    audience: 'womens',
     metal: 'Gold',
     karat: 'Gold · WNE001',
     tryOnZone: 'necklace',
@@ -1208,6 +1214,7 @@ test('TryOnStudio wears 3+ ornaments simultaneously, supports same-zone layering
     id: 2,
     name: 'Gold Chain',
     category: 'Chain',
+    audience: 'womens',
     metal: 'Gold',
     karat: 'Gold · WCH001',
     tryOnZone: 'necklace',
@@ -1219,6 +1226,7 @@ test('TryOnStudio wears 3+ ornaments simultaneously, supports same-zone layering
     id: 3,
     name: 'Diamond Earrings',
     category: 'Earrings',
+    audience: 'womens',
     metal: 'Diamond',
     karat: 'Diamond · WER001',
     tryOnZone: 'earrings',
@@ -1230,6 +1238,7 @@ test('TryOnStudio wears 3+ ornaments simultaneously, supports same-zone layering
     id: 4,
     name: 'Bridal Maang Tikka',
     category: 'Maang Tikka',
+    audience: 'womens',
     metal: 'Gold',
     karat: 'Gold · WMT001',
     tryOnZone: 'maang-tikka',
@@ -1241,6 +1250,7 @@ test('TryOnStudio wears 3+ ornaments simultaneously, supports same-zone layering
     id: 5,
     name: 'Silver Ring',
     category: 'Ring',
+    audience: 'womens',
     metal: 'Silver',
     karat: 'Silver · SRN01',
     tryOnZone: 'ring',
@@ -4323,6 +4333,7 @@ test('TryOnStudio wears Necklace and Haram simultaneously arranged line by line'
     id: 101,
     name: 'Traditional Gold Necklace',
     category: 'Necklace',
+    audience: 'womens',
     metal: 'Gold',
     karat: 'Gold · GNE001',
     tryOnZone: 'necklace',
@@ -4334,6 +4345,7 @@ test('TryOnStudio wears Necklace and Haram simultaneously arranged line by line'
     id: 102,
     name: 'Royal Temple Haram',
     category: 'Haram',
+    audience: 'womens',
     metal: 'Gold',
     karat: 'Gold · GHA001',
     tryOnZone: 'necklace',
@@ -4401,4 +4413,51 @@ test('TryOnStudio wears Necklace and Haram simultaneously arranged line by line'
   const bodyHaram = computeNecklaceBodyAnchor(pose, { mediaW: 1280, mediaH: 720, boxW: 1280, boxH: 720, category: 'Haram' });
   expect(bodyHaram.anchors[0].y).toBeGreaterThan(bodyNeck.anchors[0].y + 10);
   expect(bodyHaram.anchors[0].scale).toBeGreaterThan(bodyNeck.anchors[0].scale);
+});
+
+test('earrings are drawn at real-life size whatever their shape or photo', () => {
+  const { classifyEarringShape, getEarringHeightMm, getEarringFitScale } = earringImageService;
+  // A wide chandbali has a narrow top; a round stud does not; a hoop is empty in the middle
+  expect(classifyEarringShape({ widthPx: 100, heightPx: 108, topWidthRatio: 0.3 })).toBe('drop');
+  expect(classifyEarringShape({ widthPx: 100, heightPx: 108, topWidthRatio: 0.7 })).toBe('stud');
+  expect(classifyEarringShape({ widthPx: 100, heightPx: 100, topWidthRatio: 0.7, centerFill: 0 })).toBe('drop');
+  expect(classifyEarringShape({ widthPx: 50, heightPx: 110, topWidthRatio: 0.9 })).toBe('drop');
+
+  const slim = getEarringHeightMm({ aspect: 0.33, isStud: false });
+  const wide = getEarringHeightMm({ aspect: 0.92, isStud: false });
+  expect(slim).toBeGreaterThan(wide);
+  expect(wide).toBeGreaterThan(30);
+  expect(slim).toBeLessThan(65);
+  expect(getEarringHeightMm({ aspect: 1, isStud: true, isGents: true })).toBeLessThan(
+    getEarringHeightMm({ aspect: 1, isStud: true })
+  );
+
+  // Left and right of a pair are drawn at the same height even if their crops differ
+  const left = { aspect: 0.8, isStud: false };
+  const right = { aspect: 0.72, isStud: false };
+  const drawn = (meta, pairMeta) =>
+    getEarringFitScale(meta, { pairMeta }) * Math.min(1, 96 / 144 / meta.aspect);
+  expect(drawn(left, right)).toBeCloseTo(drawn(right, left), 5);
+});
+
+test("men's and women's jewellery never mix in the try-on studio", async () => {
+  mockBackendFetch();
+  render(<App />);
+  await waitFor(() => {
+    expect(screen.getByText('Traditional Gold Necklace')).toBeInTheDocument();
+  });
+  fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Try On' }));
+  fireEvent.click(screen.getByRole('button', { name: "Try on Women's jewellery" }));
+  fireEvent.click(screen.getByRole('button', { name: /Layer Traditional Gold Necklace onto look/i }));
+  expect(screen.getByText(/Wearing \(1\):/i)).toBeInTheDocument();
+
+  // Switching to Men's takes the necklace off and lists only men's pieces
+  const dialogFilter = screen
+    .getAllByRole('button', { name: "Men's" })
+    .find((b) => !b.closest('header, nav') && !b.closest('[aria-label="Jewellery Collection Catalogue"]'));
+  fireEvent.click(dialogFilter);
+  expect(screen.queryByText(/Wearing \(/i)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Traditional Gold Necklace onto look/i })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Layer Mens Gold Chain onto look/i })).toBeInTheDocument();
+  expect(normalizeBackendProduct({ productId: 9, category: 'Gents Stud', gender: 'Female' }).audience).toBe('mens');
 });

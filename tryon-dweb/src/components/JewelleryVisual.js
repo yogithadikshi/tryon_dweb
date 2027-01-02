@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { resolveImageUrl } from '../services/api';
 import {
+  getEarringFitScale,
   splitEarringPairImage,
   trimTransparentMarginUrl,
 } from '../services/earringImageService';
@@ -28,6 +29,7 @@ export default function JewelleryVisual({
   enhanceClarity = false,
   tightCrop = false,
   chainFlexPct = 104,
+  maxEarringMm = null,
 }) {
   const candidateUrls = useMemo(() => {
     const raw = [
@@ -203,6 +205,11 @@ export default function JewelleryVisual({
 
     const base = enhanceClarity ? { imageRendering: '-webkit-optimize-contrast' } : {};
 
+    if (singleEarring && maxEarringMm && !activeEarringMeta?.aspect) {
+      const fallbackScale = getEarringFitScale(null, { maxMm: maxEarringMm });
+      return { ...base, transformOrigin: '50% 9%', transform: `scale(${fallbackScale.toFixed(3)})` };
+    }
+
     if (!singleEarring || !activeEarringMeta?.aspect) {
       return Object.keys(base).length ? base : undefined;
     }
@@ -212,11 +219,21 @@ export default function JewelleryVisual({
     const postYFrac = hFrac * (activeEarringMeta.anchorYRatio ?? 0.11);
     const targetY = 0.09;
     const shiftPct = (targetY - postYFrac) * 100;
-    const studScale = activeEarringMeta.isStud ? 'scale(0.38) ' : '';
+    const pairMeta = splitResult?.isPair
+      ? earSide === 'right'
+        ? splitResult.leftMeta
+        : splitResult.rightMeta
+      : null;
+    const isGents = piece?.audience === 'mens' || /\bgents?\b/i.test(piece?.category || '');
+    const fitScale = getEarringFitScale(activeEarringMeta, {
+      pairMeta,
+      isGents,
+      maxMm: maxEarringMm,
+    });
     return {
       ...base,
       transformOrigin: `50% ${(targetY * 100).toFixed(0)}%`,
-      transform: `${studScale}translateY(${shiftPct.toFixed(1)}%)`,
+      transform: `scale(${fitScale.toFixed(3)}) translateY(${shiftPct.toFixed(1)}%)`,
     };
   }, [
     enhanceClarity,
@@ -225,6 +242,11 @@ export default function JewelleryVisual({
     ambientLight,
     singleEarring,
     activeEarringMeta,
+    splitResult,
+    earSide,
+    piece?.audience,
+    piece?.category,
+    maxEarringMm,
   ]);
 
   const isGentsChainItem = useMemo(() => {
@@ -396,7 +418,14 @@ export default function JewelleryVisual({
   }
 
   if (singleEarring && piece?.renderSingleEarringSvg) {
-    return piece.renderSingleEarringSvg(className);
+    const svg = piece.renderSingleEarringSvg(className);
+    return maxEarringMm ? (
+      <span className="inline-block" style={clarityStyle}>
+        {svg}
+      </span>
+    ) : (
+      svg
+    );
   }
 
   if (foldMaangTikka && piece?.renderSvg) {

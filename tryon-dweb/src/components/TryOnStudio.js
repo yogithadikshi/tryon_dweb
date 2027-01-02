@@ -1,8 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AUDIENCE_CATEGORIES,
   filterJewelleryPieces,
   getTryOnZoneForCategory,
 } from '../data/jewellery';
+import {
+  EARRING_PLACEMENTS,
+  STACK_ALIGN_RANGE,
+  STACK_BASE_RANGE,
+  STACK_COUNTS,
+  STACK_GAP_RANGE,
+  getDefaultEarringPlacement,
+  normalizeEarringStack,
+  supportsEarringPlacement,
+} from '../data/earringPlacements';
+import { resolveEarringPlacementAnchors } from '../services/earringPlacementService';
 import {
   FINGER_OPTIONS,
   computeBracelet3DPose,
@@ -39,6 +51,11 @@ const PERSON_LOST_FRAMES = 15;
 
 function getPieceZone(piece) {
   return piece?.tryOnZone || getTryOnZoneForCategory(piece?.category || '');
+}
+
+// Men's jewellery is only for men and women's only for women
+function isPieceForWearer(piece, wearer) {
+  return !wearer || !piece?.audience || piece.audience === wearer;
 }
 
 function getNeckTierRank(piece) {
@@ -129,6 +146,23 @@ export default function TryOnStudio({
         ? mode
         : 'preview';
 
+  // Who is wearing the jewellery; null until the user picks Men or Women
+  const wearer =
+    selectedAudience && selectedAudience !== 'all'
+      ? selectedAudience
+      : selectedPiece?.audience || null;
+  const wearerOptions = (audienceOptions?.length ? audienceOptions : AUDIENCE_CATEGORIES).filter(
+    (option) => option.id !== 'all'
+  );
+
+  // Switching between Men and Women takes off everything that belongs to the other one
+  useEffect(() => {
+    setWornPieces((prev) => {
+      const allowed = prev.filter((p) => isPieceForWearer(p, wearer));
+      return allowed.length === prev.length ? prev : allowed;
+    });
+  }, [wearer]);
+
   // Sync wornPieces when selectedPiece changes (keeps Necklace + Haram together line-by-line in Multi-Wear)
   useEffect(() => {
     if (!selectedPiece) return;
@@ -184,6 +218,22 @@ export default function TryOnStudio({
     () => wornPieces.find((p) => getPieceZone(p) === 'nosepin') || null,
     [wornPieces]
   );
+
+  const getPiecePlacement = (piece) =>
+    supportsEarringPlacement(piece)
+      ? pieceAdjustments[piece.id]?.earringPlacement || getDefaultEarringPlacement(piece)
+      : 'lobe';
+
+  // The placement controls act on the selected earring, or on the first one worn
+  const wornPlacementPiece =
+    wornPieces.find((p) => p.id === selectedPiece?.id && supportsEarringPlacement(p)) ||
+    wornPieces.find((p) => supportsEarringPlacement(p)) ||
+    null;
+
+  // Only placements above the lobe need the whole ear measured in the picture
+  const analyzeEar = wornPieces.some((p) => getPiecePlacement(p) !== 'lobe');
+  const analyzeEarRef = useRef(analyzeEar);
+  analyzeEarRef.current = analyzeEar;
 
   const hasTrackableZone = useMemo(
     () => wornZones.some((z) => isFaceZone(z) || isHandZone(z)),
@@ -764,6 +814,7 @@ export default function TryOnStudio({
                   audience: zonePiece?.audience || '',
                   poseLandmarks: effectivePoseLm,
                   noseSide: selectedNoseSide,
+                  analyzeEar: analyzeEarRef.current,
                 });
               }
 
@@ -968,6 +1019,7 @@ export default function TryOnStudio({
                 audience: zonePiece?.audience || '',
                 poseLandmarks: poseLm,
                 noseSide: selectedNoseSide,
+                analyzeEar,
               });
             }
             if (computed && computed.anchors?.length) {
@@ -1017,7 +1069,7 @@ export default function TryOnStudio({
       if (resizeObserver) resizeObserver.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uploadedImage, snapshotUrl, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger, selectedNoseSide]);
+  }, [uploadedImage, snapshotUrl, autoTrack, hasTrackableZone, wornZonesKey, wornCategoriesKey, selectedFinger, selectedNoseSide, analyzeEar]);
 
   const handleCaptureFrame = () => {
     const video = videoRef.current;
@@ -1079,6 +1131,21 @@ export default function TryOnStudio({
     link.click();
   };
 
+  const getPlacedAnchors = (piece, anchors) =>
+    supportsEarringPlacement(piece)
+      ? resolveEarringPlacementAnchors(
+          anchors,
+          getPiecePlacement(piece),
+          pieceAdjustments[piece.id]?.earringStack
+        )
+      : anchors;
+
+  const updateStack = (piece, change) => {
+    updatePieceAdj(piece.id, (prev) => ({
+      earringStack: change(normalizeEarringStack(prev.earringStack)),
+    }));
+  };
+
   // Arrange worn neck pieces (Choker -> Necklace/Chain -> Haram/Dollar) cleanly line by line
   const neckTierPieces = wornPieces
     .filter((p) => getPieceZone(p) === 'necklace')
@@ -1137,7 +1204,10 @@ export default function TryOnStudio({
     if (!targetPiece) return;
     const targetZone = getPieceZone(targetPiece);
     const targetSlot = getPieceWearSlot(targetPiece);
-    const targetAnchors = trackedAnchorsByZone[targetSlot] || trackedAnchorsByZone[targetZone];
+    const targetAnchors = getPlacedAnchors(
+      targetPiece,
+      trackedAnchorsByZone[targetSlot] || trackedAnchorsByZone[targetZone]
+    );
     const { offsetY: tierShiftY } = getNeckTierLayout(targetPiece, targetAnchors);
 
     if (autoTrack && targetZone === 'ring' && ringPose) {
@@ -1193,12 +1263,20 @@ export default function TryOnStudio({
     : 'max-w-[1360px] mx-auto px-5 sm:px-10 pt-4 sm:pt-5 pb-8';
 
   const displayImage = uploadedImage || snapshotUrl;
-  const filteredPieces = filterJewelleryPieces(pieces, {
-    audience: selectedAudience,
-    category: selectedSubcategory,
-    metal: selectedMetal,
-    search: searchQuery,
-  });
+  const filteredPieces = wearer
+    ? filterJewelleryPieces(pieces, {
+        audience: wearer,
+        category: selectedSubcategory,
+        metal: selectedMetal,
+        search: searchQuery,
+      })
+    : [];
+
+  const handleResetStudioFilters = () => {
+    onResetFilters?.();
+    // Clearing the filters must not mix men's and women's jewellery again
+    if (wearer) onSelectAudience?.(wearer);
+  };
 
   // Build live overlays for every worn non-ring/non-bracelet ornament simultaneously
   const activeOverlays = wornPieces.flatMap((wornPiece) => {
@@ -1208,7 +1286,7 @@ export default function TryOnStudio({
     const adj = getPieceAdj(wornPiece);
     const pieceVisual = getEffectivePiece(wornPiece);
     const zoneAnchors = autoTrack
-      ? trackedAnchorsByZone[wearSlot] || trackedAnchorsByZone[zone]
+      ? getPlacedAnchors(wornPiece, trackedAnchorsByZone[wearSlot] || trackedAnchorsByZone[zone])
       : null;
     const isFocused = wornPiece.id === selectedPiece?.id;
     const { offsetY: neckTierOffsetY, scaleMult: neckTierScaleMult } =
@@ -1246,11 +1324,12 @@ export default function TryOnStudio({
             anchor.noseSide ||
             (selectedNoseSide === 'left' ? 'left' : 'right'),
           earSide:
-            anchor.key === 'ear-left'
+            anchor.key.startsWith('ear-left')
               ? 'left'
-              : anchor.key === 'ear-right'
+              : anchor.key.startsWith('ear-right')
                 ? 'right'
                 : null,
+          maxEarringMm: anchor.maxEarringMm ?? null,
           chainFlexPct: anchor.chainFlexPct ?? 104,
           chainLengthPx: anchor.chainLengthPx ?? null,
         };
@@ -1699,6 +1778,7 @@ export default function TryOnStudio({
                     fitNosePin={ov.fitNosePin}
                     noseSide={ov.noseSide}
                     chainFlexPct={ov.chainFlexPct ?? 104}
+                    maxEarringMm={ov.maxEarringMm}
                     enhanceClarity
                     className={
                       ov.singleEarring
@@ -1742,6 +1822,29 @@ export default function TryOnStudio({
               }
               return overlayNode;
             })}
+
+            {!wearer && (
+              <div
+                role="group"
+                aria-label="Who is trying on?"
+                className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 w-max max-w-[92%] rounded-2xl bg-[#091933]/90 backdrop-blur border border-white/10 px-5 py-4 text-center"
+              >
+                <p className="text-sm font-semibold text-white mb-3">Who is trying on?</p>
+                <div className="flex justify-center gap-2">
+                  {wearerOptions.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      aria-label={`Try on ${option.label} jewellery`}
+                      onClick={() => onSelectAudience?.(option.id)}
+                      className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold"
+                    >
+                      <span className="relative z-10">{option.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Top Overlay Badges */}
             <div className="absolute top-4 left-4 right-4 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
@@ -1919,6 +2022,104 @@ export default function TryOnStudio({
               </div>
             )}
 
+            {wornPlacementPiece && (() => {
+              const placement = getPiecePlacement(wornPlacementPiece);
+              const stack = normalizeEarringStack(
+                pieceAdjustments[wornPlacementPiece.id]?.earringStack
+              );
+              const pillClass = (isActive) =>
+                `rounded-full px-3 py-1 text-xs font-semibold transition border ${isActive
+                  ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                  : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                }`;
+              const setStackItem = (index, patch) =>
+                updateStack(wornPlacementPiece, (prev) => ({
+                  ...prev,
+                  items: prev.items.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+                }));
+              return (
+                <div className="w-full pb-3 border-b border-white/10">
+                  <div role="group" aria-label="Earring placement" className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 mr-1.5 font-semibold">
+                      Ear Placement:
+                    </span>
+                    {EARRING_PLACEMENTS.map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={placement === option.id}
+                        onClick={() => {
+                          // Dragged offsets belong to the previous spot on the ear
+                          updatePieceAdj(wornPlacementPiece.id, {
+                            earringPlacement: option.id,
+                            manualOffset: { x: 0, y: 0 },
+                            manualOffsetsByKey: {},
+                          });
+                          onSelectPiece?.(wornPlacementPiece);
+                        }}
+                        className={pillClass(placement === option.id)}
+                      >
+                        <span className="relative z-10">{option.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {placement === 'stacked-lobe' && (
+                    <div className="mt-3 space-y-2">
+                      <div role="group" aria-label="Number of stacked earrings" className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs text-slate-200 mr-1.5">Earrings per ear</span>
+                        {STACK_COUNTS.map((count) => (
+                          <button
+                            key={count}
+                            type="button"
+                            aria-pressed={stack.count === count}
+                            onClick={() => updateStack(wornPlacementPiece, (prev) => ({ ...prev, count }))}
+                            className={pillClass(stack.count === count)}
+                          >
+                            <span className="relative z-10">{count}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {stack.items.slice(0, stack.count).map((item, i) => {
+                        const gapRange = i === 0 ? STACK_BASE_RANGE : STACK_GAP_RANGE;
+                        return (
+                          <div key={i} className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-200">
+                            <span className="w-16 font-semibold">Earring {i + 1}</span>
+                            <label className="flex items-center gap-2">
+                              <span>{i === 0 ? 'Height' : 'Spacing'}</span>
+                              <input
+                                type="range"
+                                aria-label={`Earring ${i + 1} ${i === 0 ? 'height' : 'spacing'}`}
+                                min={gapRange.min}
+                                max={gapRange.max}
+                                step={gapRange.step}
+                                value={item.gap}
+                                onChange={(e) => setStackItem(i, { gap: parseFloat(e.target.value) })}
+                                className="accent-[#D4AF63]"
+                              />
+                            </label>
+                            <label className="flex items-center gap-2">
+                              <span>Alignment</span>
+                              <input
+                                type="range"
+                                aria-label={`Earring ${i + 1} alignment`}
+                                min={STACK_ALIGN_RANGE.min}
+                                max={STACK_ALIGN_RANGE.max}
+                                step={STACK_ALIGN_RANGE.step}
+                                value={item.align}
+                                onChange={(e) => setStackItem(i, { align: parseFloat(e.target.value) })}
+                                className="accent-[#D4AF63]"
+                              />
+                            </label>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {wornRingPiece && (
               <div className="flex flex-wrap items-center justify-between gap-2 w-full pb-3 border-b border-white/10">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -2067,6 +2268,7 @@ export default function TryOnStudio({
                   overlayPos: selectedPiece?.defaultPos || { x: 50, y: 58, scale: 1 },
                   manualOffset: { x: 0, y: 0 },
                   manualOffsetsByKey: {},
+                  earringStack: undefined,
                   scaleMultiplier: 1,
                   rotation: 0,
                 })
@@ -2121,11 +2323,11 @@ export default function TryOnStudio({
             </span>
           </div>
 
+          {wearer && (
           <div className="mb-4">
             <CategoryFilter
               compact
-              includeAllAudience
-              selectedAudience={selectedAudience}
+              selectedAudience={wearer}
               selectedSubcategory={selectedSubcategory}
               selectedMetal={selectedMetal}
               onSelectAudience={onSelectAudience}
@@ -2136,6 +2338,7 @@ export default function TryOnStudio({
               metalOptions={metalOptions}
             />
           </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3 overflow-y-auto pr-1">
             {catalogLoading && pieces.length === 0 ? (
@@ -2163,6 +2366,12 @@ export default function TryOnStudio({
                   </button>
                 )}
               </div>
+            ) : !wearer ? (
+              <div className="rounded-xl bg-white/[0.04] border border-white/10 p-5 text-center">
+                <p className="text-sm font-medium text-white">
+                  Choose Women's or Men's on the mirror to see matching jewellery.
+                </p>
+              </div>
             ) : filteredPieces.length === 0 ? (
               <div className="rounded-xl bg-white/[0.04] border border-white/10 p-5 text-center">
                 <p className="text-sm font-medium text-white mb-1">
@@ -2174,7 +2383,7 @@ export default function TryOnStudio({
                 {onResetFilters && (
                   <button
                     type="button"
-                    onClick={onResetFilters}
+                    onClick={handleResetStudioFilters}
                     className="rounded-full px-4 py-1.5 text-xs font-semibold bg-gold-400/20 border border-gold-300 text-gold-200 hover:bg-gold-400/30 transition"
                   >
                     Reset Filters

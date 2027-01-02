@@ -314,8 +314,11 @@ export function normalizeBackendProduct(product, genderCategories = []) {
   const matchedGc = genderCategories.find(
     (gc) => gc.genderCategoryId === product.genderCategoryId
   );
-  const genderName = product.gender || matchedGc?.genderName || 'Female';
   const categoryName = product.category || matchedGc?.categoryName || 'Necklace';
+  // A "Gents ..." category is always men's jewellery, even if the gender was saved wrongly
+  const genderName = /^(gents?|men'?s)\b/i.test(categoryName.trim())
+    ? 'Male'
+    : product.gender || matchedGc?.genderName || 'Female';
   const svgType = mapCategoryToSvgType(categoryName);
   const finish = mapMetalToFinish(product.metalType || 'Gold');
 

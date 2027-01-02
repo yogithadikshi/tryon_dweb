@@ -1,3 +1,5 @@
+import { buildEarFrame, refineEarFrame, smoothEarFrame } from './earringPlacementService';
+
 const MEDIAPIPE_BASE = `${process.env.PUBLIC_URL || ''}/mediapipe`;
 const WASM_LOCAL_PATH = `${MEDIAPIPE_BASE}/wasm`;
 const VISION_BUNDLE_URL = `${MEDIAPIPE_BASE}/vision_bundle.mjs`;
@@ -1358,6 +1360,7 @@ export function computeFaceAnchors(
     audience = '',
     poseLandmarks = null,
     noseSide = 'auto',
+    analyzeEar = false,
   } = {}
 ) {
   // For necklaces, prioritize body/shoulder landmarks blended cleanly with face neck midline
@@ -1423,7 +1426,7 @@ export function computeFaceAnchors(
   const faceScaleUnit = (neutralWidthPx / REF_STAGE_W) * 100;
 
   if (zone === 'earrings') {
-    const earScale = clamp(faceScaleUnit / 38, 0.22, 1.65);
+    const earScale = clamp(faceScaleUnit / 38, 0.08, 3);
     const faceCenterPx = (leftCheek.px + rightCheek.px) * 0.5;
     const leftOutward = leftJaw.px < faceCenterPx ? -1 : 1;
     const rightOutward = rightJaw.px < faceCenterPx ? -1 : 1;
@@ -1489,7 +1492,8 @@ export function computeFaceAnchors(
       eyePt,
       geomDist
     ) => {
-      if (!mediaEl || !mediaW || !mediaH || typeof document === 'undefined') return geomDist;
+      const fallback = { offset: geomDist, lift: null };
+      if (!mediaEl || !mediaW || !mediaH || typeof document === 'undefined') return fallback;
       const isVid =
         typeof mediaEl.videoWidth === 'number' &&
         mediaEl.readyState >= 2 &&
@@ -1498,14 +1502,14 @@ export function computeFaceAnchors(
         typeof mediaEl.naturalWidth === 'number' &&
         mediaEl.complete &&
         mediaEl.naturalWidth > 0;
-      if (!isVid && !isImg) return geomDist;
+      if (!isVid && !isImg) return fallback;
 
       try {
         if (!earSampleCanvas) {
           earSampleCanvas = document.createElement('canvas');
           earSampleCtx = earSampleCanvas.getContext('2d', { willReadFrequently: true });
         }
-        if (!earSampleCtx) return geomDist;
+        if (!earSampleCtx) return fallback;
 
         const scale =
           objectFit === 'contain'
@@ -1551,7 +1555,7 @@ export function computeFaceAnchors(
         sg /= refN;
         sb /= refN;
         const sLuma = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-        if (sLuma < 24) return geomDist;
+        if (sLuma < 24) return fallback;
 
         // Crop small tight ROI covering earlobe outward scan up to 0.155 * neutralWidthPx
         const maxScan = neutralWidthPx * 0.155;
@@ -1561,7 +1565,8 @@ export function computeFaceAnchors(
         const vPadSrc = vertPad / Math.max(0.05, scale);
         const sx0 = clamp(Math.floor(Math.min(pStart.sx, pEnd.sx) - vPadSrc), 0, mediaW - 2);
         const sx1 = clamp(Math.ceil(Math.max(pStart.sx, pEnd.sx) + vPadSrc), sx0 + 2, mediaW);
-        const sy0 = clamp(Math.floor(Math.min(pStart.sy, pEnd.sy) - vPadSrc), 0, mediaH - 2);
+        const liftPadSrc = (neutralWidthPx * 0.13) / Math.max(0.05, scale);
+        const sy0 = clamp(Math.floor(Math.min(pStart.sy, pEnd.sy) - Math.max(vPadSrc, liftPadSrc)), 0, mediaH - 2);
         const sy1 = clamp(Math.ceil(Math.max(pStart.sy, pEnd.sy) + vPadSrc), sy0 + 2, mediaH);
         const cropW = sx1 - sx0;
         const cropH = sy1 - sy0;
@@ -1626,18 +1631,45 @@ export function computeFaceAnchors(
           }
         }
 
+        let offset = geomDist;
         if (rimDist > minRim && totalSteps >= 4 && skinSteps / totalSteps >= 0.35) {
           const centerOffset = rimDist * 0.46;
-          return clamp(
+          offset = clamp(
             centerOffset,
             geomDist * 0.85,
             Math.min(neutralWidthPx * 0.11, geomDist * 1.75)
           );
         }
+
+        // Ears end at different heights on different people. When there is background or hair at
+        // the anchor, find the bottom edge of the lobe above it so the earring sits on the skin.
+        const anchorX = lobePx + outDirX * offset;
+        const anchorY = lobePy + outDirY * offset;
+        const colSpread = Math.max(1.5, neutralWidthPx * 0.01);
+        const isLobeRow = (up) => {
+          let hits = 0;
+          for (let k = -2; k <= 2; k++) {
+            if (isSkinPixel(anchorX + (k * colSpread) / 2, anchorY - up)) hits++;
+          }
+          return hits >= 3;
+        };
+        const lobeDepth = neutralWidthPx * 0.035;
+        const maxLift = neutralWidthPx * 0.085;
+        const vStep = Math.max(0.5, neutralWidthPx * 0.003);
+        let lift = 0;
+        if (!isLobeRow(-lobeDepth) && !isLobeRow(-lobeDepth - vStep * 2)) {
+          for (let up = -lobeDepth; up <= maxLift; up += vStep) {
+            if (isLobeRow(up) && isLobeRow(up + vStep * 2) && isLobeRow(up + vStep * 4)) {
+              lift = up + lobeDepth;
+              break;
+            }
+          }
+        }
+        return { offset, lift };
       } catch {
         // Ignore CORS-tainted media frames silently and keep geometric fallback
       }
-      return geomDist;
+      return fallback;
     };
 
     // Calibrated geometric projection onto the fleshy earlobe center
@@ -1693,7 +1725,7 @@ export function computeFaceAnchors(
     const rightOutDirX = latAxisX * rightAxisSign;
     const rightOutDirY = latAxisY * rightAxisSign;
 
-    const leftProjPx = showLeftAnchor
+    const { offset: leftProjPx, lift: leftLiftPx } = showLeftAnchor
       ? measureEarlobeCenterOffset(
           leftLobeBasePx,
           leftLobeBasePy,
@@ -1703,8 +1735,8 @@ export function computeFaceAnchors(
           leftEye,
           leftGeomDist
         )
-      : leftGeomDist;
-    const rightProjPx = showRightAnchor
+      : { offset: leftGeomDist, lift: null };
+    const { offset: rightProjPx, lift: rightLiftPx } = showRightAnchor
       ? measureEarlobeCenterOffset(
           rightLobeBasePx,
           rightLobeBasePy,
@@ -1714,12 +1746,17 @@ export function computeFaceAnchors(
           rightEye,
           rightGeomDist
         )
-      : rightGeomDist;
+      : { offset: rightGeomDist, lift: null };
 
     const leftAnchor = {
       key: 'ear-left',
       x: clamp(toPctX(leftLobeBasePx + leftOutDirX * leftProjPx), 2, 98),
-      y: clamp(toPctY(leftLobeBasePy + leftOutDirY * leftProjPx), 6, 94),
+      y: clamp(
+        toPctY(leftLobeBasePy + leftOutDirY * leftProjPx - (leftLiftPx || 0)),
+        6,
+        94
+      ),
+      lobeLift: leftLiftPx === null ? null : toPctY(leftLiftPx),
       scale: earScale * (leftFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.35,
       rotateX: clamp(pitchDeg * 0.45, -8, 8),
@@ -1729,13 +1766,72 @@ export function computeFaceAnchors(
     const rightAnchor = {
       key: 'ear-right',
       x: clamp(toPctX(rightLobeBasePx + rightOutDirX * rightProjPx), 2, 98),
-      y: clamp(toPctY(rightLobeBasePy + rightOutDirY * rightProjPx), 6, 94),
+      y: clamp(
+        toPctY(rightLobeBasePy + rightOutDirY * rightProjPx - (rightLiftPx || 0)),
+        6,
+        94
+      ),
+      lobeLift: rightLiftPx === null ? null : toPctY(rightLiftPx),
       scale: earScale * (rightFacing ? 1 + Math.abs(yawOffset) * 0.08 : 1),
       rotation: roll * 0.35,
       rotateX: clamp(pitchDeg * 0.45, -8, 8),
       rotateY: yawDeg,
       opacity: showRightAnchor ? 1 : 0,
     };
+
+    // Describe each whole ear so earrings can also be placed above the lobe
+    const describeEar = (anchor, side) => {
+      const frame = buildEarFrame({
+        ...side,
+        noseBase: landmarks[2] ? toBox(2) : null,
+        noseTip,
+        leftCheek,
+        rightCheek,
+        faceUp: { x: -uxPx, y: -uyPx },
+        neutralWidthPx,
+        anchorScale: anchor.scale,
+        boxW: safeBoxW,
+        boxH: safeBoxH,
+      });
+      if (!analyzeEar || !anchor.opacity) return frame;
+      return refineEarFrame(frame, {
+        lobe: { px: (anchor.x / 100) * safeBoxW, py: (anchor.y / 100) * safeBoxH },
+        neutralWidthPx,
+        skinPoint: {
+          px: side.cheek.px * 0.62 + side.eye.px * 0.38,
+          py: side.cheek.py * 0.68 + side.eye.py * 0.32,
+        },
+        mediaEl,
+        mediaW,
+        mediaH,
+        boxW: safeBoxW,
+        boxH: safeBoxH,
+        mirrored,
+        objectFit,
+      });
+    };
+    leftAnchor.ear = describeEar(leftAnchor, {
+      attachLow: left93,
+      attachHigh: landmarks[127] ? toBox(127) : null,
+      brow: landmarks[105] ? toBox(105) : null,
+      cheek: leftCheek,
+      eye: leftEye,
+      outDir: { x: leftOutDirX, y: leftOutDirY },
+      outward: leftOutward,
+      lobeOutPx: leftProjPx,
+      lobeLiftPx: leftLiftPx,
+    });
+    rightAnchor.ear = describeEar(rightAnchor, {
+      attachLow: right323,
+      attachHigh: landmarks[356] ? toBox(356) : null,
+      brow: landmarks[334] ? toBox(334) : null,
+      cheek: rightCheek,
+      eye: rightEye,
+      outDir: { x: rightOutDirX, y: rightOutDirY },
+      outward: rightOutward,
+      lobeOutPx: rightProjPx,
+      lobeLiftPx: rightLiftPx,
+    });
     return {
       trackedLabel: 'Face & Ear Landmarks Active',
       anchors: [leftAnchor, rightAnchor],
@@ -2952,8 +3048,20 @@ export function smoothAnchors(prevAnchors, nextAnchors, dtMs = REF_FRAME_MS) {
           ? TIKKA_ANCHOR_FOLLOW
           : FACE_ANCHOR_FOLLOW;
 
+    // The lobe edge is measured from pixels, so ease it slowly instead of letting it wobble
+    let lobeLift;
+    let targetY = next.y;
+    if (next.lobeLift !== undefined) {
+      const measured = next.lobeLift ?? prev.lobeLift ?? null;
+      lobeLift =
+        measured === null || prev.lobeLift == null
+          ? measured
+          : prev.lobeLift + (measured - prev.lobeLift) * frameRateGain(0.1, dtMs);
+      targetY = next.y + (next.lobeLift || 0) - (lobeLift || 0);
+    }
+
     const dx = next.x - prev.x;
-    const dy = next.y - prev.y;
+    const dy = targetY - prev.y;
     const distance = Math.hypot(dx, dy);
     let settledFrames;
     let moveGain;
@@ -2988,6 +3096,13 @@ export function smoothAnchors(prevAnchors, nextAnchors, dtMs = REF_FRAME_MS) {
       rotateY: followAngle(prev.rotateY ?? 0, next.rotateY ?? 0),
       ambientLight: next.ambientLight || null,
     };
+    if (lobeLift !== undefined) smoothed.lobeLift = lobeLift;
+    if (next.ear) {
+      smoothed.ear = smoothEarFrame(prev.ear, next.ear, {
+        slowGain: frameRateGain(0.1, dtMs),
+        getAngleGain: (deg) => followGain(deg, follow.angle, dtMs),
+      });
+    }
     if (settledFrames !== undefined) smoothed.settledFrames = settledFrames;
     if (next.key === 'necklace') {
       const prevYaw = prev.yawOffset ?? 0;

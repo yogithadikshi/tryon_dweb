@@ -993,6 +993,87 @@ function cropStudFrontCanvas(srcCanvas) {
   return { canvas: outCanvas, forceIsStud: true };
 }
 
+// The try-on overlay box (96x144 px at 0.64 scale) is this tall in real life, taking the
+// ear-to-ear face width used as the size reference as 145 mm.
+const EARRING_BOX_HEIGHT_MM = 41.6;
+const EARRING_BOX_ASPECT = 96 / 144;
+const WOMENS_STUD_MM = 13;
+const GENTS_STUD_MM = 8;
+
+/**
+ * Decides from the silhouette whether an earring sits on the lobe (stud) or hangs from it.
+ * Wide chandbalis are as compact as a stud, but start with a narrow top above a much wider
+ * body; hoops are compact too, but have an empty centre.
+ */
+export function classifyEarringShape({ widthPx, heightPx, topWidthRatio = 1, centerFill = 1 }) {
+  if (heightPx > widthPx * 1.28) return 'drop';
+  if (centerFill < 0.3) return 'drop';
+  if (topWidthRatio < 0.45) return 'drop';
+  return 'stud';
+}
+
+/**
+ * Real-life earring height in mm. Product photos carry no scale, so hanging earrings share
+ * the same overall face area: slim ones come out longer, wide ones shorter.
+ */
+export function getEarringHeightMm({ aspect, isStud, isGents = false }) {
+  const a = Math.min(2, Math.max(0.2, aspect || 0.5));
+  if (isStud) {
+    const largestSide = isGents ? GENTS_STUD_MM : WOMENS_STUD_MM;
+    return a > 1 ? largestSide / a : largestSide;
+  }
+  return Math.min(62, Math.max(26, 34 / Math.sqrt(a)));
+}
+
+/** Scale for the earring image inside its overlay box so it is drawn at its real-life size. */
+export function getEarringFitScale(meta, { pairMeta = null, isGents = false, maxMm = null } = {}) {
+  // Without a readable photo the picture fills the whole box
+  if (!meta?.aspect) return maxMm ? (maxMm.drop ?? 34) / EARRING_BOX_HEIGHT_MM : 1;
+  // Both earrings of a pair must match even if one photo crop is slightly different
+  const aspect = pairMeta?.aspect ? (meta.aspect + pairMeta.aspect) / 2 : meta.aspect;
+  let heightMm = getEarringHeightMm({ aspect, isStud: meta.isStud, isGents });
+  // Some ear placements only have room for a small piece; limit its longest side
+  const limitMm = maxMm ? (meta.isStud ? maxMm.stud : maxMm.drop) : null;
+  if (limitMm) heightMm = Math.min(heightMm, limitMm / Math.max(1, aspect));
+  const drawnHeightMm = EARRING_BOX_HEIGHT_MM * Math.min(1, EARRING_BOX_ASPECT / meta.aspect);
+  return heightMm / drawnHeightMm;
+}
+
+/** Measures how narrow the top is compared with the widest row, and how filled the centre is. */
+function measureEarringSilhouette(data, w, { minX, minY, fgW, fgH }) {
+  let widest = 1;
+  let topSum = 0;
+  let topRows = 0;
+  let centerHits = 0;
+  let centerTotal = 0;
+  for (let row = 0; row < fgH; row++) {
+    let first = -1;
+    let last = -1;
+    const inCenterRow = row >= fgH * 0.35 && row <= fgH * 0.65;
+    for (let col = 0; col < fgW; col++) {
+      const filled = data[((minY + row) * w + minX + col) * 4 + 3] > 20;
+      if (filled) {
+        if (first === -1) first = col;
+        last = col;
+      }
+      if (inCenterRow && col >= fgW * 0.35 && col <= fgW * 0.65) {
+        centerTotal++;
+        if (filled) centerHits++;
+      }
+    }
+    const extent = first === -1 ? 0 : last - first + 1;
+    if (extent > widest) widest = extent;
+    if (row >= fgH * 0.08 && row <= fgH * 0.22) {
+      topSum += extent;
+      topRows++;
+    }
+  }
+  return {
+    topWidthRatio: topRows ? topSum / topRows / widest : 1,
+    centerFill: centerTotal ? centerHits / centerTotal : 1,
+  };
+}
+
 function finalizeStudCenteredEarring(canvas, forceIsStud = false) {
   const w = canvas.width;
   const h = canvas.height;
@@ -1021,7 +1102,13 @@ function finalizeStudCenteredEarring(canvas, forceIsStud = false) {
 
   const fgW = maxX - minX + 1;
   const fgH = maxY - minY + 1;
-  const isCompactStud = forceIsStud || fgH <= fgW * 1.28;
+  const isCompactStud =
+    forceIsStud ||
+    classifyEarringShape({
+      widthPx: fgW,
+      heightPx: fgH,
+      ...measureEarringSilhouette(data, w, { minX, minY, fgW, fgH }),
+    }) === 'stud';
 
   // Compact studs attach at their center post; drop/jhumka earrings attach at the top stud/hook (~16%)
   const bandStartY = isCompactStud ? minY + Math.floor(fgH * 0.18) : minY;
