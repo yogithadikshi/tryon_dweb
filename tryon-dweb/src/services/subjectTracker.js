@@ -535,13 +535,11 @@ function handCost(hand, person, W, H) {
 }
 
 /**
- * The wearer's hand among all hands in view, or -1. Another person's hand is never returned.
- * `last` is the hand used in the previous frame ({ x, y, size }).
+ * All hands belonging to the wearer, ordered with the primary hand first.
  */
-export function pickSubjectHand(hands, people, primary, W, H, last = null) {
+export function pickSubjectHands(hands, people, primary, W, H, last = null) {
   const others = people.filter((p) => p !== primary);
-  let best = -1;
-  let bestRank = -Infinity;
+  const picked = [];
   (hands || []).forEach((landmarks, i) => {
     if (!(landmarks?.length >= 21)) return;
     const hand = measureHand(landmarks, W, H);
@@ -562,10 +560,17 @@ export function pickSubjectHand(hands, people, primary, W, H, last = null) {
     }
     if (!ok) return;
     const rank = hand.size * (continues ? 2.5 : 1);
-    if (rank > bestRank) {
-      bestRank = rank;
-      best = i;
-    }
+    picked.push({ i, rank });
   });
-  return best;
+  picked.sort((a, b) => b.rank - a.rank);
+  return picked.slice(0, 2).map((entry) => entry.i);
+}
+
+/**
+ * The wearer's hand among all hands in view, or -1. Another person's hand is never returned.
+ * `last` is the hand used in the previous frame ({ x, y, size }).
+ */
+export function pickSubjectHand(hands, people, primary, W, H, last = null) {
+  const list = pickSubjectHands(hands, people, primary, W, H, last);
+  return list.length ? list[0] : -1;
 }
