@@ -5568,6 +5568,7 @@ export function unwrapEllipticalBraceletData(
   const wireCenterY = new Float32Array(angleBins);
   const backInnerBoundY = rayCy - Math.max(4, ry * 0.08);
   const wireHalfCap = Math.max(4, backPeakSpan * 0.68);
+  let frontFocalExtraSpan = frontPeakSpan;
   if (isFocalSlimBand) {
     for (let b = 0; b < angleBins; b++) {
       if (!validBins[b]) continue;
@@ -5588,6 +5589,65 @@ export function unwrapEllipticalBraceletData(
       }
       wireCenterX[b] = sw > 0 ? sx / sw : baseX;
       wireCenterY[b] = sw > 0 ? sy / sw : baseY;
+    }
+
+    // Refine wire centerline to sub-pixel precision perpendicular to ellipse curve and apply circular smoothing
+    // on continuous outer wire arcs so slim strings around both wrist edges are 100% wave-free.
+    const refinedX = new Float32Array(wireCenterX);
+    const refinedY = new Float32Array(wireCenterY);
+    const wireScanR = Math.max(6, Math.min(20, backPeakSpan * 0.95));
+    for (let b = 0; b < angleBins; b++) {
+      if (!validBins[b]) continue;
+      const th = (b / angleBins) * Math.PI * 2;
+      let nx = ry * Math.cos(th);
+      let ny = rx * Math.sin(th);
+      const nLen = Math.hypot(nx, ny) || 1;
+      nx /= nLen;
+      ny /= nLen;
+      const cx0 = wireCenterX[b];
+      const cy0 = wireCenterY[b];
+      let sumW = 0;
+      let sumWt = 0;
+      for (let t = -wireScanR; t <= wireScanR; t += 0.5) {
+        const [, , , a] = samplePremulBilinear(
+          workData,
+          workW,
+          workH,
+          cx0 + nx * t,
+          cy0 + ny * t
+        );
+        if (a > 24) {
+          sumW += a;
+          sumWt += a * t;
+        }
+      }
+      if (sumW > 0) {
+        const shiftT = sumWt / sumW;
+        if (Math.abs(shiftT) <= wireScanR * 0.65) {
+          refinedX[b] = cx0 + nx * shiftT;
+          refinedY[b] = cy0 + ny * shiftT;
+        }
+      }
+    }
+    for (let b = 0; b < angleBins; b++) {
+      if (!validBins[b]) continue;
+      let sw = 0;
+      let sx = 0;
+      let sy = 0;
+      const baseY = refinedY[b];
+      for (let k = -3; k <= 3; k++) {
+        const nb = (b + k + angleBins) % angleBins;
+        if (!validBins[nb]) continue;
+        if (Math.abs(refinedY[nb] - baseY) > 12) continue;
+        const wK = 1 / (1 + Math.abs(k) * 0.5);
+        sx += refinedX[nb] * wK;
+        sy += refinedY[nb] * wK;
+        sw += wK;
+      }
+      if (sw > 0) {
+        wireCenterX[b] = sx / sw;
+        wireCenterY[b] = sy / sw;
+      }
     }
 
     // Find contiguous tall motif span in front (sinT >= 0.45) around focal peak
@@ -5622,7 +5682,7 @@ export function unwrapEllipticalBraceletData(
     ) {
       mRight++;
     }
-    const transW = hasBypassCenterpiece ? 9 : 6;
+    const transW = hasBypassCenterpiece ? 9 : 8;
     const spanB0 = Math.max(1, mLeft - transW);
     const spanB1 = Math.min(angleBins - 2, mRight + transW);
     const xStartSpan = wireCenterX[spanB0];
@@ -5637,6 +5697,23 @@ export function unwrapEllipticalBraceletData(
       ? motifMidYs[Math.floor(motifMidYs.length * 0.5)]
       : wireCenterY[peakB];
 
+    // On single-stem focal cuffs (e.g. WBD001 Tulip), follow the linear chord connecting the actual
+    // entry wire (mLeft - 1) to exit wire (mRight + 1) so left & right strings meet at v=0.5 with zero Z-step,
+    // expanding focal span headroom dynamically so upper/lower diamond heads remain 100% unclipped.
+    const yLeftExit = wireCenterY[Math.max(0, mLeft - 1)] || wireCenterY[mLeft];
+    const yRightExit = wireCenterY[Math.min(angleBins - 1, mRight + 1)] || wireCenterY[mRight];
+    let chordHeadroom = 0;
+    if (!hasBypassCenterpiece) {
+      for (let b = mLeft; b <= mRight; b++) {
+        if (!validBins[b]) continue;
+        const uMotif = mRight > mLeft ? (b - mLeft) / (mRight - mLeft) : 0.5;
+        const chordY = yLeftExit * (1 - uMotif) + yRightExit * uMotif;
+        const topReach = Math.abs(chordY - (pyMidBins[b] + tInBins[b]));
+        const botReach = Math.abs((pyMidBins[b] + tOutBins[b]) - chordY);
+        chordHeadroom = Math.max(chordHeadroom, topReach * 2.18, botReach * 2.18);
+      }
+    }
+
     for (let b = 0; b < angleBins; b++) {
       const th = (b / angleBins) * Math.PI * 2;
       let nx = ry * Math.cos(th);
@@ -5648,11 +5725,25 @@ export function unwrapEllipticalBraceletData(
       wirePerpDy[b] = ny;
 
       if (b >= spanB0 && b <= spanB1) {
-        // Sweep X monotonically from left flanking wire -> across full centerpiece -> right flanking wire
-        // so zero diamond/gemstone columns get skipped or cut cleanly.
         const tSpan = spanB1 > spanB0 ? (b - spanB0) / (spanB1 - spanB0) : 0.5;
         smoothAbsX[b] = xStartSpan * (1 - tSpan) + xEndSpan * tSpan;
-        if (b >= mLeft && b <= mRight) {
+        if (!hasBypassCenterpiece) {
+          const uChord =
+            spanB1 > spanB0 ? Math.min(1, Math.max(0, (b - (mLeft - 1)) / Math.max(1, mRight + 1 - (mLeft - 1)))) : 0.5;
+          const chordY = yLeftExit * (1 - uChord) + yRightExit * uChord;
+          if (b >= mLeft - 1 && b <= mRight + 1) {
+            smoothAbsY[b] = chordY;
+            focalWeightBins[b] = 1.0;
+          } else if (b < mLeft - 1) {
+            const tw = 0.5 + 0.5 * Math.cos(((mLeft - 1 - b) / Math.max(1, mLeft - 1 - spanB0)) * Math.PI);
+            smoothAbsY[b] = wireCenterY[b] * (1 - tw) + chordY * tw;
+            focalWeightBins[b] = tw;
+          } else {
+            const tw = 0.5 + 0.5 * Math.cos(((b - (mRight + 1)) / Math.max(1, spanB1 - (mRight + 1))) * Math.PI);
+            smoothAbsY[b] = wireCenterY[b] * (1 - tw) + chordY * tw;
+            focalWeightBins[b] = tw;
+          }
+        } else if (b >= mLeft && b <= mRight) {
           smoothAbsY[b] = focalMidY;
           focalWeightBins[b] = 1.0;
         } else if (b < mLeft) {
@@ -5669,6 +5760,9 @@ export function unwrapEllipticalBraceletData(
         smoothAbsY[b] = wireCenterY[b];
         focalWeightBins[b] = 0.0;
       }
+    }
+    if (chordHeadroom > frontPeakSpan) {
+      frontFocalExtraSpan = chordHeadroom;
     }
   }
 
@@ -5706,7 +5800,7 @@ export function unwrapEllipticalBraceletData(
     let tMidLocal = (tStartLocal + tEndLocal) * 0.5 * cornerMidBlend;
     const frontFactor = Math.min(1, Math.max(0, (sinT + 0.35) / 0.70));
     const smoothTargetSpan = isFocalSlimBand
-      ? frontPeakSpan * 1.24
+      ? frontFocalExtraSpan * 1.15
       : (backPeakSpan * (1 - frontFactor) + frontPeakSpan * frontFactor) * 1.10;
     const localSafe = Math.min(
       (openWireLoop ? frontPeakSpan * 1.24 : smoothTargetSpan * 1.24),
@@ -5771,6 +5865,7 @@ export function unwrapEllipticalBraceletData(
       const sx = mx + dX * t;
       const sy = my + dY * t;
       if (isFocalSlimBand && sinT <= -0.25 && sy > backInnerBoundY) continue;
+      if (isFocalSlimBand && sinT >= 0.35 && sy < rayCy) continue;
       const [pr, pg, pb, pa] = samplePremulBilinear(workData, workW, workH, sx, sy);
       const dIdx = (oy * outW + ox) * 4;
       out[dIdx] = pr;
@@ -5826,7 +5921,7 @@ export async function prepareBraceletTextureStrip(
       : null;
 
   const isBangle = isBanglePiece(piece);
-  const cacheKey = `bracelet-v30|${imageUrl}|${backAngleUrl || ''}|${
+  const cacheKey = `bracelet-v32|${imageUrl}|${backAngleUrl || ''}|${
     isBangle ? 'bangle' : isGents ? 'gents' : 'std'
   }|${rawImage ? 'raw' : ringView}`;
   if (textureCache.has(cacheKey)) {
