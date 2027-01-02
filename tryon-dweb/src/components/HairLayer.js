@@ -16,7 +16,7 @@ const PENDANT_CLEAR = 0.5;
  * Redraws the wearer's own hair on top of the necklaces, so that hair lying over the neck and
  * shoulders covers them as it would in real life. Draws nothing when hair can't be detected, or
  * when it would hide a pendant: then the necklace is worn over the hair so the design stays visible.
- * `pendants` are { x, y, size } in percent of the stage (size: percent of its width).
+ * `pendants` are { x, y, size }: position in percent of the stage, pendant size in pixels.
  */
 export default function HairLayer({ mediaRef, mediaKey, live, zIndex, pendants = [] }) {
   const canvasRef = useRef(null);
@@ -82,7 +82,7 @@ export default function HairLayer({ mediaRef, mediaKey, live, zIndex, pendants =
       const share = Math.max(
         0,
         ...pendantsRef.current.map(({ x, y, size }) => {
-          const half = ((size / 100) * boxW) / 2;
+          const half = size / 2;
           let hits = 0;
           for (let i = 0; i < 64; i++) {
             const px = (x / 100) * boxW + (((i % 8) + 0.5) / 4 - 1) * half;
@@ -106,7 +106,7 @@ export default function HairLayer({ mediaRef, mediaKey, live, zIndex, pendants =
         if (!was) return true;
         const dx = ((x - was.x) / 100) * boxW;
         const dy = ((y - was.y) / 100) * boxH;
-        return Math.hypot(dx, dy) > (size / 100) * boxW * share;
+        return Math.hypot(dx, dy) > size * share;
       });
 
     const draw = (now) => {
@@ -156,8 +156,10 @@ export default function HairLayer({ mediaRef, mediaKey, live, zIndex, pendants =
       ctx.save();
       ctx.beginPath();
       pendantsRef.current.forEach(({ x, y, size }) => {
-        const unit = (size / 100) * boxW;
-        ctx.rect((x / 100) * boxW - unit * 3.2, (y / 100) * boxH - unit * 7, unit * 6.4, unit * 12);
+        // Whole pixels, or the edge of the area shows as a faint line
+        const left = Math.round((x / 100) * boxW - size * 3.2);
+        const top = Math.round((y / 100) * boxH - size * 7);
+        ctx.rect(left, top, Math.round(size * 6.4), Math.round(size * 12));
       });
       ctx.clip();
       ctx.setTransform(live ? -dpr : dpr, 0, 0, dpr, live ? pxW : 0, 0);

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AUDIENCE_CATEGORIES,
   filterJewelleryPieces,
@@ -59,11 +59,12 @@ import { getMediaTransform } from '../services/mediaTransform';
 import { renderTryOnPhoto } from '../services/saveTryOnService';
 import { resolveImageUrl } from '../services/api';
 import { drapeNecklaceImage } from '../services/necklaceDrapeService';
-import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
 import MaangTikkaOverlay from './MaangTikkaOverlay';
 import HairLayer from './HairLayer';
 import RingTryOnCanvas from './RingTryOnCanvas';
+import StudioCollectionPanel from './StudioCollectionPanel';
+import StudioToolbar, { StudioIcon, ToolButton } from './StudioToolbar';
 import SubjectPicker, { SubjectMarkers } from './SubjectPicker';
 import { isBanglePiece } from '../services/bangleAssetService';
 
@@ -99,6 +100,10 @@ function getMarkerPosition(head, { mediaW, mediaH, boxW, boxH, mirrored, objectF
   return { x: px, y: Math.max(13, y) };
 }
 
+// Room for a floating panel beside the person, and for one on each side
+const isWideScreen = () => window.innerWidth >= 1024;
+const fitsBothPanels = () => window.innerWidth >= 1280;
+
 // Men's jewellery is only for men and women's only for women
 function isPieceForWearer(piece, wearer) {
   return !wearer || !piece?.audience || piece.audience === wearer;
@@ -132,6 +137,17 @@ export default function TryOnStudio({
   onSelectSubcategory,
   onSelectMetal,
   onResetFilters,
+  showEarSubcategories = false,
+  earSubcategories,
+  selectedEarSubcategoryId = null,
+  onSelectEarSubcategory,
+  earSubcategoriesLoading = false,
+  earSubcategoriesError = '',
+  onRetryEarSubcategories,
+  subCategoryProducts = null,
+  subCategoryProductsLoading = false,
+  subCategoryProductsError = '',
+  onRetrySubCategoryProducts,
   selectedPiece,
   onSelectPiece,
   uploadedImage,
@@ -195,6 +211,8 @@ export default function TryOnStudio({
   const snapshotWearerRef = useRef(null);
   // Set when the detection models can't load; pieces are then placed by hand
   const [trackingFailed, setTrackingFailed] = useState(false);
+  const [collectionOpen, setCollectionOpen] = useState(isWideScreen);
+  const [adjustOpen, setAdjustOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [draggingPieceId, setDraggingPieceId] = useState(null);
   const [draggingAnchorKey, setDraggingAnchorKey] = useState(null);
@@ -215,6 +233,16 @@ export default function TryOnStudio({
   const wearerOptions = (audienceOptions?.length ? audienceOptions : AUDIENCE_CATEGORIES).filter(
     (option) => option.id !== 'all'
   );
+
+  // The page behind must not scroll while the studio fills the screen
+  useEffect(() => {
+    const { style } = document.documentElement;
+    const before = style.overflow;
+    style.overflow = 'hidden';
+    return () => {
+      style.overflow = before;
+    };
+  }, []);
 
   // Switching between Men and Women takes off everything that belongs to the other one
   useEffect(() => {
@@ -386,12 +414,6 @@ export default function TryOnStudio({
     }
     return { ...piece, primaryImageUrl: imgUrl };
   };
-
-  const effectivePiece = useMemo(
-    () => getEffectivePiece(selectedPiece),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedPiece, pieceAdjustments]
-  );
 
   // Reset ring pose smoothing when switching fingers or ring products
   useEffect(() => {
@@ -767,6 +789,8 @@ export default function TryOnStudio({
           return zoomCanvas;
         };
 
+        let stageW = 0;
+        let stageH = 0;
         const forgetPlacements = (keepHands) => {
           smoothedAnchorsByZoneRef.current = {};
           missedFramesByZoneRef.current = {};
@@ -800,6 +824,17 @@ export default function TryOnStudio({
           ) {
             lastVideoTimeRef.current = video.currentTime;
             const box = stage.getBoundingClientRect();
+            if (box.width !== stageW || box.height !== stageH) {
+              // Smoothing towards sizes from a different layout would leave the jewellery off
+              stageW = box.width;
+              stageH = box.height;
+              smoothedAnchorsByZoneRef.current = {};
+              smoothedAnkletsRef.current = {};
+              lastNecklacePoseRef.current = null;
+              smoothedRingPoseRef.current = null;
+              smoothedBraceletPoseRef.current = null;
+              wristPredictorRef.current.reset();
+            }
             const now = performance.now();
             const dtMs = lastFrameAt === null ? undefined : now - lastFrameAt;
             lastFrameAt = now;
@@ -1471,29 +1506,80 @@ export default function TryOnStudio({
     }
   };
 
-  const wrapperClass = isFullScreen
-    ? 'fixed inset-0 z-50 bg-[#050F21]/95 backdrop-blur-md flex flex-col'
-    : 'max-w-[1360px] mx-auto px-5 sm:px-10 pt-4 sm:pt-5 pb-8';
-
   const displayImage = uploadedImage || snapshotUrl;
   const shownPhoto = photoView?.source === displayImage && autoTrack ? photoView.url : displayImage;
   const showSubjects =
     Boolean(subjects) && autoTrack && hasTrackableZone && Boolean(wearer) &&
     subjects.live === !displayImage && (Boolean(displayImage) || cameraReady);
   const photoCanZoom = autoTrack && (Boolean(photoView) || !closeUp);
-  const filteredPieces = wearer
-    ? filterJewelleryPieces(pieces, {
-        audience: wearer,
-        category: selectedSubcategory,
-        metal: selectedMetal,
-        search: searchQuery,
-      })
-    : [];
+  // An earring style (Helix, Lobe, ...) has its own product list from the server
+  const earStyleSelected =
+    showEarSubcategories && wearer === 'womens' && selectedEarSubcategoryId !== null;
+  const filteredPieces = useMemo(
+    () =>
+      wearer
+        ? filterJewelleryPieces(earStyleSelected ? subCategoryProducts || [] : pieces, {
+            audience: wearer,
+            category: earStyleSelected ? 'All' : selectedSubcategory,
+            metal: selectedMetal,
+            search: searchQuery,
+          })
+        : [],
+    [wearer, earStyleSelected, subCategoryProducts, pieces, selectedSubcategory, selectedMetal, searchQuery]
+  );
 
   const handleResetStudioFilters = () => {
     onResetFilters?.();
     // Clearing the filters must not mix men's and women's jewellery again
     if (wearer) onSelectAudience?.(wearer);
+  };
+
+  // Everything the collection panel gets keeps its identity between tracking updates
+  const latestActions = useRef({});
+  latestActions.current = {
+    reset: handleResetStudioFilters,
+    select: onSelectPiece,
+    toggleLayer: handleToggleLayerPiece,
+  };
+  const [panelActions] = useState(() => ({
+    reset: () => latestActions.current.reset(),
+    select: (piece) => latestActions.current.select?.(piece),
+    toggleLayer: (piece) => latestActions.current.toggleLayer(piece),
+  }));
+  const collectionFilters = useMemo(
+    () => ({
+      selectedSubcategory,
+      selectedMetal,
+      onSelectAudience,
+      onSelectSubcategory,
+      onSelectMetal,
+      audienceOptions,
+      subcategoriesByAudience,
+      metalOptions,
+      showEarSubcategories,
+      earSubcategories,
+      selectedEarSubcategoryId,
+      onSelectEarSubcategory,
+      earSubcategoriesLoading,
+      earSubcategoriesError,
+      onRetryEarSubcategories,
+    }),
+    [
+      selectedSubcategory, selectedMetal, onSelectAudience, onSelectSubcategory, onSelectMetal,
+      audienceOptions, subcategoriesByAudience, metalOptions, showEarSubcategories, earSubcategories,
+      selectedEarSubcategoryId, onSelectEarSubcategory, earSubcategoriesLoading,
+      earSubcategoriesError, onRetryEarSubcategories,
+    ]
+  );
+
+  // Smaller screens have room for one panel at a time
+  const handleCollectionOpen = useCallback((open) => {
+    setCollectionOpen(open);
+    if (open && !fitsBothPanels()) setAdjustOpen(false);
+  }, []);
+  const handleToggleAdjust = () => {
+    if (!adjustOpen && !fitsBothPanels()) setCollectionOpen(false);
+    setAdjustOpen(!adjustOpen);
   };
 
   // Build live overlays for every worn non-ring/non-bracelet ornament simultaneously
@@ -1589,612 +1675,572 @@ export default function TryOnStudio({
   });
 
   return (
-    <div className={wrapperClass}>
-      {/* Header Bar inside Studio */}
+    <div className="studio-enter fixed inset-0 z-50 overflow-hidden bg-[#050F21] text-white">
+      <h1 className="sr-only">{isFullScreen ? 'Virtual Mirror Studio' : 'Virtual Try-On Atelier'}</h1>
+
       <div
-        className={`flex flex-wrap items-center justify-between gap-4 ${isFullScreen ? 'px-6 sm:px-10 py-4 border-b border-white/10 bg-[#091933]' : 'mb-4'
-          }`}
+        ref={stageRef}
+        aria-label="Virtual try-on stage"
+        onPointerMove={handlePointerMove}
+        onPointerUp={() => {
+          setIsDragging(false);
+          setDraggingPieceId(null);
+          setDraggingAnchorKey(null);
+        }}
+        onPointerLeave={() => {
+          setIsDragging(false);
+          setDraggingPieceId(null);
+          setDraggingAnchorKey(null);
+        }}
+        className="absolute inset-0 isolate overflow-hidden mirror-radial-bg select-none"
       >
-        <div>
-          <h1
-            className={`font-sans text-[26px] sm:text-[34px] font-bold tracking-[-0.02em] leading-tight ${isFullScreen ? 'text-white' : 'text-[#091933]'
-              }`}
-          >
-            <span>Virtual </span>
-            <span className="font-bold gold-shimmer-text bg-clip-text text-transparent pr-1">
-              {isFullScreen ? 'Mirror Studio' : 'Try-On Atelier'}
-            </span>
-          </h1>
-          <p className={`text-xs sm:text-sm mt-1 ${isFullScreen ? 'text-slate-300' : 'text-slate-600'}`}>
-            MediaPipe AI tracks your face, ears, nose, neck, and hand landmarks automatically—or drag to fine-tune.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleToggleMultiWear}
-            className={`rounded-full px-4 py-2 text-xs font-semibold border transition ${multiWear
-              ? 'bg-[#091933] text-gold-300 border-gold-400/60'
-              : isFullScreen
-                ? 'bg-white/10 text-white border-white/20'
-                : 'bg-white text-[#091933] border-[#091933]/20'
-              }`}
-          >
-            {multiWear ? `Multi-Wear: ON (${wornPieces.length})` : 'Multi-Wear: OFF'}
-          </button>
-
-          {hasTrackableZone && (
-            <button
-              type="button"
-              onClick={() => setAutoTrack((prev) => !prev)}
-              className={`rounded-full px-4 py-2 text-xs font-semibold border transition ${autoTrack
-                ? 'bg-[#091933] text-gold-300 border-gold-400/60'
-                : isFullScreen
-                  ? 'bg-white/10 text-white border-white/20'
-                  : 'bg-white text-[#091933] border-[#091933]/20'
-                }`}
-            >
-              {autoTrack ? 'MediaPipe AI: ON' : 'MediaPipe AI: OFF'}
-            </button>
-          )}
-
-          {uploadedImage && onClearUpload && (
-            <button
-              type="button"
-              onClick={() => {
-                onClearUpload();
-                setSnapshotUrl(null);
-                setCameraError('');
-                setCameraRetryKey((k) => k + 1);
-              }}
-              className={`rounded-full px-5 py-2 text-xs sm:text-sm font-medium border transition ${isFullScreen
-                ? 'border-gold-400/50 text-gold-300 bg-white/10 hover:bg-white/15'
-                : 'border-[#091933]/25 text-[#091933] bg-white hover:bg-ivory-200'
-                }`}
-            >
-              Live Camera
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onRequestUpload}
-            className={`rounded-full px-5 py-2 text-xs sm:text-sm font-medium border transition ${isFullScreen
-              ? 'border-white/20 text-white bg-white/5 hover:bg-white/10'
-              : 'border-[#091933]/20 text-[#091933] bg-white hover:bg-ivory-200'
-              }`}
-          >
-            Upload Portrait
-          </button>
-
-          {isFullScreen ? (
-            <button
-              type="button"
-              onClick={onClose}
-              className="gold-shimmer-btn rounded-full px-5 py-2 text-xs sm:text-sm font-semibold shadow-[0_0_20px_rgba(229,202,138,0.35)] hover:brightness-105 transition"
-            >
-              <span className="relative z-10">Exit Mirror</span>
-            </button>
-          ) : (
-            onClose && (
+        {/* Background Portrait / Camera Stream / Silhouette */}
+        {displayImage && (
+          // Fills the space beside a photo whose shape differs from the screen's
+          <div
+            aria-hidden="true"
+            className="absolute -inset-10 bg-cover bg-center blur-2xl brightness-[0.4] saturate-[0.8]"
+            style={{ backgroundImage: `url("${shownPhoto}")` }}
+          />
+        )}
+        {displayImage ? (
+          <img
+            ref={imageRef}
+            src={shownPhoto}
+            alt="Uploaded portrait for jewellery try-on"
+            onError={() => {
+              // e.g. a file type the browser can't show: nothing may float over an empty screen
+              setTrackedAnchorsByZone({});
+              setRingPose(null);
+              setBraceletPose(null);
+              setAnkletPoses([]);
+              setTrackingStatus("This photo can't be opened · Try a JPG or PNG");
+            }}
+            className="relative w-full h-full object-contain text-transparent"
+          />
+        ) : (activeMode === 'camera' || activeMode === 'capture') && !cameraError ? (
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className="w-full h-full object-cover -scale-x-100"
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center text-center px-6">
+            <div className="w-40 h-40 rounded-full border border-dashed border-white/15 flex items-center justify-center mb-5">
+              <svg viewBox="0 0 120 120" className="w-24 h-24 text-white/25" fill="none" aria-hidden="true">
+                <circle cx="60" cy="40" r="18" stroke="currentColor" strokeWidth="2" />
+                <path d="M26 102 C28 76, 92 76, 94 102" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </div>
+            <p className="font-sans text-xl font-semibold text-white mb-2">
+              {cameraError ? 'Camera Unavailable' : 'Portrait Mirror Ready'}
+            </p>
+            <p className="text-sm text-[#B7C3D7] max-w-md mb-5">
+              {cameraError ||
+                'Preview jewellery directly on the mirror canvas, upload a portrait photo, or switch to live camera.'}
+            </p>
+            <div className="flex flex-wrap justify-center gap-3">
+              {(mode === 'camera' || mode === 'capture') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCameraError('');
+                    setCameraRetryKey((k) => k + 1);
+                  }}
+                  className="rounded-full px-6 py-2.5 text-sm font-semibold border border-gold-400/55 text-gold-300 bg-white/10 hover:bg-white/15 transition"
+                >
+                  Retry Camera
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onClose}
-                className="rounded-full px-4 py-2 text-xs sm:text-sm font-semibold border border-[#091933]/20 text-[#091933] bg-white hover:bg-ivory-200 transition"
+                onClick={onRequestUpload}
+                className="gold-shimmer-btn rounded-full px-6 py-2.5 text-sm font-semibold shadow-[0_0_22px_rgba(229,202,138,0.35)]"
               >
-                ← Back to Collection
+                <span className="relative z-10">Upload Photo</span>
               </button>
-            )
+            </div>
+          </div>
+        )}
+
+        {/* 3D Ring & Bracelet WebGL Renderers (with finger/wrist occlusion & lighting) AND 2D Tracked Overlay(s) */}
+        <div data-try-on-layer className="contents">
+        {wornRingPiece && (() => {
+          const ringAdj = getPieceAdj(wornRingPiece);
+          const ringVisual = getEffectivePiece(wornRingPiece);
+          const hasBackOrSideUpload =
+            Boolean(ringAdj.activeImageUrl) &&
+            ringAdj.activeImageUrl !== wornRingPiece.primaryImageUrl;
+          return (
+            <RingTryOnCanvas
+              piece={ringVisual}
+              ringPose={autoTrack ? ringPose : null}
+              ringView={ringView}
+              rawRingImage={hasBackOrSideUpload}
+              rendererVersion="natural-3d-v2"
+              hideWhenUntracked={autoTrack && activeMode !== 'preview'}
+              manualOffset={ringAdj.manualOffset}
+              scaleMultiplier={ringAdj.scaleMultiplier}
+              rotationOffset={ringAdj.rotation}
+              fallbackPos={ringAdj.overlayPos}
+              canvasRefExternal={ringCanvasRef}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                let targetPiece = wornRingPiece;
+                if (wornBraceletPiece && stageRef.current) {
+                  const rect = stageRef.current.getBoundingClientRect();
+                  const px = ((e.clientX - rect.left) / rect.width) * 100;
+                  const py = ((e.clientY - rect.top) / rect.height) * 100;
+                  const bAdj = getPieceAdj(wornBraceletPiece);
+                  const rx = (autoTrack && ringPose ? ringPose.xPct : ringAdj.overlayPos.x) + (ringAdj.manualOffset?.x || 0);
+                  const ry = (autoTrack && ringPose ? ringPose.yPct : ringAdj.overlayPos.y) + (ringAdj.manualOffset?.y || 0);
+                  const bx = (autoTrack && braceletPose ? braceletPose.xPct : bAdj.overlayPos.x) + (bAdj.manualOffset?.x || 0);
+                  const by = (autoTrack && braceletPose ? braceletPose.yPct : bAdj.overlayPos.y) + (bAdj.manualOffset?.y || 0);
+                  if (Math.hypot(px - bx, py - by) < Math.hypot(px - rx, py - ry)) {
+                    targetPiece = wornBraceletPiece;
+                  }
+                }
+                onSelectPiece?.(targetPiece);
+                setDraggingPieceId(targetPiece.id);
+                setIsDragging(true);
+              }}
+            />
+          );
+        })()}
+
+        {wornBraceletPiece && (() => {
+          const bAdj = getPieceAdj(wornBraceletPiece);
+          const bVisual = getEffectivePiece(wornBraceletPiece);
+          const hasBackOrSideUpload =
+            Boolean(bAdj.activeImageUrl) &&
+            bAdj.activeImageUrl !== wornBraceletPiece.primaryImageUrl;
+          return (
+            <RingTryOnCanvas
+              variant="bracelet"
+              piece={bVisual}
+              ringPose={autoTrack ? braceletPose : null}
+              ringView={wornIsBangle ? 'front' : braceletView}
+              turnDeg={wornIsBangle ? bangleTurnDeg : 0}
+              autoSpin={wornIsBangle && bangleSpinning}
+              onTurnChange={setBangleTurnDeg}
+              rawRingImage={hasBackOrSideUpload}
+              rendererVersion="natural-3d-v2"
+              hideWhenUntracked={autoTrack && activeMode !== 'preview'}
+              manualOffset={bAdj.manualOffset}
+              scaleMultiplier={bAdj.scaleMultiplier}
+              rotationOffset={bAdj.rotation}
+              fallbackPos={bAdj.overlayPos}
+              canvasRefExternal={braceletCanvasRef}
+              interactive={!wornRingPiece}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                onSelectPiece?.(wornBraceletPiece);
+                setDraggingPieceId(wornBraceletPiece.id);
+                setIsDragging(true);
+              }}
+            />
+          );
+        })()}
+
+        {wornAnkletPiece && (() => {
+          const aAdj = getPieceAdj(wornAnkletPiece);
+          const poses = autoTrack && ankletPoses.length ? ankletPoses : [null];
+          return poses.map((pose) => (
+            <RingTryOnCanvas
+              key={pose?.side || 'manual'}
+              variant="bracelet"
+              piece={getEffectivePiece(wornAnkletPiece)}
+              ringPose={pose}
+              rendererVersion="natural-3d-v2"
+              hideWhenUntracked={autoTrack && !trackingFailed && activeMode !== 'preview'}
+              manualOffset={aAdj.manualOffset}
+              scaleMultiplier={aAdj.scaleMultiplier}
+              rotationOffset={aAdj.rotation}
+              fallbackPos={aAdj.overlayPos}
+              interactive={!wornRingPiece && !wornBraceletPiece}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                onSelectPiece?.(wornAnkletPiece);
+                setDraggingPieceId(wornAnkletPiece.id);
+                setDraggingAnchorKey(pose?.side || null);
+                setIsDragging(true);
+              }}
+            />
+          ));
+        })()}
+
+        {(() => {
+          const jawContour = activeOverlays.find(
+            (o) => o.drapeNecklace && Array.isArray(o.faceJawContour) && o.faceJawContour.length >= 12
+          )?.faceJawContour;
+          if (!jawContour) return null;
+          return (
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 w-full h-full"
+              viewBox="0 0 1 1"
+              preserveAspectRatio="none"
+              style={{ zIndex: -1 }}
+            >
+              <defs>
+                <filter id="jaw-mask-feather">
+                  <feGaussianBlur stdDeviation="0.005" />
+                </filter>
+                <mask
+                  id="face-neck-occlusion-mask"
+                  maskUnits="objectBoundingBox"
+                  maskContentUnits="objectBoundingBox"
+                >
+                  <rect x="0" y="0" width="1" height="1" fill="white" />
+                  <polygon
+                    points={jawContour
+                      .map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`)
+                      .join(' ')}
+                    fill="black"
+                    filter="url(#jaw-mask-feather)"
+                  />
+                </mask>
+              </defs>
+            </svg>
+          );
+        })()}
+
+        {activeOverlays.map((ov) => {
+          // Compensate scale for larger crisp high-res overlay containers so browsers downsample sharply instead of blurring up
+          const hiResScale = ov.singleEarring
+            ? ov.scale * 0.64
+            : ov.foldMaangTikka
+              ? ov.scale * 0.72
+              : ov.drapeNecklace
+                ? ov.scale * 0.89
+                : ov.fitNosePin || ov.fitWaist
+                  ? ov.scale
+                  : ov.scale * 0.85;
+          // Necklaces lie under the hair layer, everything else above it
+          const zIndex = ov.drapeNecklace
+            ? ov.isFocused ? 11 : 10
+            : ov.isFocused ? 20 : 13;
+          const rx = ov.rotateX || 0;
+          const ry = ov.rotateY || 0;
+          const yawVal = ov.yawOffset || 0;
+          const turnStrength =
+            ov.drapeNecklace && Math.abs(yawVal) > 0.17
+              ? Math.min(1, (Math.abs(yawVal) - 0.17) / 0.24)
+              : 0;
+          const turnMaskGradient =
+            turnStrength > 0.02
+              ? yawVal > 0
+                ? `linear-gradient(to right, #000 0%, #000 ${(
+                  92 -
+                  turnStrength * 36
+                ).toFixed(1)}%, transparent ${(100 - turnStrength * 14).toFixed(1)}%)`
+                : `linear-gradient(to left, #000 0%, #000 ${(
+                  92 -
+                  turnStrength * 36
+                ).toFixed(1)}%, transparent ${(100 - turnStrength * 14).toFixed(1)}%)`
+              : undefined;
+
+          const overlayNode = (
+            <div
+              key={ov.drapeNecklace ? `${ov.key}-inner` : ov.key}
+              role="presentation"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onSelectPiece?.(ov.piece);
+                setDraggingPieceId(ov.piece.id);
+                setDraggingAnchorKey(ov.anchorKey || null);
+                setIsDragging(true);
+              }}
+              style={{
+                left: `${ov.x}%`,
+                top: `${ov.y}%`,
+                opacity: ov.opacity ?? 1,
+                zIndex,
+                transition: 'opacity 100ms ease',
+                // A promoted layer is drawn at its unscaled size and then enlarged, which
+                // softens the design; a photo doesn't move, so it doesn't need one
+                willChange: displayImage ? undefined : 'transform',
+                WebkitMaskImage: turnMaskGradient,
+                maskImage: turnMaskGradient,
+                transformOrigin: ov.singleEarring
+                  ? '50% 9%'
+                  : ov.foldMaangTikka
+                    ? (() => {
+                      const cfp = ov.chainFlexPct ?? 104;
+                      const chainPct = (cfp / (100 + cfp)) * 100;
+                      return `50% ${chainPct.toFixed(1)}%`;
+                    })()
+                    : ov.drapeNecklace
+                      ? '50% 62%'
+                      : 'center center',
+                transform: `perspective(560px) ${ov.singleEarring
+                  ? 'translate(-50%, -9%)'
+                  : ov.foldMaangTikka
+                    ? (() => {
+                      const cfp = ov.chainFlexPct ?? 104;
+                      const chainPct = (cfp / (100 + cfp)) * 100;
+                      return `translate(-50%, -${chainPct.toFixed(1)}%)`;
+                    })()
+                    : ov.drapeNecklace
+                      ? 'translate(-50%, -62%)'
+                      : 'translate(-50%, -50%)'
+                  } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
+              }}
+              className={`pointer-events-auto absolute cursor-grab active:cursor-grabbing ${ov.drapeNecklace
+                ? 'drop-shadow-[0_2px_3px_rgba(24,12,2,0.45)]'
+                : ov.fitNosePin || ov.foldMaangTikka
+                  ? ''
+                  : 'drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]'
+                } touch-none`}
+              title={`Drag to fine-tune ${ov.piece.name}`}
+            >
+              <JewelleryVisual
+                piece={ov.pieceVisual}
+                singleEarring={ov.singleEarring}
+                earSide={ov.earSide}
+                foldMaangTikka={ov.foldMaangTikka}
+                ambientLight={ov.ambientLight}
+                drapeNecklace={ov.drapeNecklace}
+                fitNosePin={ov.fitNosePin}
+                noseSide={ov.noseSide}
+                chainFlexPct={ov.chainFlexPct ?? 104}
+                maxEarringMm={ov.maxEarringMm}
+                enhanceClarity
+                className={
+                  ov.singleEarring
+                    ? ov.isTracked
+                      ? 'w-24 h-36 pointer-events-none'
+                      : 'w-20 h-32 sm:w-24 sm:h-36 pointer-events-none'
+                    : ov.foldMaangTikka
+                      ? ov.isTracked
+                        ? 'w-[74px] h-[160px] pointer-events-none'
+                        : 'w-16 h-36 sm:w-[74px] sm:h-[160px] pointer-events-none'
+                      : ov.drapeNecklace
+                        ? ov.isTracked
+                          ? 'w-52 pointer-events-none'
+                          : 'w-44 sm:w-52 pointer-events-none'
+                        : ov.fitNosePin
+                          ? ov.isTracked
+                            ? 'w-8 h-9 pointer-events-none'
+                            : 'w-7 h-8 sm:w-8 sm:h-9 pointer-events-none'
+                          : ov.isTracked
+                            ? 'w-52 h-52 pointer-events-none'
+                            : 'w-44 h-44 sm:w-52 sm:h-52 pointer-events-none'
+                }
+              />
+            </div>
+          );
+
+          if (ov.foldMaangTikka && ov.head) {
+            return (
+              <MaangTikkaOverlay
+                key={`${ov.key}-head`}
+                piece={ov.pieceVisual}
+                head={ov.head}
+                x={ov.x}
+                y={ov.y}
+                sizeMultiplier={ov.userScale}
+                rotation={ov.userRotation}
+                opacity={ov.opacity ?? 1}
+                zIndex={zIndex}
+                shadowOffsetX={ov.ambientLight?.shadowOffsetX}
+                onPointerDown={overlayNode.props.onPointerDown}
+                fallback={overlayNode}
+              />
+            );
+          }
+
+          if (ov.drapeNecklace && Array.isArray(ov.faceJawContour) && ov.faceJawContour.length >= 12) {
+            return (
+              <div
+                key={ov.key}
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  zIndex,
+                  WebkitMask: 'url(#face-neck-occlusion-mask)',
+                  mask: 'url(#face-neck-occlusion-mask)',
+                }}
+              >
+                {overlayNode}
+              </div>
+            );
+          }
+          return overlayNode;
+        })}
+
+        {(displayImage || cameraReady) &&
+          activeOverlays.some((ov) => ov.drapeNecklace && ov.isTracked) && (
+          <HairLayer
+            mediaRef={displayImage ? imageRef : videoRef}
+            mediaKey={displayImage ? shownPhoto : 'camera'}
+            live={!displayImage}
+            zIndex={12}
+            pendants={activeOverlays
+              .filter((ov) => ov.drapeNecklace && ov.isTracked)
+              .map((ov) => ({ x: ov.x, y: ov.y, size: ov.scale * 38 }))}
+          />
+        )}
+        </div>
+
+        {showSubjects && (
+          <SubjectMarkers people={subjects.people} onSelect={handleSelectSubject} />
+        )}
+      </div>
+
+      {/* Selected jewellery and tracking status */}
+      <div className="pointer-events-none absolute top-4 left-4 z-30 flex items-start gap-2.5 max-w-[calc(100%-172px)] lg:max-w-[380px]">
+        {onClose && (
+          <button
+            type="button"
+            aria-label={isFullScreen ? 'Exit Mirror' : 'Back to Collection'}
+            title={isFullScreen ? 'Exit Mirror' : 'Back to Collection'}
+            onClick={onClose}
+            className="studio-glass pointer-events-auto shrink-0 w-11 h-11 rounded-full flex items-center justify-center text-white hover:text-gold-300 transition"
+          >
+            <StudioIcon name="back" />
+          </button>
+        )}
+        <div className="flex min-w-0 flex-col items-start gap-1.5">
+          <div className="studio-glass max-w-full rounded-[22px] px-4 min-h-[44px] py-1.5 flex flex-col justify-center">
+            {selectedPiece ? (
+              <>
+                <p className="truncate text-[13px] font-semibold leading-tight">{selectedPiece.name}</p>
+                <p className="truncate text-[11px] leading-tight mt-0.5 text-gold-300">
+                  {[
+                    selectedPiece.metal || selectedPiece.metalType,
+                    wornPieces.length > 1 && `${wornPieces.length} ornaments worn`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </>
+            ) : (
+              <p className="text-[12.5px] leading-snug">Select a piece from Collection Pieces to try on</p>
+            )}
+          </div>
+          {(cameraReady || displayImage) && (
+            <span className="studio-glass inline-flex items-center gap-1.5 rounded-2xl px-3 py-1 text-[11px] leading-snug text-emerald-300">
+              <span className="shrink-0 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              {trackingStatus}
+            </span>
           )}
         </div>
       </div>
 
-      {/* Main Workspace Grid */}
-      <div
-        className={`grid grid-cols-1 lg:grid-cols-12 gap-6 ${isFullScreen ? 'flex-1 p-5 sm:p-8 overflow-y-auto' : ''
+      {!wearer && (
+        <div
+          role="group"
+          aria-label="Who is trying on?"
+          className="studio-glass absolute bottom-[100px] left-1/2 -translate-x-1/2 z-30 w-max max-w-[92%] rounded-[22px] px-6 py-4 text-center"
+        >
+          <p className="text-sm font-semibold text-white mb-3">Who is trying on?</p>
+          <div className="flex justify-center gap-2">
+            {wearerOptions.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                aria-label={`Try on ${option.label} jewellery`}
+                onClick={() => onSelectAudience?.(option.id)}
+                className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold"
+              >
+                <span className="relative z-10">{option.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+
+      {showSubjects && (
+        <div className="pointer-events-none absolute inset-x-3 bottom-[100px] z-20 flex justify-center">
+          <SubjectPicker
+            people={subjects.people}
+            manual={subjects.manual}
+            paused={subjects.paused}
+            onSelect={handleSelectSubject}
+            onAuto={handleAutoSubject}
+          />
+        </div>
+      )}
+
+      {/* Fit controls: at the left on large screens, a sheet above the toolbar on small ones */}
+      <section
+        id="studio-adjust-panel"
+        aria-label="Adjust fit"
+        className={`studio-glass absolute z-40 flex flex-col overflow-hidden rounded-[24px] transition-[opacity,transform,visibility] duration-300
+          inset-x-3 bottom-[100px] max-h-[44vh]
+          lg:right-auto lg:left-4 lg:w-[308px] lg:max-h-[calc(100vh-250px)] xl:bottom-4 xl:max-h-[calc(100vh-150px)] ${adjustOpen
+            ? 'opacity-100 translate-y-0'
+            : 'invisible opacity-0 translate-y-6'
           }`}
       >
-        {/* Mirror Viewport */}
-        <div className="lg:col-span-8 flex flex-col">
-          <div
-            ref={stageRef}
-            aria-label="Virtual try-on stage"
-            onPointerMove={handlePointerMove}
-            onPointerUp={() => {
-              setIsDragging(false);
-              setDraggingPieceId(null);
-              setDraggingAnchorKey(null);
-            }}
-            onPointerLeave={() => {
-              setIsDragging(false);
-              setDraggingPieceId(null);
-              setDraggingAnchorKey(null);
-            }}
-            className={`relative w-full ${displayImage
-              ? 'min-h-[420px] h-[calc(100vh-200px)] max-h-[780px]'
-              : 'aspect-[16/10] min-h-[340px]'
-              } rounded-[22px] overflow-hidden mirror-radial-bg border border-[#1E3B6E]/65 shadow-[0_24px_65px_rgba(9,25,51,0.28)] select-none`}
+        <div className="flex items-center justify-between pl-5 pr-3 pt-3 pb-2">
+          <h2 className="text-[17px] font-semibold tracking-[-0.01em]">Adjust Fit</h2>
+          <button
+            type="button"
+            aria-label="Close fit controls"
+            onClick={() => setAdjustOpen(false)}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition"
           >
-            {/* Background Portrait / Camera Stream / Silhouette */}
-            {displayImage ? (
-              <img
-                ref={imageRef}
-                src={shownPhoto}
-                alt="Uploaded portrait for jewellery try-on"
-                className="w-full h-full object-contain"
-              />
-            ) : (activeMode === 'camera' || activeMode === 'capture') && !cameraError ? (
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                className="w-full h-full object-cover -scale-x-100"
-              />
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center text-center px-6">
-                <div className="w-40 h-40 rounded-full border border-dashed border-white/15 flex items-center justify-center mb-5">
-                  <svg viewBox="0 0 120 120" className="w-24 h-24 text-white/25" fill="none" aria-hidden="true">
-                    <circle cx="60" cy="40" r="18" stroke="currentColor" strokeWidth="2" />
-                    <path d="M26 102 C28 76, 92 76, 94 102" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                  </svg>
-                </div>
-                <p className="font-sans text-xl font-semibold text-white mb-2">
-                  {cameraError ? 'Camera Unavailable' : 'Portrait Mirror Ready'}
-                </p>
-                <p className="text-sm text-[#B7C3D7] max-w-md mb-5">
-                  {cameraError ||
-                    'Preview jewellery directly on the mirror canvas, upload a portrait photo, or switch to live camera.'}
-                </p>
-                <div className="flex flex-wrap justify-center gap-3">
-                  {(mode === 'camera' || mode === 'capture') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCameraError('');
-                        setCameraRetryKey((k) => k + 1);
-                      }}
-                      className="rounded-full px-6 py-2.5 text-sm font-semibold border border-gold-400/55 text-gold-300 bg-white/10 hover:bg-white/15 transition"
-                    >
-                      Retry Camera
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onRequestUpload}
-                    className="gold-shimmer-btn rounded-full px-6 py-2.5 text-sm font-semibold shadow-[0_0_22px_rgba(229,202,138,0.35)]"
-                  >
-                    <span className="relative z-10">Upload Photo</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* 3D Ring & Bracelet WebGL Renderers (with finger/wrist occlusion & lighting) AND 2D Tracked Overlay(s) */}
-            <div data-try-on-layer className="contents">
-            {wornRingPiece && (() => {
-              const ringAdj = getPieceAdj(wornRingPiece);
-              const ringVisual = getEffectivePiece(wornRingPiece);
-              const hasBackOrSideUpload =
-                Boolean(ringAdj.activeImageUrl) &&
-                ringAdj.activeImageUrl !== wornRingPiece.primaryImageUrl;
-              return (
-                <RingTryOnCanvas
-                  piece={ringVisual}
-                  ringPose={autoTrack ? ringPose : null}
-                  ringView={ringView}
-                  rawRingImage={hasBackOrSideUpload}
-                  rendererVersion="natural-3d-v2"
-                  hideWhenUntracked={autoTrack && activeMode !== 'preview'}
-                  manualOffset={ringAdj.manualOffset}
-                  scaleMultiplier={ringAdj.scaleMultiplier}
-                  rotationOffset={ringAdj.rotation}
-                  fallbackPos={ringAdj.overlayPos}
-                  canvasRefExternal={ringCanvasRef}
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    let targetPiece = wornRingPiece;
-                    if (wornBraceletPiece && stageRef.current) {
-                      const rect = stageRef.current.getBoundingClientRect();
-                      const px = ((e.clientX - rect.left) / rect.width) * 100;
-                      const py = ((e.clientY - rect.top) / rect.height) * 100;
-                      const bAdj = getPieceAdj(wornBraceletPiece);
-                      const rx = (autoTrack && ringPose ? ringPose.xPct : ringAdj.overlayPos.x) + (ringAdj.manualOffset?.x || 0);
-                      const ry = (autoTrack && ringPose ? ringPose.yPct : ringAdj.overlayPos.y) + (ringAdj.manualOffset?.y || 0);
-                      const bx = (autoTrack && braceletPose ? braceletPose.xPct : bAdj.overlayPos.x) + (bAdj.manualOffset?.x || 0);
-                      const by = (autoTrack && braceletPose ? braceletPose.yPct : bAdj.overlayPos.y) + (bAdj.manualOffset?.y || 0);
-                      if (Math.hypot(px - bx, py - by) < Math.hypot(px - rx, py - ry)) {
-                        targetPiece = wornBraceletPiece;
-                      }
-                    }
-                    onSelectPiece?.(targetPiece);
-                    setDraggingPieceId(targetPiece.id);
-                    setIsDragging(true);
-                  }}
-                />
-              );
-            })()}
-
-            {wornBraceletPiece && (() => {
-              const bAdj = getPieceAdj(wornBraceletPiece);
-              const bVisual = getEffectivePiece(wornBraceletPiece);
-              const hasBackOrSideUpload =
-                Boolean(bAdj.activeImageUrl) &&
-                bAdj.activeImageUrl !== wornBraceletPiece.primaryImageUrl;
-              return (
-                <RingTryOnCanvas
-                  variant="bracelet"
-                  piece={bVisual}
-                  ringPose={autoTrack ? braceletPose : null}
-                  ringView={wornIsBangle ? 'front' : braceletView}
-                  turnDeg={wornIsBangle ? bangleTurnDeg : 0}
-                  autoSpin={wornIsBangle && bangleSpinning}
-                  onTurnChange={setBangleTurnDeg}
-                  rawRingImage={hasBackOrSideUpload}
-                  rendererVersion="natural-3d-v2"
-                  hideWhenUntracked={autoTrack && activeMode !== 'preview'}
-                  manualOffset={bAdj.manualOffset}
-                  scaleMultiplier={bAdj.scaleMultiplier}
-                  rotationOffset={bAdj.rotation}
-                  fallbackPos={bAdj.overlayPos}
-                  canvasRefExternal={braceletCanvasRef}
-                  interactive={!wornRingPiece}
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    onSelectPiece?.(wornBraceletPiece);
-                    setDraggingPieceId(wornBraceletPiece.id);
-                    setIsDragging(true);
-                  }}
-                />
-              );
-            })()}
-
-            {wornAnkletPiece && (() => {
-              const aAdj = getPieceAdj(wornAnkletPiece);
-              const poses = autoTrack && ankletPoses.length ? ankletPoses : [null];
-              return poses.map((pose) => (
-                <RingTryOnCanvas
-                  key={pose?.side || 'manual'}
-                  variant="bracelet"
-                  piece={getEffectivePiece(wornAnkletPiece)}
-                  ringPose={pose}
-                  rendererVersion="natural-3d-v2"
-                  hideWhenUntracked={autoTrack && !trackingFailed && activeMode !== 'preview'}
-                  manualOffset={aAdj.manualOffset}
-                  scaleMultiplier={aAdj.scaleMultiplier}
-                  rotationOffset={aAdj.rotation}
-                  fallbackPos={aAdj.overlayPos}
-                  interactive={!wornRingPiece && !wornBraceletPiece}
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    onSelectPiece?.(wornAnkletPiece);
-                    setDraggingPieceId(wornAnkletPiece.id);
-                    setDraggingAnchorKey(pose?.side || null);
-                    setIsDragging(true);
-                  }}
-                />
-              ));
-            })()}
-
-            {(() => {
-              const jawContour = activeOverlays.find(
-                (o) => o.drapeNecklace && Array.isArray(o.faceJawContour) && o.faceJawContour.length >= 12
-              )?.faceJawContour;
-              if (!jawContour) return null;
-              return (
-                <svg
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 w-full h-full"
-                  viewBox="0 0 1 1"
-                  preserveAspectRatio="none"
-                  style={{ zIndex: -1 }}
-                >
-                  <defs>
-                    <filter id="jaw-mask-feather">
-                      <feGaussianBlur stdDeviation="0.005" />
-                    </filter>
-                    <mask
-                      id="face-neck-occlusion-mask"
-                      maskUnits="objectBoundingBox"
-                      maskContentUnits="objectBoundingBox"
-                    >
-                      <rect x="0" y="0" width="1" height="1" fill="white" />
-                      <polygon
-                        points={jawContour
-                          .map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`)
-                          .join(' ')}
-                        fill="black"
-                        filter="url(#jaw-mask-feather)"
-                      />
-                    </mask>
-                  </defs>
-                </svg>
-              );
-            })()}
-
-            {activeOverlays.map((ov) => {
-              // Compensate scale for larger crisp high-res overlay containers so browsers downsample sharply instead of blurring up
-              const hiResScale = ov.singleEarring
-                ? ov.scale * 0.64
-                : ov.foldMaangTikka
-                  ? ov.scale * 0.72
-                  : ov.drapeNecklace
-                    ? ov.scale * 0.89
-                    : ov.fitNosePin || ov.fitWaist
-                      ? ov.scale
-                      : ov.scale * 0.85;
-              // Necklaces lie under the hair layer, everything else above it
-              const zIndex = ov.drapeNecklace
-                ? ov.isFocused ? 11 : 10
-                : ov.isFocused ? 20 : 13;
-              const rx = ov.rotateX || 0;
-              const ry = ov.rotateY || 0;
-              const yawVal = ov.yawOffset || 0;
-              const turnStrength =
-                ov.drapeNecklace && Math.abs(yawVal) > 0.17
-                  ? Math.min(1, (Math.abs(yawVal) - 0.17) / 0.24)
-                  : 0;
-              const turnMaskGradient =
-                turnStrength > 0.02
-                  ? yawVal > 0
-                    ? `linear-gradient(to right, #000 0%, #000 ${(
-                      92 -
-                      turnStrength * 36
-                    ).toFixed(1)}%, transparent ${(100 - turnStrength * 14).toFixed(1)}%)`
-                    : `linear-gradient(to left, #000 0%, #000 ${(
-                      92 -
-                      turnStrength * 36
-                    ).toFixed(1)}%, transparent ${(100 - turnStrength * 14).toFixed(1)}%)`
-                  : undefined;
-
-              const overlayNode = (
-                <div
-                  key={ov.drapeNecklace ? `${ov.key}-inner` : ov.key}
-                  role="presentation"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onSelectPiece?.(ov.piece);
-                    setDraggingPieceId(ov.piece.id);
-                    setDraggingAnchorKey(ov.anchorKey || null);
-                    setIsDragging(true);
-                  }}
-                  style={{
-                    left: `${ov.x}%`,
-                    top: `${ov.y}%`,
-                    opacity: ov.opacity ?? 1,
-                    zIndex,
-                    transition: 'opacity 100ms ease',
-                    // A promoted layer is drawn at its unscaled size and then enlarged, which
-                    // softens the design; a photo doesn't move, so it doesn't need one
-                    willChange: displayImage ? undefined : 'transform',
-                    WebkitMaskImage: turnMaskGradient,
-                    maskImage: turnMaskGradient,
-                    transformOrigin: ov.singleEarring
-                      ? '50% 9%'
-                      : ov.foldMaangTikka
-                        ? (() => {
-                          const cfp = ov.chainFlexPct ?? 104;
-                          const chainPct = (cfp / (100 + cfp)) * 100;
-                          return `50% ${chainPct.toFixed(1)}%`;
-                        })()
-                        : ov.drapeNecklace
-                          ? '50% 62%'
-                          : 'center center',
-                    transform: `perspective(560px) ${ov.singleEarring
-                      ? 'translate(-50%, -9%)'
-                      : ov.foldMaangTikka
-                        ? (() => {
-                          const cfp = ov.chainFlexPct ?? 104;
-                          const chainPct = (cfp / (100 + cfp)) * 100;
-                          return `translate(-50%, -${chainPct.toFixed(1)}%)`;
-                        })()
-                        : ov.drapeNecklace
-                          ? 'translate(-50%, -62%)'
-                          : 'translate(-50%, -50%)'
-                      } rotateX(${rx}deg) rotateY(${ry}deg) scale(${hiResScale}) rotate(${ov.rotation}deg)`,
-                  }}
-                  className={`pointer-events-auto absolute cursor-grab active:cursor-grabbing ${ov.drapeNecklace
-                    ? 'drop-shadow-[0_2px_3px_rgba(24,12,2,0.45)]'
-                    : ov.fitNosePin || ov.foldMaangTikka
-                      ? ''
-                      : 'drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]'
-                    } touch-none`}
-                  title={`Drag to fine-tune ${ov.piece.name}`}
-                >
-                  <JewelleryVisual
-                    piece={ov.pieceVisual}
-                    singleEarring={ov.singleEarring}
-                    earSide={ov.earSide}
-                    foldMaangTikka={ov.foldMaangTikka}
-                    ambientLight={ov.ambientLight}
-                    drapeNecklace={ov.drapeNecklace}
-                    fitNosePin={ov.fitNosePin}
-                    noseSide={ov.noseSide}
-                    chainFlexPct={ov.chainFlexPct ?? 104}
-                    maxEarringMm={ov.maxEarringMm}
-                    enhanceClarity
-                    className={
-                      ov.singleEarring
-                        ? ov.isTracked
-                          ? 'w-24 h-36 pointer-events-none'
-                          : 'w-20 h-32 sm:w-24 sm:h-36 pointer-events-none'
-                        : ov.foldMaangTikka
-                          ? ov.isTracked
-                            ? 'w-[74px] h-[160px] pointer-events-none'
-                            : 'w-16 h-36 sm:w-[74px] sm:h-[160px] pointer-events-none'
-                          : ov.drapeNecklace
-                            ? ov.isTracked
-                              ? 'w-52 pointer-events-none'
-                              : 'w-44 sm:w-52 pointer-events-none'
-                            : ov.fitNosePin
-                              ? ov.isTracked
-                                ? 'w-8 h-9 pointer-events-none'
-                                : 'w-7 h-8 sm:w-8 sm:h-9 pointer-events-none'
-                              : ov.isTracked
-                                ? 'w-52 h-52 pointer-events-none'
-                                : 'w-44 h-44 sm:w-52 sm:h-52 pointer-events-none'
-                    }
-                  />
-                </div>
-              );
-
-              if (ov.foldMaangTikka && ov.head) {
-                return (
-                  <MaangTikkaOverlay
-                    key={`${ov.key}-head`}
-                    piece={ov.pieceVisual}
-                    head={ov.head}
-                    x={ov.x}
-                    y={ov.y}
-                    sizeMultiplier={ov.userScale}
-                    rotation={ov.userRotation}
-                    opacity={ov.opacity ?? 1}
-                    zIndex={zIndex}
-                    shadowOffsetX={ov.ambientLight?.shadowOffsetX}
-                    onPointerDown={overlayNode.props.onPointerDown}
-                    fallback={overlayNode}
-                  />
-                );
-              }
-
-              if (ov.drapeNecklace && Array.isArray(ov.faceJawContour) && ov.faceJawContour.length >= 12) {
+            <StudioIcon name="close" className="w-[18px] h-[18px]" />
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-5 space-y-4">
+          {/* Currently Worn Ornaments Bar (for multi-ornament try-on) */}
+          {wornPieces.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 font-semibold mr-1">
+                Wearing ({wornPieces.length}):
+              </span>
+              {wornPieces.map((wp) => {
+                const isFocused = wp.id === selectedPiece?.id;
+                const { lineNumber } = getNeckTierLayout(wp, null);
                 return (
                   <div
-                    key={ov.key}
-                    className="pointer-events-none absolute inset-0"
-                    style={{
-                      zIndex,
-                      WebkitMask: 'url(#face-neck-occlusion-mask)',
-                      mask: 'url(#face-neck-occlusion-mask)',
-                    }}
+                    key={wp.id}
+                    className={`inline-flex max-w-full items-center gap-1.5 rounded-full pl-3 pr-1.5 py-1 text-xs border transition ${isFocused
+                      ? 'bg-gold-300/[0.14] border-gold-300 text-gold-200 font-semibold'
+                      : 'bg-white/[0.05] border-white/15 text-slate-200 hover:border-white/30'
+                      }`}
                   >
-                    {overlayNode}
+                    <button
+                      type="button"
+                      onClick={() => onSelectPiece?.(wp)}
+                      className="text-left min-w-0 truncate"
+                    >
+                      {lineNumber > 0 ? `Line ${lineNumber} · ` : ''}
+                      {wp.category}: {wp.name}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${wp.name}`}
+                      onClick={() => handleRemoveWornPiece(wp)}
+                      className="shrink-0 w-5 h-5 rounded-full bg-white/10 hover:bg-rose-500/70 text-[11px] leading-none flex items-center justify-center"
+                    >
+                      ×
+                    </button>
                   </div>
                 );
-              }
-              return overlayNode;
-            })}
-
-            {(displayImage || cameraReady) &&
-              activeOverlays.some((ov) => ov.drapeNecklace && ov.isTracked) && (
-              <HairLayer
-                mediaRef={displayImage ? imageRef : videoRef}
-                mediaKey={displayImage ? shownPhoto : 'camera'}
-                live={!displayImage}
-                zIndex={12}
-                pendants={activeOverlays
-                  .filter((ov) => ov.drapeNecklace && ov.isTracked)
-                  .map((ov) => ({ x: ov.x, y: ov.y, size: ov.scale * 4.5 }))}
-              />
-            )}
-            </div>
-
-            {!wearer && (
-              <div
-                role="group"
-                aria-label="Who is trying on?"
-                className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 w-max max-w-[92%] rounded-2xl bg-[#091933]/90 backdrop-blur border border-white/10 px-5 py-4 text-center"
-              >
-                <p className="text-sm font-semibold text-white mb-3">Who is trying on?</p>
-                <div className="flex justify-center gap-2">
-                  {wearerOptions.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-label={`Try on ${option.label} jewellery`}
-                      onClick={() => onSelectAudience?.(option.id)}
-                      className="gold-shimmer-btn rounded-full px-5 py-2 text-xs font-semibold"
-                    >
-                      <span className="relative z-10">{option.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {showSubjects && (
-              <SubjectMarkers people={subjects.people} onSelect={handleSelectSubject} />
-            )}
-
-            {/* Top Overlay Badges */}
-            <div className="absolute top-4 left-4 right-4 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-2 rounded-full bg-[#091933]/85 backdrop-blur px-3.5 py-1.5 text-[11px] font-semibold tracking-[0.14em] uppercase text-gold-300 border border-white/10">
-                  <span className="w-2 h-2 rounded-full bg-gold-300 animate-pulse" />
-                  {wornPieces.length > 1
-                    ? `${wornPieces.length} Ornaments · ${selectedPiece?.name || ''}`
-                    : selectedPiece?.name || 'Select a piece from Collection Pieces to try on'}
-                </span>
-
-                {(cameraReady || displayImage) && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#050F21]/80 backdrop-blur px-3 py-1.5 text-[10.5px] font-medium text-emerald-300 border border-emerald-400/25">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    {trackingStatus}
-                  </span>
-                )}
-              </div>
-
-              {(cameraReady || displayImage) && (
-                <div className="pointer-events-auto flex items-center gap-2">
-                  {displayImage && photoCanZoom && (
-                    <button
-                      type="button"
-                      aria-pressed={closeUp}
-                      onClick={() => setCloseUp((prev) => !prev)}
-                      className="rounded-full px-4 py-1.5 text-xs font-medium bg-[#091933]/90 text-white border border-white/20"
-                    >
-                      {closeUp ? 'Show Full Photo' : 'Show Close-up'}
-                    </button>
-                  )}
-                  {!displayImage ? (
-                    <button
-                      type="button"
-                      onClick={handleCaptureFrame}
-                      className="gold-shimmer-btn rounded-full px-4 py-1.5 text-xs font-semibold shadow"
-                    >
-                      <span className="relative z-10">Capture Snapshot</span>
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleSaveComposite}
-                        className="gold-shimmer-btn rounded-full px-4 py-1.5 text-xs font-semibold shadow"
-                      >
-                        <span className="relative z-10">Save Photo</span>
-                      </button>
-                      {!uploadedImage && (
-                        <button
-                          type="button"
-                          onClick={() => setSnapshotUrl(null)}
-                          className="rounded-full px-4 py-1.5 text-xs font-medium bg-[#091933]/90 text-white border border-white/20"
-                        >
-                          Retake
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
+              })}
+              {wornPieces.length > 1 && selectedPiece && (
+                <button
+                  type="button"
+                  onClick={() => setWornPieces([selectedPiece])}
+                  className="ml-auto text-[11px] text-slate-300 hover:text-gold-300 underline"
+                >
+                  Keep Only Selected
+                </button>
               )}
             </div>
-          </div>
-
-          {showSubjects && (
-            <SubjectPicker
-              people={subjects.people}
-              manual={subjects.manual}
-              paused={subjects.paused}
-              onSelect={handleSelectSubject}
-              onAuto={handleAutoSubject}
-            />
           )}
 
           {/* Product Gallery Strip (when backend product has multiple images) */}
           {selectedPiece?.images?.length > 1 && (
-            <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 mr-1 shrink-0">
+            <div className="flex items-center gap-2 overflow-x-auto">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gold-300 mr-1 shrink-0">
                 Angles:
               </span>
               {selectedPiece.images.map((img, idx) => {
@@ -2226,56 +2272,8 @@ export default function TryOnStudio({
             </div>
           )}
 
-          {/* Currently Worn Ornaments Bar (for multi-ornament try-on) */}
-          {wornPieces.length > 0 && (
-            <div className="mt-4 rounded-2xl bg-[#091933] text-white px-4 py-3 border border-white/10 flex flex-wrap items-center gap-2">
-              <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 font-semibold mr-1">
-                Wearing ({wornPieces.length}):
-              </span>
-              {wornPieces.map((wp) => {
-                const isFocused = wp.id === selectedPiece?.id;
-                const { lineNumber } = getNeckTierLayout(wp, null);
-                return (
-                  <div
-                    key={wp.id}
-                    className={`inline-flex items-center gap-1.5 rounded-full pl-3 pr-1.5 py-1 text-xs border transition ${isFocused
-                      ? 'bg-[#102A52] border-gold-300 text-gold-200 font-semibold'
-                      : 'bg-white/[0.05] border-white/15 text-slate-200 hover:border-white/30'
-                      }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectPiece?.(wp)}
-                      className="text-left"
-                    >
-                      {lineNumber > 0 ? `Line ${lineNumber} · ` : ''}
-                      {wp.category}: {wp.name}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${wp.name}`}
-                      onClick={() => handleRemoveWornPiece(wp)}
-                      className="w-4 h-4 rounded-full bg-white/10 hover:bg-rose-500/70 text-[11px] leading-none flex items-center justify-center"
-                    >
-                      ×
-                    </button>
-                  </div>
-                );
-              })}
-              {wornPieces.length > 1 && selectedPiece && (
-                <button
-                  type="button"
-                  onClick={() => setWornPieces([selectedPiece])}
-                  className="ml-auto text-[11px] text-slate-300 hover:text-gold-300 underline"
-                >
-                  Keep Only Selected
-                </button>
-              )}
-            </div>
-          )}
-
           {/* Fit Controls */}
-          <div className="mt-3 rounded-2xl bg-[#091933] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-4 border border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             {wornNosePiece && (
               <div className="flex flex-wrap items-center justify-between gap-2 w-full pb-3 border-b border-white/10">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -2558,8 +2556,8 @@ export default function TryOnStudio({
               </div>
             )}
 
-            <label className="flex items-center gap-3 text-xs sm:text-sm text-slate-200">
-              <span>Size</span>
+            <label className="flex w-full items-center gap-3 text-[13px] text-slate-200">
+              <span className="w-10">Size</span>
               <input
                 type="range"
                 min="0.5"
@@ -2571,12 +2569,12 @@ export default function TryOnStudio({
                     scaleMultiplier: parseFloat(e.target.value),
                   })
                 }
-                className="accent-[#D4AF63]"
+                className="accent-[#D4AF63] flex-1 min-w-0"
               />
             </label>
 
-            <label className="flex items-center gap-3 text-xs sm:text-sm text-slate-200">
-              <span>Angle</span>
+            <label className="flex w-full items-center gap-3 text-[13px] text-slate-200">
+              <span className="w-10">Angle</span>
               <input
                 type="range"
                 min="-35"
@@ -2588,7 +2586,7 @@ export default function TryOnStudio({
                     rotation: parseInt(e.target.value, 10),
                   })
                 }
-                className="accent-[#D4AF63]"
+                className="accent-[#D4AF63] flex-1 min-w-0"
               />
             </label>
 
@@ -2610,178 +2608,97 @@ export default function TryOnStudio({
             </button>
           </div>
 
-          {/* Selected Product Details Card */}
-          {!isFullScreen && selectedPiece && (
-            <div className="mt-4 rounded-2xl bg-[#091933] text-white p-4 border border-white/10 flex flex-wrap sm:flex-nowrap items-center gap-4">
-              <div className="w-16 h-16 rounded-xl bg-[#050F21] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
-                <JewelleryVisual piece={effectivePiece} className="w-14 h-14" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] uppercase tracking-[0.14em] text-gold-300 font-semibold">
-                    {selectedPiece.gender} · {selectedPiece.category} · {selectedPiece.metal || selectedPiece.metalType}
-                  </span>
-                  {selectedPiece.itemCode && (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/10 text-gold-200">
-                      {selectedPiece.itemCode}
-                    </span>
-                  )}
-                </div>
-                <p className="font-sans text-base font-bold text-white truncate mt-0.5">
-                  {selectedPiece.name}
-                </p>
-                {selectedPiece.description && (
-                  <p className="text-xs text-[#B7C3D7] line-clamp-2 mt-0.5">
-                    {selectedPiece.description}
-                  </p>
-                )}
-                {selectedPiece.primaryImageUrl && (
-                  <p className="text-[10.5px] text-slate-400 mt-1">
-                    Loaded from SQL Server image record · Transparent PNG ready for MediaPipe live try-on.
-                  </p>
-                )}
-              </div>
+          {selectedPiece && (
+            <div className="pt-4 border-t border-white/10 text-xs text-slate-300 space-y-1">
+              <p>
+                {[
+                  selectedPiece.gender,
+                  selectedPiece.category,
+                  selectedPiece.metal || selectedPiece.metalType,
+                  selectedPiece.itemCode,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+              {selectedPiece.description && <p className="leading-relaxed">{selectedPiece.description}</p>}
             </div>
           )}
         </div>
+      </section>
 
-        {/* Collection Picker Sidebar */}
-        <div className="lg:col-span-4 rounded-[22px] bg-[#091933] text-white p-5 sm:p-6 border border-white/10 shadow-lg flex flex-col max-h-[620px]">
-          <div className="flex items-center justify-between mb-3.5">
-            <h2 className="font-sans text-xl font-bold tracking-[-0.01em]">Collection Pieces</h2>
-            <span className="text-[11px] uppercase tracking-[0.16em] text-gold-300">
-              {filteredPieces.length} Pieces
-            </span>
-          </div>
+      <StudioCollectionPanel
+        open={collectionOpen}
+        onOpenChange={handleCollectionOpen}
+        pieces={filteredPieces}
+        listLoading={earStyleSelected ? subCategoryProductsLoading : catalogLoading && pieces.length === 0}
+        listError={earStyleSelected ? subCategoryProductsError : pieces.length === 0 ? apiError : ''}
+        onRetry={earStyleSelected ? onRetrySubCategoryProducts : onRetryCatalog}
+        onReset={onResetFilters ? panelActions.reset : undefined}
+        wearer={wearer}
+        filters={collectionFilters}
+        selectedPiece={selectedPiece}
+        wornPieces={wornPieces}
+        multiWear={multiWear}
+        onSelectPiece={panelActions.select}
+        onToggleLayer={panelActions.toggleLayer}
+      />
 
-          {wearer && (
-          <div className="mb-4">
-            <CategoryFilter
-              compact
-              selectedAudience={wearer}
-              selectedSubcategory={selectedSubcategory}
-              selectedMetal={selectedMetal}
-              onSelectAudience={onSelectAudience}
-              onSelectSubcategory={onSelectSubcategory}
-              onSelectMetal={onSelectMetal}
-              audienceOptions={audienceOptions}
-              subcategoriesByAudience={subcategoriesByAudience}
-              metalOptions={metalOptions}
-            />
-          </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3 overflow-y-auto pr-1">
-            {catalogLoading && pieces.length === 0 ? (
-              <div className="rounded-xl bg-white/[0.04] border border-white/10 p-5 text-center">
-                <p className="text-sm font-medium text-white mb-1">
-                  Loading jewellery catalogue…
-                </p>
-                <p className="text-xs text-[#B7C3D7]">
-                  Fetching products and images from SQL Server API.
-                </p>
-              </div>
-            ) : apiError && pieces.length === 0 ? (
-              <div className="rounded-xl bg-white/[0.04] border border-rose-400/30 p-5 text-center">
-                <p className="text-sm font-medium text-white mb-1">
-                  Backend API Unavailable
-                </p>
-                <p className="text-xs text-rose-200 mb-3">{apiError}</p>
-                {onRetryCatalog && (
-                  <button
-                    type="button"
-                    onClick={onRetryCatalog}
-                    className="rounded-full px-4 py-1.5 text-xs font-semibold bg-gold-400/20 border border-gold-300 text-gold-200 hover:bg-gold-400/30 transition"
-                  >
-                    Retry Connection
-                  </button>
-                )}
-              </div>
-            ) : !wearer ? (
-              <div className="rounded-xl bg-white/[0.04] border border-white/10 p-5 text-center">
-                <p className="text-sm font-medium text-white">
-                  Choose Women's or Men's on the mirror to see matching jewellery.
-                </p>
-              </div>
-            ) : filteredPieces.length === 0 ? (
-              <div className="rounded-xl bg-white/[0.04] border border-white/10 p-5 text-center">
-                <p className="text-sm font-medium text-white mb-1">
-                  No matching jewellery found
-                </p>
-                <p className="text-xs text-[#B7C3D7] mb-3">
-                  Try clearing your search or adjusting category or metal filters.
-                </p>
-                {onResetFilters && (
-                  <button
-                    type="button"
-                    onClick={handleResetStudioFilters}
-                    className="rounded-full px-4 py-1.5 text-xs font-semibold bg-gold-400/20 border border-gold-300 text-gold-200 hover:bg-gold-400/30 transition"
-                  >
-                    Reset Filters
-                  </button>
-                )}
-              </div>
-            ) : (
-              filteredPieces.map((piece) => {
-                const isSelected = selectedPiece?.id === piece.id;
-                const isWorn = wornPieces.some((wp) => wp.id === piece.id);
-                return (
-                  <div
-                    key={piece.id}
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border transition ${isSelected
-                      ? 'bg-[#102A52] border-gold-300/75 shadow-[0_0_22px_rgba(229,202,138,0.20)]'
-                      : isWorn
-                        ? 'bg-[#0E2448] border-gold-400/45'
-                        : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
-                      }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectPiece(piece)}
-                      className="flex items-center gap-3 min-w-0 flex-1 text-left"
-                    >
-                      <div className="w-14 h-14 rounded-lg bg-[#050F21] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
-                        <JewelleryVisual piece={piece} className="w-12 h-12" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] uppercase tracking-[0.14em] text-gold-300">
-                            {piece.category}
-                          </span>
-                          {isWorn && (
-                            <span className="text-[9px] uppercase tracking-[0.1em] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-                              Wearing
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-sm font-semibold text-white truncate">{piece.name}</p>
-                        <p className="text-xs text-[#B7C3D7] truncate">{piece.karat}</p>
-                        {piece.price && (
-                          <p className="text-xs font-medium text-gold-300 mt-1">{piece.price}</p>
-                        )}
-                      </div>
-                    </button>
-                    {multiWear && (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleLayerPiece(piece)}
-                        aria-label={isWorn ? `Remove ${piece.name} from worn look` : `Layer ${piece.name} onto look`}
-                        title={isWorn ? 'Remove from worn ornaments' : 'Add / layer with current ornaments'}
-                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold border transition ${isWorn
-                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200 hover:bg-rose-500/30 hover:border-rose-400/50 hover:text-rose-100'
-                          : 'bg-white/10 border-white/20 text-gold-200 hover:bg-gold-400 hover:text-[#091933]'
-                          }`}
-                      >
-                        {isWorn ? '✓' : '+'}
-                      </button>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </div>
+      <StudioToolbar>
+        <ToolButton icon="layers" active={multiWear} onClick={handleToggleMultiWear}>
+          {multiWear ? `Multi-Wear: ON (${wornPieces.length})` : 'Multi-Wear: OFF'}
+        </ToolButton>
+        {hasTrackableZone && (
+          <ToolButton icon="scan" active={autoTrack} onClick={() => setAutoTrack((prev) => !prev)}>
+            {autoTrack ? 'MediaPipe AI: ON' : 'MediaPipe AI: OFF'}
+          </ToolButton>
+        )}
+        {displayImage ? (
+          <ToolButton icon="save" primary onClick={handleSaveComposite}>
+            Save Photo
+          </ToolButton>
+        ) : (
+          cameraReady && (
+            <ToolButton icon="camera" primary onClick={handleCaptureFrame}>
+              Capture Snapshot
+            </ToolButton>
+          )
+        )}
+        {displayImage && !uploadedImage && (
+          <ToolButton icon="retake" onClick={() => setSnapshotUrl(null)}>
+            Retake
+          </ToolButton>
+        )}
+        {displayImage && photoCanZoom && (
+          <ToolButton icon="zoom" aria-pressed={closeUp} onClick={() => setCloseUp((prev) => !prev)}>
+            {closeUp ? 'Show Full Photo' : 'Show Close-up'}
+          </ToolButton>
+        )}
+        {uploadedImage && onClearUpload && (
+          <ToolButton
+            icon="video"
+            onClick={() => {
+              onClearUpload();
+              setSnapshotUrl(null);
+              setCameraError('');
+              setCameraRetryKey((k) => k + 1);
+            }}
+          >
+            Live Camera
+          </ToolButton>
+        )}
+        <ToolButton icon="upload" onClick={onRequestUpload}>
+          Upload Portrait
+        </ToolButton>
+        <ToolButton
+          icon="adjust"
+          active={adjustOpen}
+          aria-expanded={adjustOpen}
+          aria-controls="studio-adjust-panel"
+          onClick={handleToggleAdjust}
+        >
+          Adjust
+        </ToolButton>
+      </StudioToolbar>
     </div>
   );
 }

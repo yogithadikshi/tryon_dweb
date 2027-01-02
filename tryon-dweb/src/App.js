@@ -478,123 +478,129 @@ export default function App() {
         </div>
       )}
 
-      <Header
-        activeTab={activeHeaderTab}
-        onSelectTab={handleHeaderTabSelect}
-        searchQuery={searchQuery}
-        onSearchChange={handleSearchChange}
-        onTryOnClick={() => {
-          setSelectedPiece(null);
-          handleOpenMirror('camera');
-        }}
-      />
-
-      <main className="relative z-10">
-        {activePage === 'collection' && (
-          <JewelleryCollectionHome
-            pieces={filteredPieces}
-            totalCount={catalogPieces.length}
-            catalogLoading={catalogLoading}
-            apiError={apiError}
-            onRetryCatalog={fetchBackendCatalog}
-            audienceOptions={audienceOptions}
-            subcategoriesByAudience={subcategoriesByAudience}
-            metalOptions={metalOptions}
-            selectedAudience={selectedAudience}
-            selectedSubcategory={selectedSubcategory}
-            selectedMetal={selectedMetal}
+      {/* The full-screen studio hides the website header and its space */}
+      <div className={mirrorModalMode ? 'invisible' : undefined}>
+        {activePage !== 'try-on' && (
+          <Header
+            activeTab={activeHeaderTab}
+            onSelectTab={handleHeaderTabSelect}
             searchQuery={searchQuery}
-            onSelectAudience={handleSelectAudience}
-            onSelectSubcategory={handleSelectSubcategory}
-            onSelectMetal={setSelectedMetal}
-            onResetFilters={handleResetFilters}
-            showEarSubcategories={Boolean(selectedFemaleEarringsGc)}
-            earSubcategories={earringSubcategories}
-            selectedEarSubcategoryId={selectedEarringSubcategoryId}
-            onSelectEarSubcategory={setSelectedEarringSubcategoryId}
-            earSubcategoriesLoading={subcategoriesLoading}
-            earSubcategoriesError={subcategoriesError}
-            onRetryEarSubcategories={() =>
-              setSubcategoriesRetryKey((prev) => prev + 1)
-            }
-            subCategoryProductsLoading={subCategoryProductsLoading}
-            subCategoryProductsError={subCategoryProductsError}
-            onRetrySubCategoryProducts={() =>
-              setSubCategoryProductsRetryKey((prev) => prev + 1)
-            }
-            selectedPiece={selectedPiece}
-            onTryProduct={handleTryProductFromCollection}
-            skipOpeningOnMount={hasPlayedOpeningShowcase}
-            onOpeningShowcaseDismissed={() => setHasPlayedOpeningShowcase(true)}
-            onOpenLiveStudio={() => {
-              setSelectedPiece(null);
-              setActivePage('live-studio');
-            }}
-            onOpenTryOnMirror={() => {
+            onSearchChange={handleSearchChange}
+            onTryOnClick={() => {
               setSelectedPiece(null);
               handleOpenMirror('camera');
             }}
           />
         )}
 
-        {activePage === 'live-studio' && (
-          <LiveStudioMirror
-            onOpenCamera={() => handleOpenMirror('camera')}
-            onCapturePhoto={() => handleOpenMirror('capture')}
-            onUploadClick={handleUploadClick}
-            onBrowseCollection={() => setCollectionOpen(true)}
-          />
-        )}
+        <main className="relative z-10">
+          {activePage === 'collection' && (
+            <JewelleryCollectionHome
+              pieces={filteredPieces}
+              totalCount={catalogPieces.length}
+              catalogLoading={catalogLoading}
+              apiError={apiError}
+              onRetryCatalog={fetchBackendCatalog}
+              audienceOptions={audienceOptions}
+              subcategoriesByAudience={subcategoriesByAudience}
+              metalOptions={metalOptions}
+              selectedAudience={selectedAudience}
+              selectedSubcategory={selectedSubcategory}
+              selectedMetal={selectedMetal}
+              searchQuery={searchQuery}
+              onSelectAudience={handleSelectAudience}
+              onSelectSubcategory={handleSelectSubcategory}
+              onSelectMetal={setSelectedMetal}
+              onResetFilters={handleResetFilters}
+              showEarSubcategories={Boolean(selectedFemaleEarringsGc)}
+              earSubcategories={earringSubcategories}
+              selectedEarSubcategoryId={selectedEarringSubcategoryId}
+              onSelectEarSubcategory={setSelectedEarringSubcategoryId}
+              earSubcategoriesLoading={subcategoriesLoading}
+              earSubcategoriesError={subcategoriesError}
+              onRetryEarSubcategories={() =>
+                setSubcategoriesRetryKey((prev) => prev + 1)
+              }
+              subCategoryProductsLoading={subCategoryProductsLoading}
+              subCategoryProductsError={subCategoryProductsError}
+              onRetrySubCategoryProducts={() =>
+                setSubCategoryProductsRetryKey((prev) => prev + 1)
+              }
+              selectedPiece={selectedPiece}
+              onTryProduct={handleTryProductFromCollection}
+              skipOpeningOnMount={hasPlayedOpeningShowcase}
+              onOpeningShowcaseDismissed={() => setHasPlayedOpeningShowcase(true)}
+              onOpenLiveStudio={() => {
+                setSelectedPiece(null);
+                setActivePage('live-studio');
+              }}
+              onOpenTryOnMirror={() => {
+                setSelectedPiece(null);
+                handleOpenMirror('camera');
+              }}
+            />
+          )}
 
-        {activePage === 'try-on' && (
-          <TryOnStudio
-            mode={mirrorModalMode ? 'preview' : 'camera'}
-            isFullScreen={false}
-            pieces={catalogPieces}
-            catalogLoading={catalogLoading}
-            apiError={apiError}
-            onRetryCatalog={fetchBackendCatalog}
-            audienceOptions={audienceOptions}
-            subcategoriesByAudience={subcategoriesByAudience}
-            metalOptions={metalOptions}
-            selectedAudience={selectedAudience}
-            selectedSubcategory={selectedSubcategory}
-            selectedMetal={selectedMetal}
-            searchQuery={searchQuery}
-            onSelectAudience={handleSelectAudience}
-            onSelectSubcategory={handleSelectSubcategory}
-            onSelectMetal={setSelectedMetal}
-            onResetFilters={handleResetFilters}
-            showEarSubcategories={Boolean(selectedFemaleEarringsGc)}
-            earSubcategories={earringSubcategories}
-            selectedEarSubcategoryId={selectedEarringSubcategoryId}
-            onSelectEarSubcategory={setSelectedEarringSubcategoryId}
-            earSubcategoriesLoading={subcategoriesLoading}
-            earSubcategoriesError={subcategoriesError}
-            onRetryEarSubcategories={() =>
-              setSubcategoriesRetryKey((prev) => prev + 1)
-            }
-            subCategoryProductsLoading={subCategoryProductsLoading}
-            subCategoryProductsError={subCategoryProductsError}
-            onRetrySubCategoryProducts={() =>
-              setSubCategoryProductsRetryKey((prev) => prev + 1)
-            }
-            selectedPiece={selectedPiece}
-            onSelectPiece={handleSelectPiece}
-            uploadedImage={uploadedImage}
-            onRequestUpload={handleUploadClick}
-            onClearUpload={handleClearUploadedImage}
-            onClose={() => setActivePage('collection')}
-          />
-        )}
+          {activePage === 'live-studio' && (
+            <LiveStudioMirror
+              onOpenCamera={() => handleOpenMirror('camera')}
+              onCapturePhoto={() => handleOpenMirror('capture')}
+              onUploadClick={handleUploadClick}
+              onBrowseCollection={() => setCollectionOpen(true)}
+            />
+          )}
 
-        {activePage === 'catalog-admin' && (
-          <CatalogAdmin
-            onCatalogMutated={fetchBackendCatalog}
-            onTryProduct={handleTryProductFromAdmin}
-          />
-        )}
-      </main>
+          {activePage === 'try-on' && (
+            <TryOnStudio
+              mode={mirrorModalMode ? 'preview' : 'camera'}
+              isFullScreen={false}
+              pieces={catalogPieces}
+              catalogLoading={catalogLoading}
+              apiError={apiError}
+              onRetryCatalog={fetchBackendCatalog}
+              audienceOptions={audienceOptions}
+              subcategoriesByAudience={subcategoriesByAudience}
+              metalOptions={metalOptions}
+              selectedAudience={selectedAudience}
+              selectedSubcategory={selectedSubcategory}
+              selectedMetal={selectedMetal}
+              searchQuery={searchQuery}
+              onSelectAudience={handleSelectAudience}
+              onSelectSubcategory={handleSelectSubcategory}
+              onSelectMetal={setSelectedMetal}
+              onResetFilters={handleResetFilters}
+              showEarSubcategories={Boolean(selectedFemaleEarringsGc)}
+              earSubcategories={earringSubcategories}
+              selectedEarSubcategoryId={selectedEarringSubcategoryId}
+              onSelectEarSubcategory={setSelectedEarringSubcategoryId}
+              earSubcategoriesLoading={subcategoriesLoading}
+              earSubcategoriesError={subcategoriesError}
+              onRetryEarSubcategories={() =>
+                setSubcategoriesRetryKey((prev) => prev + 1)
+              }
+              subCategoryProducts={subCategoryProducts}
+              subCategoryProductsLoading={subCategoryProductsLoading}
+              subCategoryProductsError={subCategoryProductsError}
+              onRetrySubCategoryProducts={() =>
+                setSubCategoryProductsRetryKey((prev) => prev + 1)
+              }
+              selectedPiece={selectedPiece}
+              onSelectPiece={handleSelectPiece}
+              uploadedImage={uploadedImage}
+              onRequestUpload={handleUploadClick}
+              onClearUpload={handleClearUploadedImage}
+              onClose={() => setActivePage('collection')}
+            />
+          )}
+
+          {activePage === 'catalog-admin' && (
+            <CatalogAdmin
+              onCatalogMutated={fetchBackendCatalog}
+              onTryProduct={handleTryProductFromAdmin}
+            />
+          )}
+        </main>
+      </div>
 
       <input
         ref={fileInputRef}
@@ -624,6 +630,17 @@ export default function App() {
           onSelectSubcategory={handleSelectSubcategory}
           onSelectMetal={setSelectedMetal}
           onResetFilters={handleResetFilters}
+          showEarSubcategories={Boolean(selectedFemaleEarringsGc)}
+          earSubcategories={earringSubcategories}
+          selectedEarSubcategoryId={selectedEarringSubcategoryId}
+          onSelectEarSubcategory={setSelectedEarringSubcategoryId}
+          earSubcategoriesLoading={subcategoriesLoading}
+          earSubcategoriesError={subcategoriesError}
+          onRetryEarSubcategories={() => setSubcategoriesRetryKey((prev) => prev + 1)}
+          subCategoryProducts={subCategoryProducts}
+          subCategoryProductsLoading={subCategoryProductsLoading}
+          subCategoryProductsError={subCategoryProductsError}
+          onRetrySubCategoryProducts={() => setSubCategoryProductsRetryKey((prev) => prev + 1)}
           selectedPiece={selectedPiece}
           onSelectPiece={handleSelectPiece}
           uploadedImage={uploadedImage}

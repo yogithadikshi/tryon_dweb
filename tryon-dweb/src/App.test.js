@@ -669,6 +669,8 @@ test('clicking Try On on a homepage product card opens Live Studio with selected
   // Studio loads with Silver Ring automatically selected and 5-finger bar active
   expect(screen.getByText(/Try-On Atelier/i)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Back to Collection/i })).toBeInTheDocument();
+  // The website header makes room for the full-screen studio
+  expect(screen.queryByRole('banner')).not.toBeInTheDocument();
   expect(screen.getByText(/Collection Pieces/i)).toBeInTheDocument();
   const fingerBar = screen.getByText('Finger:').parentElement;
   expect(within(fingerBar).getByRole('button', { name: 'Ring' })).toBeInTheDocument();
@@ -678,6 +680,9 @@ test('clicking Try On on a homepage product card opens Live Studio with selected
   expect(within(fingerBar).getByRole('button', { name: 'Thumb' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Front Side' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Back Side' })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /Back to Collection/i }));
+  expect(screen.getByRole('banner')).toBeInTheDocument();
 });
 
 test('analyzeEarringColumns splits two-earring pair images and preserves single-earring images', () => {

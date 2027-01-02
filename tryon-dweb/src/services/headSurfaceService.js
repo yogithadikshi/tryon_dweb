@@ -232,6 +232,38 @@ function drawAlongPath(ctx, image, { path, side, unitPx, unitsPerPx, distanceAt,
 }
 
 /**
+ * Box around everything `drawMaangTikka` draws, in pixels from the join: { left, top, right, bottom }.
+ * `rotation` is the turn (radians) already applied to the context.
+ */
+export function getMaangTikkaBounds({ chain, pendant, frame, unitPx, sizeMultiplier = 1, rotation = 0 }) {
+  const path = createHeadPath(frame);
+  const unitsPerPx = getPendantUnitsPerPx(frame, pendant.width, pendant.height) * sizeMultiplier;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  const box = { left: 0, top: 0, right: 0, bottom: 0 };
+  const steps = 24;
+  for (let i = -steps; i <= steps; i++) {
+    const length = (i < 0 ? pendant.height : chain.height) * unitsPerPx;
+    const p = path.at((i / steps) * length);
+    const x = (p.x * cos - p.y * sin) * unitPx;
+    const y = (p.x * sin + p.y * cos) * unitPx;
+    box.left = Math.min(box.left, x);
+    box.right = Math.max(box.right, x);
+    box.top = Math.min(box.top, y);
+    box.bottom = Math.max(box.bottom, y);
+  }
+  // Half the width, the pendant's swing, and the shadow
+  const pad =
+    (Math.max(chain.width, pendant.width) / 2 + pendant.height * 0.13) * unitsPerPx * unitPx + 12;
+  return {
+    left: box.left - pad,
+    top: box.top - pad,
+    right: box.right + pad,
+    bottom: box.bottom + pad,
+  };
+}
+
+/**
  * Draws the product's own chain and pendant on the head. The context must be translated to the
  * join. Both parts share one scale, so the product keeps its original proportions.
  */

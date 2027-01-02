@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { resolveImageUrl } from '../services/api';
-import { drawMaangTikka } from '../services/headSurfaceService';
+import { drawMaangTikka, getMaangTikkaBounds } from '../services/headSurfaceService';
 import { splitMaangTikkaImage } from '../services/maangTikkaService';
 
 function loadImage(url) {
@@ -63,26 +63,41 @@ export default function MaangTikkaOverlay({
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!ctx || !parts) return;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
+    const stage = canvas.offsetParent;
+    const stageW = stage?.clientWidth;
+    const stageH = stage?.clientHeight;
+    if (!stageW || !stageH) return;
+    const turn = (rotation * Math.PI) / 180;
+    const look = { ...parts, frame: head, unitPx: (head.unitPct / 100) * stageW, sizeMultiplier };
+    const joinX = (x / 100) * stageW;
+    const joinY = (y / 100) * stageH;
+    // Only as large as the jewel: shadows on a canvas the size of the screen slow the camera down
+    const box = getMaangTikkaBounds({ ...look, rotation: turn });
+    const left = Math.floor(Math.max(0, joinX + box.left));
+    const top = Math.floor(Math.max(0, joinY + box.top));
+    const width = Math.ceil((Math.min(stageW, joinX + box.right) - left) / 32) * 32;
+    const height = Math.ceil((Math.min(stageH, joinY + box.bottom) - top) / 32) * 32;
+    if (!(width > 0 && height > 0)) {
+      canvas.width = 0;
+      return;
+    }
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const pxW = Math.round(width * dpr);
     const pxH = Math.round(height * dpr);
     if (canvas.width !== pxW || canvas.height !== pxH) {
       canvas.width = pxW;
       canvas.height = pxH;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
     }
+    canvas.style.left = `${left}px`;
+    canvas.style.top = `${top}px`;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, pxW, pxH);
-    ctx.setTransform(dpr, 0, 0, dpr, (x / 100) * pxW, (y / 100) * pxH);
-    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.setTransform(dpr, 0, 0, dpr, (joinX - left) * dpr, (joinY - top) * dpr);
+    ctx.rotate(turn);
     ctx.imageSmoothingQuality = 'high';
-    drawMaangTikka(ctx, {
-      ...parts,
-      frame: head,
-      unitPx: (head.unitPct / 100) * width,
-      sizeMultiplier,
-    });
+    drawMaangTikka(ctx, look);
   });
 
   if (parts === undefined) return null;
@@ -94,7 +109,7 @@ export default function MaangTikkaOverlay({
         ref={canvasRef}
         role="img"
         aria-label={piece?.name || 'Maang Tikka'}
-        className="pointer-events-none absolute inset-0 w-full h-full"
+        className="pointer-events-none absolute max-w-none"
         style={{
           zIndex,
           opacity,
