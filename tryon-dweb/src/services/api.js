@@ -113,8 +113,21 @@ export const genderCategoriesApi = {
 };
 
 export const subCategoriesApi = {
+  getAll: () => request('/api/subcategories'),
   getByGenderCategory: (genderCategoryId) =>
     request(`/api/subcategories/gender-category/${genderCategoryId}`),
+  create: (data) =>
+    request('/api/subcategories', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  update: (id, data) =>
+    request(`/api/subcategories/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  remove: (id) =>
+    request(`/api/subcategories/${id}`, { method: 'DELETE' }),
 };
 
 export const metalTypesApi = {

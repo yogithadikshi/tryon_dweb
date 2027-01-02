@@ -30,3 +30,9 @@ public record ProductRequest(
 public record MetalTypeRequest(
     [Required, MaxLength(100)] string MetalName
 );
+
+public record SubCategoryRequest(
+    [Range(1, int.MaxValue)] int GenderCategoryId,
+    [Required, MaxLength(100)] string SubCategoryName,
+    [MaxLength(250)] string? Description = null
+);

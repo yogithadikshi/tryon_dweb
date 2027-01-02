@@ -4603,6 +4603,100 @@ test('Female Earrings loads dynamic subcategories (Helix, Upper Lobe, Lobe), fil
     const recoveredBar = screen.getByLabelText('Female Earrings Subcategories');
     expect(within(recoveredBar).getByRole('button', { name: /Helix/i })).toBeInTheDocument();
   });
+}, 15000);
+
+test('CatalogAdmin creates Earrings subcategories and assigns SubCategoryId when creating a product', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+
+  const subCatStore = [
+    { subCategoryId: 1, genderCategoryId: 4, genderName: 'Female', categoryName: 'Earrings', subCategoryName: 'Helix', description: 'Upper cartilage', isActive: true },
+  ];
+  let createdSubPayload = null;
+  let createdProductPayload = null;
+
+  baseFetch.mockImplementation((url, options = {}) => {
+    const u = String(url);
+    const method = (options.method || 'GET').toUpperCase();
+    const json = (data, status = 200) =>
+      Promise.resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        headers: { get: () => 'application/json' },
+        json: async () => data,
+      });
+
+    if (u.endsWith('/api/subcategories') && method === 'GET') {
+      return json(subCatStore);
+    }
+    if (u.endsWith('/api/subcategories') && method === 'POST') {
+      createdSubPayload = JSON.parse(options.body);
+      const next = {
+        subCategoryId: 9,
+        genderCategoryId: createdSubPayload.genderCategoryId,
+        genderName: 'Female',
+        categoryName: 'Earrings',
+        subCategoryName: createdSubPayload.subCategoryName,
+        description: createdSubPayload.description,
+        isActive: true,
+      };
+      subCatStore.push(next);
+      return json(next);
+    }
+    if (u.endsWith('/api/products') && method === 'POST') {
+      createdProductPayload = JSON.parse(options.body);
+      return json({
+        productId: 501,
+        ...createdProductPayload,
+      }, 201);
+    }
+    return baseImpl(url, options);
+  });
+
+  render(<CatalogAdmin onCatalogMutated={jest.fn()} />);
+
+  // 1. Open Subcategories tab and create a new Female Earrings subcategory
+  const subTab = await screen.findByRole('button', { name: 'Subcategories' });
+  fireEvent.click(subTab);
+  await waitFor(() => {
+    expect(screen.getByText('Helix')).toBeInTheDocument();
+  });
+
+  fireEvent.change(screen.getByLabelText('Subcategory Parent Mapping'), { target: { value: '4' } });
+  fireEvent.change(screen.getByLabelText('Subcategory Name'), { target: { value: 'Conch' } });
+  fireEvent.change(screen.getByLabelText('Subcategory Description'), { target: { value: 'Inner ear conch hoop' } });
+  fireEvent.click(screen.getByRole('button', { name: /Create Subcategory/i }));
+
+  await waitFor(() => {
+    expect(createdSubPayload).toEqual({
+      genderCategoryId: 4,
+      subCategoryName: 'Conch',
+      description: 'Inner ear conch hoop',
+    });
+  });
+
+  // 2. Switch back to Products & Images, select Female -> Earrings, and assign Subcategory
+  fireEvent.click(screen.getByRole('button', { name: 'Products & Images' }));
+  fireEvent.change(screen.getByLabelText('Product Gender'), { target: { value: '2' } });
+  fireEvent.change(screen.getByLabelText('Product Category'), { target: { value: '4' } });
+
+  const subSelect = await screen.findByLabelText('Product Subcategory');
+  expect(within(subSelect).getByRole('option', { name: 'Conch' })).toBeInTheDocument();
+  fireEvent.change(subSelect, { target: { value: '9' } });
+  fireEvent.change(screen.getByLabelText('Product Metal Type'), { target: { value: 'Gold' } });
+  fireEvent.change(screen.getByPlaceholderText('e.g., WNE003'), { target: { value: 'HEC001' } });
+  fireEvent.change(screen.getByPlaceholderText('e.g., Bridal Kundan Necklace'), { target: { value: 'Gold Conch Hoop' } });
+  fireEvent.click(screen.getByRole('button', { name: /Create Product/i }));
+
+  await waitFor(() => {
+    expect(createdProductPayload).toMatchObject({
+      genderCategoryId: 4,
+      subCategoryId: 9,
+      productName: 'Gold Conch Hoop',
+      itemCode: 'HEC001',
+      metalType: 'Gold',
+    });
+  });
 });
 
 test('earrings are drawn at real-life size whatever their shape or photo', () => {
