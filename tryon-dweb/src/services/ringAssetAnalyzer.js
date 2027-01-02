@@ -1,3 +1,4 @@
+import { hasWhiteStones, isBanglePiece, unwrapBanglePhoto } from './bangleAssetService';
 import { loadCorsImage } from './corsImageLoader';
 
 const analysisCache = new Map();
@@ -5146,8 +5147,9 @@ export async function prepareBraceletTextureStrip(
       ? piece.images[piece.images.length - 1]?.url || null
       : null;
 
+  const isBangle = isBanglePiece(piece);
   const cacheKey = `bracelet-v20|${imageUrl}|${backAngleUrl || ''}|${
-    isGents ? 'gents' : 'std'
+    isBangle ? 'bangle' : isGents ? 'gents' : 'std'
   }|${rawImage ? 'raw' : ringView}`;
   if (textureCache.has(cacheKey)) {
     return textureCache.get(cacheKey);
@@ -5191,6 +5193,28 @@ export async function prepareBraceletTextureStrip(
 
       const wctx = work.getContext('2d', { willReadFrequently: true });
       const keyed = wctx.getImageData(0, 0, work.width, work.height).data;
+
+      // Rigid bangles: recover the real cylinder from the angled photo. Photos that don't show
+      // one (top-down, overlapping, strap-like) continue with the bracelet unwrappers below.
+      const bangle = isBangle ? unwrapBanglePhoto(keyed, work.width, work.height, 2048, 256, {
+        hasStones: hasWhiteStones(piece),
+      }) : null;
+      if (bangle) {
+        const toCanvas = (pixels) => {
+          const c = document.createElement('canvas');
+          c.width = bangle.width;
+          c.height = bangle.height;
+          c.getContext('2d').putImageData(new ImageData(pixels, bangle.width, bangle.height), 0, 0);
+          return c;
+        };
+        return {
+          mode: 'bangle3d',
+          outer: toCanvas(bangle.data),
+          inner: bangle.innerData ? toCanvas(bangle.innerData) : null,
+          heightRatio: bangle.heightRatio,
+        };
+      }
+
       const unwrapped =
         polarUnwrapBraceletData(keyed, work.width, work.height, 1536, 256, {
           putCenterMotifFront: !isGents,

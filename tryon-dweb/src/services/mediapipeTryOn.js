@@ -2960,6 +2960,60 @@ export function smoothBraceletPose(prev, next, dtMs = REF_FRAME_MS) {
   };
 }
 
+/**
+ * Detection takes a frame or two, so during a fast sweep the jewellery would trail the wrist.
+ * Leads the position by that delay. The lead is zero while the wrist is still or moving slowly,
+ * so it can never add jitter.
+ */
+export function createWristMotionPredictor({ leadMs = 45 } = {}) {
+  let last = null;
+  let vx = 0;
+  let vy = 0;
+  const reset = () => {
+    last = null;
+    vx = 0;
+    vy = 0;
+  };
+  return {
+    reset,
+    update(pose, dtMs = REF_FRAME_MS) {
+      if (!pose) {
+        reset();
+        return pose;
+      }
+      const dt = clamp(dtMs || REF_FRAME_MS, 4, 200);
+      const radius = Math.max(8, pose.fingerRadiusPx);
+      if (last) {
+        const dx = pose.centerTx - last.x;
+        const dy = pose.centerTy - last.y;
+        if (Math.hypot(dx, dy) > radius * 3) {
+          // Another hand was picked up: this is not a movement
+          vx = 0;
+          vy = 0;
+        } else {
+          const ease = frameRateGain(0.5, dt);
+          vx += (dx / dt - vx) * ease;
+          vy += (dy / dt - vy) * ease;
+          // Brake at once when the hand slows down, or the bangle would slide past the wrist
+          const ahead = Math.hypot(vx, vy);
+          const now = ahead > 0 ? Math.max(0, (dx * vx + dy * vy) / (dt * ahead)) : 0;
+          if (now < ahead) {
+            vx *= now / ahead;
+            vy *= now / ahead;
+          }
+        }
+      }
+      last = { x: pose.centerTx, y: pose.centerTy };
+      const speed = (Math.hypot(vx, vy) * 1000) / radius; // wrist half-widths per second
+      const t = clamp((speed - 0.8) / 2.2, 0, 1);
+      if (t === 0) return pose;
+      const reach = Math.hypot(vx, vy) * leadMs;
+      const lead = leadMs * t * t * (3 - 2 * t) * Math.min(1, (radius * 0.5) / reach);
+      return { ...pose, centerTx: pose.centerTx + vx * lead, centerTy: pose.centerTy + vy * lead };
+    },
+  };
+}
+
 export function computeHandAnchors(
   landmarks,
   zone,

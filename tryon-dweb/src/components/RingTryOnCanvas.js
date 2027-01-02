@@ -1310,6 +1310,180 @@ function buildPolarBraceletMeshes(
 }
 
 /**
+ * A rigid bangle, in wrist half-widths. The measured wrist edge is at about 1.04, so the
+ * bangle clears the skin all round without floating away from it.
+ */
+export const BANGLE_FIT = {
+  wristRadius: 1.035,
+  wristDepth: 0.88,
+  innerRadius: 1.075,
+  thickness: 0.065,
+  shells: 8,
+  restTiltRad: 0.11,
+};
+
+/**
+ * Front-to-back radius of the bangle (wrist half-widths). A bangle is round, but it must always
+ * enclose the wrist, whose measured depth grows when the arm is seen from the side.
+ */
+export function getBangleDepthRadius(wristDepthScale = 1) {
+  const outer = BANGLE_FIT.innerRadius + BANGLE_FIT.thickness;
+  return Math.max(outer * 0.95, BANGLE_FIT.wristDepth * wristDepthScale + 0.1);
+}
+
+/** Shortest turn from one angle to another, so crossing 360 degrees never spins backwards. */
+export function shortestTurn(from, to) {
+  const full = Math.PI * 2;
+  return ((((to - from) % full) + full * 1.5) % full) - Math.PI;
+}
+
+/**
+ * One cylindrical surface of the bangle. u = 0.5 faces +Z (back of the hand), u = 0.25 is -X,
+ * so the product photo keeps its left and right. `bow` rounds the surface outwards.
+ */
+export function computeBangleShellVertices(radius, height, bow = 0, segsX = 96, segsY = 6) {
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const indices = [];
+  for (let i = 0; i <= segsX; i++) {
+    const u = i / segsX;
+    const a = (u - 0.5) * Math.PI * 2;
+    for (let j = 0; j <= segsY; j++) {
+      const v = j / segsY;
+      const k = v * 2 - 1;
+      const r = radius - bow * k * k;
+      const slope = (4 * bow * k) / height;
+      const len = Math.hypot(1, slope);
+      positions.push(r * Math.sin(a), k * height * 0.5, r * Math.cos(a));
+      normals.push(Math.sin(a) / len, slope / len, Math.cos(a) / len);
+      uvs.push(u, v);
+    }
+  }
+  const stride = segsY + 1;
+  for (let i = 0; i < segsX; i++) {
+    for (let j = 0; j < segsY; j++) {
+      const p = i * stride + j;
+      indices.push(p, p + stride, p + 1, p + 1, p + stride, p + stride + 1);
+    }
+  }
+  return { positions, normals, uvs, indices };
+}
+
+/**
+ * Shows the product photo's own colours and adds only light: studio reflections that slide over
+ * the metal as the wrist turns, in the metal's own tint, with relief taken from the photo.
+ */
+function createBangleMaterial(map, { side, gain = 1, gloss = 1, alphaTest }) {
+  const mat = new THREE.MeshBasicMaterial({
+    map,
+    color: new THREE.Color('#ffffff'),
+    toneMapped: false,
+    transparent: true,
+    alphaTest,
+    side,
+    depthTest: true,
+    depthWrite: true,
+  });
+  const normalSign = side === THREE.BackSide ? '-1.0' : '1.0';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBangleN;\nvarying vec3 vBangleP;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vBangleN = normalMatrix * normal * ${normalSign};
+        vBangleP = (modelViewMatrix * vec4(position, 1.0)).xyz;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBangleN;\nvarying vec3 vBangleP;')
+      .replace(
+        '#include <alphatest_fragment>',
+        `#include <alphatest_fragment>
+        {
+          vec3 N = normalize(vBangleN);
+          vec3 V = normalize(-vBangleP);
+          float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          vec3 px = dFdx(vBangleP);
+          vec3 py = dFdy(vBangleP);
+          vec3 r1 = cross(py, N);
+          vec3 r2 = cross(N, px);
+          float det = dot(px, r1);
+          vec3 grad = sign(det) * (dFdx(lum) * r1 + dFdy(lum) * r2) * 0.7;
+          vec3 B = normalize(abs(det) * N - grad);
+          float facing = clamp(dot(N, V), 0.0, 1.0);
+          vec3 R = reflect(-V, B);
+          float key = pow(max(dot(R, normalize(vec3(0.30, 0.62, 0.72))), 0.0), 22.0);
+          float fill = pow(max(dot(R, normalize(vec3(-0.72, 0.18, 0.67))), 0.0), 12.0);
+          float shade = (0.46 + 0.56 * pow(facing, 0.7)) * (0.93 + 0.14 * max(dot(B, normalize(vec3(0.2, 0.7, 0.68))), 0.0));
+          float shine = (key * 0.62 + fill * 0.30) * smoothstep(0.03, 0.45, lum) * ${gloss.toFixed(2)};
+          diffuseColor.rgb = diffuseColor.rgb * shade * ${gain.toFixed(2)}
+            + mix(diffuseColor.rgb, vec3(1.0), 0.10) * shine * 0.42;
+        }`
+      );
+  };
+  mat.customProgramCacheKey = () => `bangle|${normalSign}|${gain}|${gloss}`;
+  return mat;
+}
+
+/** Builds a rigid bangle with a real outer face, inner face and thickness from its photo strips. */
+function buildBangleMeshes(targetGroup, { outer, inner, heightRatio }, disposables) {
+  targetGroup.clear();
+  const toTexture = (canvas) => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = 16;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    disposables.push(tex);
+    return tex;
+  };
+  const outerTex = toTexture(outer);
+  const innerTex = inner ? toTexture(inner) : outerTex;
+  const { innerRadius, thickness, shells } = BANGLE_FIT;
+  const outerRadius = innerRadius + thickness;
+  const bandH = Math.max(0.06, heightRatio * outerRadius); // the product's own proportions
+  const bow = Math.min(thickness * 0.35, bandH * 0.08);
+
+  const addShell = (radius, height, shellBow, material, renderOrder) => {
+    const shell = computeBangleShellVertices(radius, height, shellBow);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(shell.positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(shell.normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(shell.uvs, 2));
+    geo.setIndex(shell.indices);
+    disposables.push(geo);
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.renderOrder = renderOrder;
+    targetGroup.add(mesh);
+  };
+
+  const innerMat = createBangleMaterial(innerTex, {
+    side: THREE.BackSide, gain: 0.72, gloss: 0.35, alphaTest: 0.4,
+  });
+  const edgeMat = createBangleMaterial(outerTex, {
+    side: THREE.DoubleSide, gain: 0.8, gloss: 0.3, alphaTest: 0.5,
+  });
+  const outerMat = createBangleMaterial(outerTex, {
+    side: THREE.FrontSide, gain: 1, gloss: 1, alphaTest: 0.12,
+  });
+  disposables.push(innerMat, edgeMat, outerMat);
+
+  addShell(innerRadius, bandH, 0, innerMat, 3);
+  // Stacked copies between the two faces give the metal its thickness, including around
+  // pierced patterns and wavy rims where a plain edge strip would float
+  for (let i = 1; i < shells; i++) {
+    addShell(innerRadius + (thickness - bow) * (i / shells), bandH, 0, edgeMat, 4);
+  }
+  addShell(outerRadius, bandH, bow, outerMat, 5);
+  return { bandH, materials: [innerMat, edgeMat, outerMat] };
+}
+
+/**
  * Builds a crisp, true-to-design 3D oval cuff bracelet wrap from two real product images:
  * - Preserves 100% of the exact original filigree, pavé crystals, leaf tips, and colour
  *   using a single high-res outer surface (zero multi-layer ghosting, zero highlight blowout)
@@ -1847,6 +2021,9 @@ export default function RingTryOnCanvas({
   interactive = true,
   onPointerDown,
   canvasRefExternal,
+  turnDeg = 0,
+  autoSpin = false,
+  onTurnChange,
 }) {
   const isBracelet = variant === 'bracelet';
   const containerRef = useRef(null);
@@ -1862,6 +2039,8 @@ export default function RingTryOnCanvas({
     rotationOffset,
     fallbackPos,
     isBracelet,
+    turnDeg,
+    autoSpin,
   });
 
   latestPropsRef.current = {
@@ -1873,7 +2052,21 @@ export default function RingTryOnCanvas({
     rotationOffset,
     fallbackPos,
     isBracelet,
+    turnDeg,
+    autoSpin,
   };
+
+  // When the automatic turn stops, hand the reached angle back so the bangle stays where it is
+  const wasSpinningRef = useRef(false);
+  useEffect(() => {
+    if (wasSpinningRef.current && !autoSpin && threeStateRef.current) {
+      const deg = (threeStateRef.current.currentViewRotY * 180) / Math.PI - rotationOffset;
+      onTurnChange?.(Math.round(((deg % 360) + 360) % 360));
+    }
+    wasSpinningRef.current = autoSpin;
+    // Only the start and stop of the automatic turn matter here
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSpin]);
 
   // Expose canvas ref to parent for snapshot capture compositing
   useEffect(() => {
@@ -2022,7 +2215,9 @@ export default function RingTryOnCanvas({
     // 3. Shared Photorealistic PBR Materials & Brilliant Cut Diamond Geometry
     const ringGroup = new THREE.Group();
     ringGroup.renderOrder = 2;
-    fingerAnchor.add(ringGroup);
+    const bangleShape = new THREE.Group();
+    fingerAnchor.add(bangleShape);
+    bangleShape.add(ringGroup);
 
     const metalMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color('#ECC163'),
@@ -2094,6 +2289,7 @@ export default function RingTryOnCanvas({
       bandShadowMesh,
       gemShadowMesh,
       ringGroup,
+      bangleShape,
       metalMat,
       gemMat,
       coreMat,
@@ -2103,6 +2299,24 @@ export default function RingTryOnCanvas({
       preserveOriginalPhotoColor: false,
       currentViewRotY: 0,
       braceletShadowScaleY: 1.0,
+      isBangle: false,
+    };
+
+    let lastFrameAt = 0;
+    const turnBracelet = (st, baseDeg) => {
+      const now = performance.now();
+      const dt = lastFrameAt ? Math.min(0.1, (now - lastFrameAt) / 1000) : 1 / 60;
+      lastFrameAt = now;
+      const { turnDeg: turn, autoSpin: spinning } = latestPropsRef.current;
+      if (spinning) {
+        st.currentViewRotY += dt * 0.9;
+        return;
+      }
+      const target = THREE.MathUtils.degToRad(baseDeg + (turn || 0));
+      // Plain bracelets keep their existing front/back turn
+      st.currentViewRotY += turn || st.isBangle
+        ? shortestTurn(st.currentViewRotY, target) * (1 - Math.pow(0.0000004, dt))
+        : (target - st.currentViewRotY) * 0.22;
     };
 
     let rafId = null;
@@ -2205,16 +2419,38 @@ export default function RingTryOnCanvas({
         // Rings with product texture: back arc is already built facing the camera — no rotation needed.
         // Rings with synthetic 3D model (no productRingMat, no productBackMat): rotate 180° to flip.
         const needsFlip = isBracelet || (!st.productRingMat && !st.productBackMat);
-        const targetFlipRad = THREE.MathUtils.degToRad(
-          (needsFlip && viewMode === 'back' ? 180 : 0) + rotDeg
-        );
+        const targetFlipDeg = (needsFlip && viewMode === 'back' ? 180 : 0) + rotDeg;
         // Smoothly spin between Front View and Back View on bracelets
-        st.currentViewRotY = isBracelet
-          ? st.currentViewRotY + (targetFlipRad - st.currentViewRotY) * 0.22
-          : targetFlipRad;
+        if (isBracelet) turnBracelet(st, targetFlipDeg);
+        else st.currentViewRotY = THREE.MathUtils.degToRad(targetFlipDeg);
         st.ringGroup.rotation.y = st.currentViewRotY;
+        st.ringGroup.rotation.x = 0;
+        st.fingerOccluder.visible = true;
+        st.bandShadowMesh.visible = true;
+        if (isBracelet) st.bandShadowMesh.material.opacity = st.isBangle ? 0.72 : 0.44;
+        if (st.isBangle) {
+          // The anchor is stretched to the wrist's depth; a bangle is rigid and keeps its own
+          // shape. Undo the stretch on a parent so turning the bangle never distorts it.
+          const outerR = BANGLE_FIT.innerRadius + BANGLE_FIT.thickness;
+          st.bangleShape.scale.set(
+            1, 1, getBangleDepthRadius(depthScale) / outerR / depthScale
+          );
+          st.bangleShape.rotation.x = BANGLE_FIT.restTiltRad; // it hangs, never perfectly square
+          const occX = (BANGLE_FIT.wristRadius / 0.93) * occFactor;
+          const occZ = (BANGLE_FIT.wristDepth / 0.93) * occFactor;
+          st.fingerOccluder.scale.set(occX, 1, occZ);
+          st.bandShadowMesh.scale.set(occX, st.braceletShadowScaleY || 1, occZ);
+        } else {
+          st.bangleShape.scale.set(1, 1, 1);
+          st.bangleShape.rotation.x = 0;
+        }
 
         const amb = pose.ambient || { r: 0.92, g: 0.88, b: 0.84, luminance: 0.72 };
+        if (st.isBangle) {
+          // A touch darker in a dim room; the metal's hue never changes
+          const light = Math.min(1, 0.8 + amb.luminance * 0.24);
+          st.bangleMats?.forEach((m) => m.color.setRGB(light, light, light));
+        }
         const preservePhoto = Boolean(st.preserveOriginalPhotoColor);
         // Product photo textures are shown at their exact colours, whatever the room light
         const lumGain = preservePhoto
@@ -2290,13 +2526,15 @@ export default function RingTryOnCanvas({
         st.distalOccluder.visible = !isBracelet;
         st.ringGroup.scale.setScalar(1);
         const needsFlipPreview = isBracelet || (!st.productRingMat && !st.productBackMat);
-        const previewTargetRad = THREE.MathUtils.degToRad(
-          needsFlipPreview && viewMode === 'back' ? 180 : 0
-        );
-        st.currentViewRotY = isBracelet
-          ? st.currentViewRotY + (previewTargetRad - st.currentViewRotY) * 0.22
-          : previewTargetRad;
+        const previewFlipDeg = needsFlipPreview && viewMode === 'back' ? 180 : 0;
+        if (isBracelet) turnBracelet(st, previewFlipDeg);
+        else st.currentViewRotY = THREE.MathUtils.degToRad(previewFlipDeg);
         st.ringGroup.rotation.set(0, st.currentViewRotY, 0);
+        // No wrist here: show the whole bangle, including the inside of its far half
+        st.fingerOccluder.visible = !st.isBangle;
+        st.bandShadowMesh.visible = !st.isBangle;
+        st.bangleShape.scale.set(1, 1, 1);
+        st.bangleShape.rotation.x = 0;
       }
 
       renderer.render(scene, camera);
@@ -2359,8 +2597,17 @@ export default function RingTryOnCanvas({
         st.productRingMat = null;
         st.productBackMat = null;
         st.gemShadowMesh.visible = false;
+        st.isBangle = braceletAsset?.mode === 'bangle3d';
 
-        if (braceletAsset?.mode === 'polar360' && braceletAsset.strip?.canvas) {
+        if (st.isBangle) {
+          const { bandH, materials } = buildBangleMeshes(
+            st.ringGroup,
+            braceletAsset,
+            ringDisposablesRef.current
+          );
+          st.bangleMats = materials;
+          st.braceletShadowScaleY = Math.max(0.35, Math.min(1.9, (bandH + 0.34) / 0.64));
+        } else if (braceletAsset?.mode === 'polar360' && braceletAsset.strip?.canvas) {
           const isGentsBracelet = /\bgents?\b|\bmen'?s?\b|\bmale\b/i.test(
             `${piece?.category || ''} ${piece?.audience || ''} ${piece?.gender || ''} ${piece?.name || ''}`
           );

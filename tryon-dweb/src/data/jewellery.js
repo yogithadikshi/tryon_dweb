@@ -92,7 +92,7 @@ export function mapCategoryToSvgType(category = '') {
   if (c.includes('ear') || c.includes('stud')) return 'earring';
   if (c.includes('nose')) return 'nosepin';
   if (c.includes('ring')) return 'ring';
-  if (c.includes('bangle')) return 'bangle';
+  if (/bangle|\bkadas?\b|kangan/.test(c)) return 'bangle';
   if (c.includes('bracelet')) return 'bracelet';
   return 'necklace';
 }
@@ -104,7 +104,7 @@ export function getTryOnZoneForCategory(category = '') {
   if (/nose|\bnath|mookuthi/.test(c)) return 'nosepin';
   if (/\bear|stud|jhumk|jimik/.test(c)) return 'earrings';
   if (/maang|tikka|\btika/.test(c)) return 'maang-tikka';
-  if (/bracelet|bangle|\bkada\b|\bcuff/.test(c)) return 'bracelet';
+  if (/bracelet|bangle|\bkadas?\b|kangan|\bcuff/.test(c)) return 'bracelet';
   if (/necklace|chain|haa?ram|dollar|choker|pendant|locket|mangalsutra|\bmala\b/.test(c)) {
     return 'necklace';
   }

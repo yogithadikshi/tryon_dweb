@@ -32,6 +32,7 @@ import {
   createHandednessStabilizer,
   smoothAnchors,
   smoothBraceletPose,
+  createWristMotionPredictor,
   smoothRingPose,
 } from '../services/mediapipeTryOn';
 import { resolveImageUrl } from '../services/api';
@@ -40,6 +41,7 @@ import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
 import MaangTikkaOverlay from './MaangTikkaOverlay';
 import RingTryOnCanvas from './RingTryOnCanvas';
+import { isBanglePiece } from '../services/bangleAssetService';
 
 // Serialize physical camera open/close across React StrictMode double-mounts and rapid view switches
 let cameraAcquisitionChain = Promise.resolve();
@@ -110,6 +112,8 @@ export default function TryOnStudio({
   const smoothedBraceletPoseRef = useRef(null);
   const missedHandFramesRef = useRef(0);
   const missedBraceletFramesRef = useRef(0);
+  const wristPredictorRef = useRef(null);
+  if (!wristPredictorRef.current) wristPredictorRef.current = createWristMotionPredictor();
   const wristHandLostFramesRef = useRef(HAND_HOLD_FRAMES);
   const lastNecklacePoseRef = useRef(null);
   const missedNecklacePoseFramesRef = useRef(0);
@@ -130,6 +134,8 @@ export default function TryOnStudio({
   const [selectedFinger, setSelectedFinger] = useState('ring');
   const [ringView, setRingView] = useState('front');
   const [braceletView, setBraceletView] = useState('front');
+  const [bangleTurnDeg, setBangleTurnDeg] = useState(0);
+  const [bangleSpinning, setBangleSpinning] = useState(false);
   const [selectedNoseSide, setSelectedNoseSide] = useState('auto'); // 'auto' | 'left' | 'right'
   const [trackingStatus, setTrackingStatus] = useState('Standby');
   const [trackedAnchorsByZone, setTrackedAnchorsByZone] = useState({});
@@ -214,6 +220,9 @@ export default function TryOnStudio({
     () => wornPieces.find((p) => getPieceZone(p) === 'bracelet') || null,
     [wornPieces]
   );
+  const wornIsBangle = isBanglePiece(wornBraceletPiece);
+  const wornIsBangleRef = useRef(false);
+  wornIsBangleRef.current = wornIsBangle;
 
   const wornNosePiece = useMemo(
     () => wornPieces.find((p) => getPieceZone(p) === 'nosepin') || null,
@@ -340,6 +349,8 @@ export default function TryOnStudio({
   useEffect(() => {
     smoothedBraceletPoseRef.current = null;
     setBraceletView('front');
+    setBangleTurnDeg(0);
+    setBangleSpinning(false);
     if (wornBraceletPiece?.id) {
       updatePieceAdj(wornBraceletPiece.id, { manualOffset: { x: 0, y: 0 } });
     }
@@ -730,12 +741,17 @@ export default function TryOnStudio({
                   dtMs
                 );
                 smoothedBraceletPoseRef.current = smoothedB;
-                setBraceletPose(smoothedB);
+                setBraceletPose(
+                  wornIsBangleRef.current
+                    ? wristPredictorRef.current.update(smoothedB, dtMs)
+                    : smoothedB
+                );
                 activeLabels.push(smoothedB.trackedLabel);
               } else {
                 missedBraceletFramesRef.current += 1;
                 if (missedBraceletFramesRef.current >= HAND_HOLD_FRAMES) {
                   smoothedBraceletPoseRef.current = null;
+                  wristPredictorRef.current.reset();
                   setBraceletPose(null);
                 }
               }
@@ -1632,7 +1648,10 @@ export default function TryOnStudio({
                   variant="bracelet"
                   piece={bVisual}
                   ringPose={autoTrack ? braceletPose : null}
-                  ringView={braceletView}
+                  ringView={wornIsBangle ? 'front' : braceletView}
+                  turnDeg={wornIsBangle ? bangleTurnDeg : 0}
+                  autoSpin={wornIsBangle && bangleSpinning}
+                  onTurnChange={setBangleTurnDeg}
                   rawRingImage={hasBackOrSideUpload}
                   rendererVersion="natural-3d-v2"
                   hideWhenUntracked={autoTrack && activeMode !== 'preview'}
@@ -2217,19 +2236,24 @@ export default function TryOnStudio({
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="text-[11px] uppercase tracking-[0.14em] text-gold-300 mr-1 font-semibold">
-                    Bracelet:
+                    {wornIsBangle ? 'Bangle:' : 'Bracelet:'}
                   </span>
                   {[
                     { id: 'front', label: 'Front View' },
                     { id: 'back', label: 'Back View' },
                   ].map((v) => {
-                    const active = braceletView === v.id;
+                    const viewDeg = v.id === 'back' ? 180 : 0;
+                    const active = wornIsBangle
+                      ? !bangleSpinning && bangleTurnDeg === viewDeg
+                      : braceletView === v.id;
                     return (
                       <button
                         key={v.id}
                         type="button"
                         onClick={() => {
                           setBraceletView(v.id);
+                          setBangleSpinning(false);
+                          setBangleTurnDeg(viewDeg);
                           onSelectPiece?.(wornBraceletPiece);
                           // Keep primary asset selected so the 3D wrist model smoothly rotates
                           // between the real front and back reference images of the same bracelet.
@@ -2247,6 +2271,38 @@ export default function TryOnStudio({
                     );
                   })}
                 </div>
+                {wornIsBangle && (
+                  <div className="flex items-center gap-3 w-full text-xs sm:text-sm text-slate-200">
+                    <span>Turn</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="360"
+                      step="1"
+                      value={bangleTurnDeg}
+                      aria-label="Turn bangle"
+                      onChange={(e) => {
+                        setBangleSpinning(false);
+                        setBangleTurnDeg(Number(e.target.value));
+                      }}
+                      className="accent-[#D4AF63] flex-1 min-w-0"
+                    />
+                    <span className="w-10 text-right tabular-nums">
+                      {bangleSpinning ? '' : `${bangleTurnDeg}°`}
+                    </span>
+                    <button
+                      type="button"
+                      aria-pressed={bangleSpinning}
+                      onClick={() => setBangleSpinning((on) => !on)}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${bangleSpinning
+                        ? 'gold-shimmer-btn border-gold-300 text-[#091933]'
+                        : 'bg-white/[0.04] border-white/15 text-slate-200 hover:border-white/30'
+                        }`}
+                    >
+                      <span className="relative z-10">{bangleSpinning ? 'Stop 360°' : 'Play 360°'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
