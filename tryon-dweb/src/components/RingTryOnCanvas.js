@@ -1229,10 +1229,10 @@ function buildPolarBraceletMeshes(
 
   // Use true 3D oval circumference so link & sphere proportions stay 1:1 with the studio photo;
   // slim non-gents chains/beads hug wrist tightly with zero dark inner-liner halo peeking out.
-  const outerRx = isGents ? 1.055 : 1.028;
-  const outerRz = isGents ? 0.970 : 0.946;
-  const innerRx = isGents ? 1.005 : 0.996;
-  const innerRz = isGents ? 0.922 : 0.916;
+  const outerRx = isGents ? 1.055 : 1.010;
+  const outerRz = isGents ? 0.970 : 0.935;
+  const innerRx = isGents ? 1.005 : 0.985;
+  const innerRz = isGents ? 0.922 : 0.908;
   const meanCirc = Math.PI * (outerRx + outerRz);
   const minBandH = isGents ? 0.28 : 0.19;
   const bandH = Math.min(1.05, Math.max(minBandH, meanCirc / Math.max(2.6, strip.aspect)));
