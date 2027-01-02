@@ -18,6 +18,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
         [FromQuery] string? search,
         [FromQuery] int? genderId,
         [FromQuery] int? categoryId,
+        [FromQuery] int? subCategoryId,
         [FromQuery] int pageNumber = 1,
         [FromQuery] int pageSize = 10)
     {
@@ -63,6 +64,14 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
                 x.GenderCategory!.CategoryId == categoryId.Value);
         }
 
+        // Filter by subcategory (never returns NULL SubCategoryId rows)
+        if (subCategoryId.HasValue)
+        {
+            q = q.Where(x =>
+                x.SubCategoryId.HasValue &&
+                x.SubCategoryId.Value == subCategoryId.Value);
+        }
+
         // Total count before pagination
         var totalRecords = await q.CountAsync();
 
@@ -79,6 +88,8 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
                 x.MetalType,
                 x.Description,
                 x.GenderCategoryId,
+                x.SubCategoryId,
+                SubCategoryName = x.SubCategory != null ? x.SubCategory.SubCategoryName : null,
 
                 Gender = x.GenderCategory!.Gender!.GenderName,
                 Category = x.GenderCategory!.Category!.CategoryName,
@@ -104,6 +115,8 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
             x.MetalType,
             x.Description,
             x.GenderCategoryId,
+            x.SubCategoryId,
+            x.SubCategoryName,
             x.Gender,
             x.Category,
             PrimaryImage = x.Images.FirstOrDefault(i => i.IsPrimary)?.ImagePath,
@@ -126,6 +139,90 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
         });
     }
 
+    // GET: api/products/subcategory/{subCategoryId}
+    [HttpGet("subcategory/{subCategoryId:int}")]
+    public async Task<IActionResult> BySubCategory(int subCategoryId)
+    {
+        var subCategoryExists = await db.CategorySubCategories
+            .AsNoTracking()
+            .AnyAsync(s =>
+                s.SubCategoryId == subCategoryId &&
+                s.IsActive &&
+                s.GenderCategory!.IsActive &&
+                s.GenderCategory.Gender!.IsActive &&
+                s.GenderCategory.Category!.IsActive);
+
+        if (!subCategoryExists)
+        {
+            return NotFound(new
+            {
+                success = false,
+                message = "Active subcategory not found"
+            });
+        }
+
+        // Explicitly exclude products with NULL SubCategoryId
+        var rows = await db.Products
+            .AsNoTracking()
+            .Where(x =>
+                x.IsActive &&
+                x.SubCategoryId.HasValue &&
+                x.SubCategoryId.Value == subCategoryId &&
+                x.GenderCategory!.IsActive &&
+                x.GenderCategory.Gender!.IsActive &&
+                x.GenderCategory.Category!.IsActive)
+            .OrderBy(x => x.ProductId)
+            .Select(x => new
+            {
+                x.ProductId,
+                x.ProductName,
+                x.ItemCode,
+                x.MetalType,
+                x.Description,
+                x.GenderCategoryId,
+                x.SubCategoryId,
+                SubCategoryName = x.SubCategory != null ? x.SubCategory.SubCategoryName : null,
+
+                Gender = x.GenderCategory!.Gender!.GenderName,
+                Category = x.GenderCategory!.Category!.CategoryName,
+
+                Images = x.Images
+                    .OrderBy(i => i.DisplayOrder)
+                    .Select(i => new
+                    {
+                        i.ImageId,
+                        i.ImagePath,
+                        i.IsPrimary,
+                        i.DisplayOrder
+                    })
+                    .ToList()
+            })
+            .ToListAsync();
+
+        var data = rows.Select(x => new
+        {
+            x.ProductId,
+            x.ProductName,
+            x.ItemCode,
+            x.MetalType,
+            x.Description,
+            x.GenderCategoryId,
+            x.SubCategoryId,
+            x.SubCategoryName,
+            x.Gender,
+            x.Category,
+            PrimaryImage = x.Images.FirstOrDefault(i => i.IsPrimary)?.ImagePath,
+            x.Images
+        }).ToList();
+
+        return Ok(new
+        {
+            success = true,
+            message = "Products fetched successfully",
+            data
+        });
+    }
+
     // GET: api/products/{id}
     [HttpGet("{id:int}")]
     public async Task<IActionResult> Get(int id)
@@ -141,6 +238,8 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
                 x.Description,
                 x.IsActive,
                 x.GenderCategoryId,
+                x.SubCategoryId,
+                SubCategoryName = x.SubCategory != null ? x.SubCategory.SubCategoryName : null,
 
                 Gender = x.GenderCategory!.Gender!.GenderName,
                 Category = x.GenderCategory!.Category!.CategoryName,
@@ -183,6 +282,17 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
             });
         }
 
+        if (r.SubCategoryId.HasValue && !await db.CategorySubCategories.AnyAsync(
+            s => s.SubCategoryId == r.SubCategoryId.Value &&
+                 s.GenderCategoryId == r.GenderCategoryId &&
+                 s.IsActive))
+        {
+            return BadRequest(new
+            {
+                message = "Active SubCategoryId for the selected GenderCategoryId was not found"
+            });
+        }
+
         var trimmedItemCode = r.ItemCode.Trim();
         var existing = await db.Products
             .FirstOrDefaultAsync(x => x.ItemCode == trimmedItemCode);
@@ -208,6 +318,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
             }
 
             existing.GenderCategoryId = r.GenderCategoryId;
+            existing.SubCategoryId = r.SubCategoryId;
             existing.ProductName = r.ProductName.Trim();
             existing.MetalType = r.MetalType.Trim();
             existing.Description = r.Description;
@@ -234,6 +345,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
         var product = new Product
         {
             GenderCategoryId = r.GenderCategoryId,
+            SubCategoryId = r.SubCategoryId,
             ProductName = r.ProductName.Trim(),
             ItemCode = trimmedItemCode,
             MetalType = r.MetalType.Trim(),
@@ -277,6 +389,17 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
             });
         }
 
+        if (r.SubCategoryId.HasValue && !await db.CategorySubCategories.AnyAsync(
+            s => s.SubCategoryId == r.SubCategoryId.Value &&
+                 s.GenderCategoryId == r.GenderCategoryId &&
+                 s.IsActive))
+        {
+            return BadRequest(new
+            {
+                message = "Active SubCategoryId for the selected GenderCategoryId was not found"
+            });
+        }
+
         if (await db.Products.AnyAsync(
             x => x.ProductId != id &&
                  x.ItemCode == r.ItemCode.Trim()))
@@ -291,6 +414,7 @@ public class ProductsController(ApplicationDbContext db, IWebHostEnvironment env
         var newItemCode = r.ItemCode.Trim();
 
         product.GenderCategoryId = r.GenderCategoryId;
+        product.SubCategoryId = r.SubCategoryId;
         product.ProductName = r.ProductName.Trim();
         product.ItemCode = newItemCode;
         product.MetalType = r.MetalType.Trim();

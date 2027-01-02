@@ -21,6 +21,7 @@ import {
   gendersApi,
   metalTypesApi,
   productsApi,
+  subCategoriesApi,
 } from './services/api';
 
 function formatAudienceLabel(genderName) {
@@ -45,6 +46,17 @@ export default function App() {
   const [metalOptions, setMetalOptions] = useState([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [apiError, setApiError] = useState('');
+
+  // Dynamic Female Earrings Subcategories (fetched from SQL Server via /api/subcategories/gender-category/{id})
+  const [earringSubcategories, setEarringSubcategories] = useState([]);
+  const [selectedEarringSubcategoryId, setSelectedEarringSubcategoryId] = useState(null);
+  const [subcategoriesLoading, setSubcategoriesLoading] = useState(false);
+  const [subcategoriesError, setSubcategoriesError] = useState('');
+  const [subcategoriesRetryKey, setSubcategoriesRetryKey] = useState(0);
+  const [subCategoryProducts, setSubCategoryProducts] = useState(null);
+  const [subCategoryProductsLoading, setSubCategoryProductsLoading] = useState(false);
+  const [subCategoryProductsError, setSubCategoryProductsError] = useState('');
+  const [subCategoryProductsRetryKey, setSubCategoryProductsRetryKey] = useState(0);
 
   const [selectedPiece, setSelectedPiece] = useState(null);
   const [mirrorModalMode, setMirrorModalMode] = useState(null); // null | 'camera' | 'capture' | 'upload'
@@ -158,25 +170,147 @@ export default function App() {
     fetchBackendCatalog();
   }, [fetchBackendCatalog]);
 
-  const filteredPieces = useMemo(
-    () =>
-      filterJewelleryPieces(catalogPieces, {
-        audience: selectedAudience,
-        category: selectedSubcategory,
+  // Dynamically identify Female -> Earrings GenderCategoryId without hardcoding IDs or subcategory names
+  const selectedFemaleEarringsGc = useMemo(() => {
+    if (
+      selectedAudience !== 'womens' ||
+      (selectedSubcategory || '').trim().toLowerCase() !== 'earrings'
+    ) {
+      return null;
+    }
+    return (
+      rawGenderCategories.find(
+        (gc) =>
+          normalizeAudienceKey(gc.genderName) === 'womens' &&
+          (gc.categoryName || '').trim().toLowerCase() === 'earrings'
+      ) || null
+    );
+  }, [selectedAudience, selectedSubcategory, rawGenderCategories]);
+
+  useEffect(() => {
+    if (!selectedFemaleEarringsGc) {
+      setEarringSubcategories([]);
+      setSelectedEarringSubcategoryId(null);
+      setSubcategoriesLoading(false);
+      setSubcategoriesError('');
+      setSubCategoryProducts(null);
+      setSubCategoryProductsLoading(false);
+      setSubCategoryProductsError('');
+      return undefined;
+    }
+
+    let cancelled = false;
+    setSubcategoriesLoading(true);
+    setSubcategoriesError('');
+
+    subCategoriesApi
+      .getByGenderCategory(selectedFemaleEarringsGc.genderCategoryId)
+      .then((list) => {
+        if (cancelled) return;
+        const normalized = Array.isArray(list) ? list : list?.data || [];
+        setEarringSubcategories(normalized);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setEarringSubcategories([]);
+        setSubcategoriesError(
+          err?.message || 'Unable to load Earrings subcategories.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setSubcategoriesLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedFemaleEarringsGc, subcategoriesRetryKey]);
+
+  useEffect(() => {
+    if (!selectedFemaleEarringsGc || selectedEarringSubcategoryId === null) {
+      setSubCategoryProducts(null);
+      setSubCategoryProductsLoading(false);
+      setSubCategoryProductsError('');
+      return undefined;
+    }
+
+    let cancelled = false;
+    setSubCategoryProductsLoading(true);
+    setSubCategoryProductsError('');
+
+    productsApi
+      .getBySubCategory(selectedEarringSubcategoryId)
+      .then((res) => {
+        if (cancelled) return;
+        const rows = Array.isArray(res) ? res : res?.data || [];
+        const normalized = rows
+          .filter((p) => !isExcludedCategoryName(p.category))
+          .map((p) => normalizeBackendProduct(p, rawGenderCategories));
+        setSubCategoryProducts(normalized);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setSubCategoryProducts([]);
+        setSubCategoryProductsError(
+          err?.message || 'Unable to load products for selected subcategory.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setSubCategoryProductsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedFemaleEarringsGc,
+    selectedEarringSubcategoryId,
+    rawGenderCategories,
+    subCategoryProductsRetryKey,
+  ]);
+
+  const filteredPieces = useMemo(() => {
+    if (selectedFemaleEarringsGc && selectedEarringSubcategoryId !== null) {
+      return filterJewelleryPieces(subCategoryProducts || [], {
+        audience: 'womens',
+        category: 'All',
         metal: selectedMetal,
         search: searchQuery,
-      }),
-    [catalogPieces, selectedAudience, selectedSubcategory, selectedMetal, searchQuery]
-  );
+      });
+    }
+    return filterJewelleryPieces(catalogPieces, {
+      audience: selectedAudience,
+      category: selectedSubcategory,
+      metal: selectedMetal,
+      search: searchQuery,
+    });
+  }, [
+    selectedFemaleEarringsGc,
+    selectedEarringSubcategoryId,
+    subCategoryProducts,
+    catalogPieces,
+    selectedAudience,
+    selectedSubcategory,
+    selectedMetal,
+    searchQuery,
+  ]);
 
   const handleSelectAudience = (audienceId) => {
     setSelectedAudience(audienceId);
     setSelectedSubcategory('All');
+    setSelectedEarringSubcategoryId(null);
     setSelectedMetal('All');
     // Never keep a men's piece selected for women, or the other way round
     setSelectedPiece((prev) =>
       prev?.audience && audienceId !== 'all' && prev.audience !== audienceId ? null : prev
     );
+  };
+
+  const handleSelectSubcategory = (categoryName) => {
+    setSelectedSubcategory(categoryName);
+    setSelectedEarringSubcategoryId(null);
+    setSubCategoryProducts(null);
+    setSubCategoryProductsError('');
   };
 
   const handleSearchChange = (value) => {
@@ -194,6 +328,7 @@ export default function App() {
   const handleResetFilters = () => {
     setSelectedAudience('all');
     setSelectedSubcategory('All');
+    setSelectedEarringSubcategoryId(null);
     setSelectedMetal('All');
     setSearchQuery('');
   };
@@ -370,9 +505,23 @@ export default function App() {
             selectedMetal={selectedMetal}
             searchQuery={searchQuery}
             onSelectAudience={handleSelectAudience}
-            onSelectSubcategory={setSelectedSubcategory}
+            onSelectSubcategory={handleSelectSubcategory}
             onSelectMetal={setSelectedMetal}
             onResetFilters={handleResetFilters}
+            showEarSubcategories={Boolean(selectedFemaleEarringsGc)}
+            earSubcategories={earringSubcategories}
+            selectedEarSubcategoryId={selectedEarringSubcategoryId}
+            onSelectEarSubcategory={setSelectedEarringSubcategoryId}
+            earSubcategoriesLoading={subcategoriesLoading}
+            earSubcategoriesError={subcategoriesError}
+            onRetryEarSubcategories={() =>
+              setSubcategoriesRetryKey((prev) => prev + 1)
+            }
+            subCategoryProductsLoading={subCategoryProductsLoading}
+            subCategoryProductsError={subCategoryProductsError}
+            onRetrySubCategoryProducts={() =>
+              setSubCategoryProductsRetryKey((prev) => prev + 1)
+            }
             selectedPiece={selectedPiece}
             onTryProduct={handleTryProductFromCollection}
             skipOpeningOnMount={hasPlayedOpeningShowcase}
@@ -413,9 +562,23 @@ export default function App() {
             selectedMetal={selectedMetal}
             searchQuery={searchQuery}
             onSelectAudience={handleSelectAudience}
-            onSelectSubcategory={setSelectedSubcategory}
+            onSelectSubcategory={handleSelectSubcategory}
             onSelectMetal={setSelectedMetal}
             onResetFilters={handleResetFilters}
+            showEarSubcategories={Boolean(selectedFemaleEarringsGc)}
+            earSubcategories={earringSubcategories}
+            selectedEarSubcategoryId={selectedEarringSubcategoryId}
+            onSelectEarSubcategory={setSelectedEarringSubcategoryId}
+            earSubcategoriesLoading={subcategoriesLoading}
+            earSubcategoriesError={subcategoriesError}
+            onRetryEarSubcategories={() =>
+              setSubcategoriesRetryKey((prev) => prev + 1)
+            }
+            subCategoryProductsLoading={subCategoryProductsLoading}
+            subCategoryProductsError={subCategoryProductsError}
+            onRetrySubCategoryProducts={() =>
+              setSubCategoryProductsRetryKey((prev) => prev + 1)
+            }
             selectedPiece={selectedPiece}
             onSelectPiece={handleSelectPiece}
             uploadedImage={uploadedImage}
@@ -458,7 +621,7 @@ export default function App() {
           selectedMetal={selectedMetal}
           searchQuery={searchQuery}
           onSelectAudience={handleSelectAudience}
-          onSelectSubcategory={setSelectedSubcategory}
+          onSelectSubcategory={handleSelectSubcategory}
           onSelectMetal={setSelectedMetal}
           onResetFilters={handleResetFilters}
           selectedPiece={selectedPiece}

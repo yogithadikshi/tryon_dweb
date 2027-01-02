@@ -10,6 +10,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Gender> Genders => Set<Gender>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<GenderCategory> GenderCategories => Set<GenderCategory>();
+    public DbSet<CategorySubCategory> CategorySubCategories => Set<CategorySubCategory>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductImage> ProductImages => Set<ProductImage>();
     public DbSet<MetalType> MetalTypes => Set<MetalType>();
@@ -52,6 +53,20 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .HasForeignKey(x => x.CategoryId);
         });
 
+        // CategorySubCategory configuration
+        b.Entity<CategorySubCategory>(e =>
+        {
+            e.ToTable("CategorySubCategories");
+            e.HasKey(x => x.SubCategoryId);
+            e.Property(x => x.SubCategoryName).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(250);
+            e.Property(x => x.IsActive).HasDefaultValue(true);
+
+            e.HasOne(x => x.GenderCategory)
+                .WithMany(x => x.SubCategories)
+                .HasForeignKey(x => x.GenderCategoryId);
+        });
+
         // Product configuration
         b.Entity<Product>(e =>
         {
@@ -67,6 +82,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasOne(x => x.GenderCategory)
                 .WithMany(x => x.Products)
                 .HasForeignKey(x => x.GenderCategoryId);
+
+            e.HasOne(x => x.SubCategory)
+                .WithMany(x => x.Products)
+                .HasForeignKey(x => x.SubCategoryId)
+                .IsRequired(false);
         });
 
         // ProductImage configuration

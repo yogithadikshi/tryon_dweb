@@ -4415,6 +4415,196 @@ test('TryOnStudio wears Necklace and Haram simultaneously arranged line by line'
   expect(bodyHaram.anchors[0].scale).toBeGreaterThan(bodyNeck.anchors[0].scale);
 });
 
+test('Female Earrings loads dynamic subcategories (Helix, Upper Lobe, Lobe), filters products exclusively by SubCategoryId, and hides subcategories for Male/other categories', async () => {
+  const baseFetch = mockBackendFetch();
+  const baseImpl = baseFetch.getMockImplementation();
+
+  const femaleEarringsAll = [
+    {
+      productId: 4,
+      productName: 'Null SubCategory Earring',
+      itemCode: 'RE0001',
+      metalType: 'Rose Gold',
+      description: 'Should NOT appear inside Helix/Upper Lobe/Lobe lists',
+      genderCategoryId: 4,
+      subCategoryId: null,
+      subCategoryName: null,
+      gender: 'Female',
+      category: 'Earrings',
+      primaryImage: '/uploads/4/RE0001.png',
+      images: [{ imageId: 75, imagePath: '/uploads/4/RE0001.png', isPrimary: true, displayOrder: 1 }],
+    },
+    {
+      productId: 201,
+      productName: 'Helix Gold Cuff Stud',
+      itemCode: 'HE001',
+      metalType: 'Gold',
+      description: 'Helix cartilage stud',
+      genderCategoryId: 4,
+      subCategoryId: 1,
+      subCategoryName: 'Helix',
+      gender: 'Female',
+      category: 'Earrings',
+      primaryImage: '/uploads/201/helix.png',
+      images: [{ imageId: 201, imagePath: '/uploads/201/helix.png', isPrimary: true, displayOrder: 1 }],
+    },
+  ];
+
+  const sub1Products = [femaleEarringsAll[1]];
+  const sub2Products = [
+    {
+      productId: 202,
+      productName: 'Upper Lobe Diamond Drop',
+      itemCode: 'UL001',
+      metalType: 'Diamond',
+      description: 'Upper lobe sparkle',
+      genderCategoryId: 4,
+      subCategoryId: 2,
+      subCategoryName: 'Upper Lobe',
+      gender: 'Female',
+      category: 'Earrings',
+      primaryImage: '/uploads/202/upperlobe.png',
+      images: [{ imageId: 202, imagePath: '/uploads/202/upperlobe.png', isPrimary: true, displayOrder: 1 }],
+    },
+  ];
+  const sub3Products = []; // Empty state for Lobe
+
+  let failSubFetch = false;
+  baseFetch.mockImplementation((url, options) => {
+    const u = String(url);
+    const json = (data, ok = true, status = 200) =>
+      Promise.resolve({
+        ok,
+        status,
+        headers: { get: () => 'application/json' },
+        json: async () => data,
+      });
+
+    if (u.includes('/api/subcategories/gender-category/4')) {
+      if (failSubFetch) {
+        return json({ message: 'Subcategory service error' }, false, 500);
+      }
+      return json([
+        { subCategoryId: 1, genderCategoryId: 4, subCategoryName: 'Helix', description: 'Upper cartilage earrings', isActive: true },
+        { subCategoryId: 2, genderCategoryId: 4, subCategoryName: 'Upper Lobe', description: 'Upper lobe earrings', isActive: true },
+        { subCategoryId: 3, genderCategoryId: 4, subCategoryName: 'Lobe', description: 'Regular lobe earrings', isActive: true },
+      ]);
+    }
+    if (u.includes('/api/products/subcategory/1')) {
+      return json({ success: true, data: sub1Products });
+    }
+    if (u.includes('/api/products/subcategory/2')) {
+      return json({ success: true, data: sub2Products });
+    }
+    if (u.includes('/api/products/subcategory/3')) {
+      return json({ success: true, data: sub3Products });
+    }
+    if (u.includes('/api/products?') || u.endsWith('/api/products')) {
+      return json({
+        success: true,
+        pagination: { pageNumber: 1, pageSize: 100, totalRecords: 3, totalPages: 1 },
+        data: [
+          ...femaleEarringsAll,
+          {
+            productId: 1,
+            productName: 'Traditional Gold Necklace',
+            itemCode: 'GNE001',
+            metalType: 'Gold',
+            genderCategoryId: 1,
+            subCategoryId: null,
+            gender: 'Female',
+            category: 'Necklace',
+            primaryImage: '/uploads/1/GNE001.png',
+            images: [{ imageId: 17, imagePath: '/uploads/1/GNE001.png', isPrimary: true, displayOrder: 1 }],
+          },
+        ],
+      });
+    }
+    return baseImpl(url, options);
+  });
+
+  render(<App />);
+  await screen.findByText('Traditional Gold Necklace');
+
+  // Subcategories must NOT appear under All Collections or Necklace
+  expect(screen.queryByRole('region', { name: 'Female Earrings Subcategories' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Upper Lobe')).not.toBeInTheDocument();
+
+  // Navigate: Male -> subcategories must NOT appear
+  fireEvent.click(screen.getAllByRole('button', { name: "Men's" })[0]);
+  expect(screen.queryByText('Helix')).not.toBeInTheDocument();
+  expect(screen.queryByText('Upper Lobe')).not.toBeInTheDocument();
+
+  // Navigate: Female -> Necklace -> subcategories must NOT appear
+  fireEvent.click(screen.getAllByRole('button', { name: "Women's" })[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Necklace' }));
+  expect(screen.queryByText('Helix')).not.toBeInTheDocument();
+
+  // Navigate: Female -> Earrings -> dynamically loads Helix, Upper Lobe, Lobe
+  fireEvent.click(screen.getByRole('button', { name: 'Earrings' }));
+  let subBar;
+  await waitFor(() => {
+    subBar = screen.getByLabelText('Female Earrings Subcategories');
+    expect(within(subBar).getByRole('button', { name: /Helix/i })).toBeInTheDocument();
+  });
+  expect(within(subBar).getByRole('button', { name: /Upper Lobe/i })).toBeInTheDocument();
+  expect(within(subBar).getByRole('button', { name: /Lobe Regular lobe earrings/i })).toBeInTheDocument();
+
+  // Before selecting a subcategory, all Female Earrings (including NULL SubCategoryId) show under All Earrings
+  expect(screen.getByText('Null SubCategory Earring')).toBeInTheDocument();
+
+  // Select Helix (1): fetches /api/products/subcategory/1, excludes NULL SubCategoryId & Upper Lobe products
+  fireEvent.click(within(subBar).getByRole('button', { name: /Helix/i }));
+  await waitFor(() => {
+    expect(screen.getByText('Helix Gold Cuff Stud')).toBeInTheDocument();
+  });
+  expect(screen.queryByText('Null SubCategory Earring')).not.toBeInTheDocument();
+  expect(screen.queryByText('Upper Lobe Diamond Drop')).not.toBeInTheDocument();
+
+  // Select Upper Lobe (2): fetches /api/products/subcategory/2
+  fireEvent.click(within(subBar).getByRole('button', { name: /Upper Lobe/i }));
+  await waitFor(() => {
+    expect(screen.getByText('Upper Lobe Diamond Drop')).toBeInTheDocument();
+  });
+  expect(screen.queryByText('Helix Gold Cuff Stud')).not.toBeInTheDocument();
+  expect(screen.queryByText('Null SubCategory Earring')).not.toBeInTheDocument();
+
+  // Try On on subcategory product still launches TryOnStudio cleanly
+  const upperCard = screen.getByText('Upper Lobe Diamond Drop').closest('article');
+  fireEvent.click(within(upperCard).getByRole('button', { name: /Try On/i }));
+  await waitFor(() => {
+    expect(screen.getByLabelText('Virtual try-on stage')).toBeInTheDocument();
+  });
+  expect(screen.getByText(/Wearing \(1\):/i)).toBeInTheDocument();
+
+  // Return to collection & check Lobe (3) empty state + NULL exclusion
+  fireEvent.click(screen.getByRole('button', { name: /Back to Collection/i }));
+  fireEvent.click(screen.getByRole('button', { name: 'Earrings' }));
+  await waitFor(() => {
+    subBar = screen.getByLabelText('Female Earrings Subcategories');
+    expect(within(subBar).getByRole('button', { name: /^Lobe/i })).toBeInTheDocument();
+  });
+  fireEvent.click(within(subBar).getByRole('button', { name: /^Lobe/i }));
+  await waitFor(() => {
+    expect(screen.getByText(/No Lobe earrings available yet/i)).toBeInTheDocument();
+  });
+  expect(screen.queryByText('Null SubCategory Earring')).not.toBeInTheDocument();
+
+  // API error state on subcategory load recovers cleanly on Retry
+  failSubFetch = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Necklace' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Earrings' }));
+  await waitFor(() => {
+    expect(screen.getByText('Subcategory service error')).toBeInTheDocument();
+  });
+  failSubFetch = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => {
+    const recoveredBar = screen.getByLabelText('Female Earrings Subcategories');
+    expect(within(recoveredBar).getByRole('button', { name: /Helix/i })).toBeInTheDocument();
+  });
+});
+
 test('earrings are drawn at real-life size whatever their shape or photo', () => {
   const { classifyEarringShape, getEarringHeightMm, getEarringFitScale } = earringImageService;
   // A wide chandbali has a narrow top; a round stud does not; a hoop is empty in the middle
