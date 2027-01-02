@@ -1191,8 +1191,8 @@ test('detectMaangTikkaSplit finds chain-to-pendant seam and JewelleryVisual fold
   await waitFor(() => {
     const pendantImg = screen.getByAltText('Bridal Maang Tikka');
     expect(pendantImg).toHaveAttribute('src', 'data:image/png;base64,PENDANT');
-    expect(pendantImg.previousSibling).toBeNull();
-    expect(screen.queryByRole('img', { hidden: true })).toBe(pendantImg);
+    // The chain is joined directly above the pendant
+    expect(pendantImg.previousSibling).toHaveAttribute('src', 'data:image/png;base64,CHAIN');
   });
 });
 

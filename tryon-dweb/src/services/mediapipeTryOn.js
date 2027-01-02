@@ -1,3 +1,4 @@
+import { buildHeadFrame, smoothHeadFrame } from './headSurfaceService';
 import { buildEarFrame, refineEarFrame, smoothEarFrame } from './earringPlacementService';
 
 const MEDIAPIPE_BASE = `${process.env.PUBLIC_URL || ''}/mediapipe`;
@@ -600,7 +601,7 @@ export function sampleForeheadHairline(
   mediaEl,
   glabellaPt,
   foreheadPt,
-  { mediaW, mediaH, boxW, boxH, mirrored = false } = {}
+  { mediaW, mediaH, boxW, boxH, mirrored = false, objectFit = 'cover' } = {}
 ) {
   if (!mediaEl || !glabellaPt || !foreheadPt || typeof document === 'undefined') {
     return null;
@@ -643,7 +644,10 @@ export function sampleForeheadHairline(
     sampleCtx.drawImage(mediaEl, 0, 0, targetW, targetH);
     const imgData = sampleCtx.getImageData(0, 0, targetW, targetH).data;
 
-    const coverScale = Math.max(boxW / srcW, boxH / srcH);
+    const coverScale =
+      objectFit === 'contain'
+        ? Math.min(boxW / srcW, boxH / srcH)
+        : Math.max(boxW / srcW, boxH / srcH);
     const renderedW = srcW * coverScale;
     const renderedH = srcH * coverScale;
     const offsetX = (boxW - renderedW) / 2;
@@ -763,9 +767,10 @@ export function sampleForeheadHairline(
         contrast >= Math.max(18, skinRef.luma * 0.20) ||
         cDiff >= 38
       ) {
-        // Walk back down from the hair band to the exact skin-to-hair growth edge (~45% transition)
+        // Walk back down from the hair band to the skin-to-hair growth edge (halfway, so shading
+        // and baby hair on the upper forehead don't count as the hairline)
         // with linear sub-step interpolation to avoid quantized step jumps
-        const edgeThresh = Math.min(34, Math.max(14, bestHairScore * 0.28));
+        const edgeThresh = Math.min(70, Math.max(14, bestHairScore * 0.5));
         let edgeT = profile[hairPeakIdx].t;
         for (let i = hairPeakIdx; i >= 0; i--) {
           if (profile[i].hairScore >= edgeThresh) {
@@ -820,6 +825,33 @@ export function sampleForeheadHairline(
       }
     }
 
+    // Top of the hair: follow the hair's colour upwards and note where it clearly and lastingly
+    // changes. Bright curls can do that too, so the head model picks the plausible one.
+    const hairTopMults = [];
+    const hairSamples = [0.16, 0.26, 0.36, 0.46].map((d) => sampleBand(hairlineMult + d)).filter(Boolean);
+    if (hairPeakIdx >= 1 && hairSamples.length === 4) {
+      const hair = [...hairSamples].sort((a, b) => a.luma - b.luma)[1];
+      let run = { r: hair.r, g: hair.g, b: hair.b };
+      let changedAt = null;
+      for (let t = hairlineMult + 0.5; t <= 4; t += 0.05) {
+        const s = sampleBand(t);
+        if (!s) break; // hair runs out of the picture
+        if (Math.hypot(s.r - run.r, s.g - run.g, s.b - run.b) > 46) {
+          changedAt = changedAt ?? t;
+          if (t - changedAt >= 0.22 && hairTopMults[hairTopMults.length - 1] !== changedAt) {
+            hairTopMults.push(changedAt);
+          }
+        } else {
+          changedAt = null;
+          run = {
+            r: run.r * 0.85 + s.r * 0.15,
+            g: run.g * 0.85 + s.g * 0.15,
+            b: run.b * 0.85 + s.b * 0.15,
+          };
+        }
+      }
+    }
+
     const prevRes = isVideo && !faceChanged ? cached?.result : null;
     const smoothHairMult = prevRes
       ? prevRes.hairlineMult + (hairlineMult - prevRes.hairlineMult) * 0.14
@@ -841,6 +873,7 @@ export function sampleForeheadHairline(
     const result = {
       hairlineMult: smoothHairMult,
       partingOffsetMult: smoothPartMult,
+      hairTopMults: hairTopMults.length ? hairTopMults : prevRes?.hairTopMults || [],
       crownSpanMult: 0.72,
       ambientLight: smoothedLight,
     };
@@ -976,6 +1009,7 @@ export function analyzeForeheadGeometry(
     boxW: safeBoxW,
     boxH: safeBoxH,
     mirrored,
+    objectFit,
   });
 
   const hairlineMult = sampled?.hairlineMult ?? 1.02;
@@ -1014,6 +1048,8 @@ export function analyzeForeheadGeometry(
     foreheadSpanPx,
     upFromBrowX,
     upFromBrowY,
+    browTo10Px,
+    hairTopMults: sampled?.hairTopMults || [],
     foreheadCenter: {
       px: foreheadCenterPx,
       py: foreheadCenterPy,
@@ -1968,6 +2004,7 @@ export function computeFaceAnchors(
     let tikkaPy = forehead.py;
     let tikkaScale = clamp(faceScaleUnit / 34, 0.22, 1.50);
     let chainFlexPct = 104;
+    let head = null;
     let tikkaAmbient = metrics?.ambientLight || null;
     let chainLengthPx = metrics?.chainLengthPx || faceHeightPx * 0.2;
 
@@ -1975,73 +2012,52 @@ export function computeFaceAnchors(
       const {
         foreheadSpanPx,
         foreheadWidthPx,
+        foreheadHeightPx,
         upFromBrowX,
         upFromBrowY,
         estimatedHairline,
-        eyebrowPosition,
       } = metrics;
-
-      // ── Establish coordinate landmarks ────────────────────────────────────
-      const glabellaBox = landmarks[9]
-        ? mapPointToBox(landmarks[9], mediaW, mediaH, safeBoxW, safeBoxH, mirrored, objectFit)
-        : null;
-      const eyebrowPy = eyebrowPosition.py;         // Y of highest eyebrow point (larger = lower on screen)
-      const lm10py = forehead.py;                   // Y of landmark 10 — top of forehead mesh
+      const lm10py = forehead.py;
       const browTo10Px = Math.max(14, foreheadSpanPx);
 
-      // ── X: midline ────────────────────────────────────────────────────────
-      // Glabella (lm9) + landmark 10 blend keeps pendant on the hair parting for
-      // any head tilt.
-      tikkaPx = glabellaBox
-        ? glabellaBox.px * 0.4 + forehead.px * 0.6
-        : forehead.px;
-
-      // ── Y: hairline placement ─────────────────────────────────────────────
-      // faceHeightPx = landmark10 → chin distance (full face including hair).
-      // eyebrowPy = Y of the eyebrow ridge (larger = lower on screen).
-      // lm10py    = Y of landmark 10, top of forehead mesh (smaller = higher).
-      //
-      // The forehead span in pixels = eyebrowPy - lm10py.
-      // The hairline sits at the TOP of the forehead — close to lm10py.
-      // We want the pendant join at 85-90% of the way from eyebrow UP to lm10.
-      // That places it right where hair starts growing, for every face shape.
-      const foreheadSpanActualPx = Math.max(10, eyebrowPy - lm10py);
-
-      // Primary: 88% of the way from eyebrow to landmark 10 = hairline
-      const anatomicalHairlinePy = eyebrowPy - foreheadSpanActualPx * 0.88;
-
-      const hairlineMult = estimatedHairline.hairlineMult ?? 1.02;
-      const scanConfident = hairlineMult > 1.08;
-      const scanHairlinePy = estimatedHairline.py;
-
-      // Pixel scan gives a value above/at lm10 (smaller py).
-      // Only use it if it falls between lm10 and the anatomical hairline
-      // — i.e., it found the edge inside the expected forehead band.
-      let hairlinePy = anatomicalHairlinePy;
-      if (scanConfident && scanHairlinePy >= lm10py && scanHairlinePy <= eyebrowPy) {
-        // Blend 50/50 — scan refines anatomy, anatomy keeps scan honest
-        hairlinePy = scanHairlinePy * 0.5 + anatomicalHairlinePy * 0.5;
-      }
-
-      // Hard clamps: must stay inside the forehead band
-      hairlinePy = Math.max(hairlinePy, lm10py);                        // not above lm10
-      hairlinePy = Math.min(hairlinePy, eyebrowPy - foreheadSpanActualPx * 0.15); // not on eyebrows
-
-      tikkaPy = hairlinePy;
-
-      // X: blend midline with hairline X for parting alignment
-      if (scanConfident) {
-        tikkaPx = tikkaPx * 0.5 + estimatedHairline.px * 0.5;
-      }
+      // Pose the head in 3D and fit its profile to the hairline and hair top in the picture.
+      // The pendant hangs from the hairline; the chain follows the profile back over the head.
+      const glabella = toBox(9);
+      const alongMidline = (mult) => ({
+        px: glabella.px + upFromBrowX * metrics.browTo10Px * mult,
+        py: glabella.py + upFromBrowY * metrics.browTo10Px * mult,
+      });
+      const withDepth = (idx) => {
+        const p = toBox(idx);
+        return { px: p.px, py: p.py, pz: (landmarks[idx].z || 0) * p.scaleFactor };
+      };
+      const fitted = buildHeadFrame({
+        forehead: withDepth(10),
+        chin: withDepth(152),
+        leftCheek: withDepth(234),
+        rightCheek: withDepth(454),
+        noseTip: withDepth(1),
+        hairline: alongMidline(estimatedHairline.hairlineMult ?? 1.02),
+        hairTops: metrics.hairTopMults.map(alongMidline),
+        foreheadWidthPx,
+        partingShiftPx: (estimatedHairline.partingOffsetMult || 0) * metrics.browTo10Px,
+      });
+      tikkaPx = fitted.join.px;
+      tikkaPy = fitted.join.py;
 
       // ── Scale ─────────────────────────────────────────────────────────────
-      // Pendant width proportionate to forehead width.
+      // Proportionate to forehead width, a little smaller on short foreheads
       const foreheadWidthUnit = (foreheadWidthPx / REF_STAGE_W) * 100;
-      tikkaScale = clamp(foreheadWidthUnit / 32, 0.22, 1.45);
+      tikkaScale = clamp(
+        (foreheadWidthUnit / 32) *
+          clamp(Math.pow(foreheadHeightPx / (foreheadWidthPx * 0.33), 0.3), 0.8, 1.1),
+        0.22,
+        1.45
+      );
+      const { unitPx, ...frame } = fitted.frame;
+      head = { ...frame, unitPct: toPctX(unitPx) };
 
-      // ── Chain length ──────────────────────────────────────────────────────
-      // Chain runs from tikkaPy upward to the crown.
-      // The chain covers: (tikkaPy - lm10py) below lm10 + browTo10Px above lm10.
+      // ── Chain length of the flat fallback picture ─────────────────────────
       const pendantH = Math.max(14, 52 * tikkaScale);
       const belowLm10Px = Math.max(0, tikkaPy - lm10py);
       const chainReachPx =
@@ -2072,6 +2088,7 @@ export function computeFaceAnchors(
           scale: tikkaScale,
           chainFlexPct,
           chainLengthPx,
+          head,
           foreheadMetrics: metrics,
           ambientLight: tikkaAmbient,
           rotation: roll,
@@ -3097,6 +3114,18 @@ export function smoothAnchors(prevAnchors, nextAnchors, dtMs = REF_FRAME_MS) {
       ambientLight: next.ambientLight || null,
     };
     if (lobeLift !== undefined) smoothed.lobeLift = lobeLift;
+    if (next.head) {
+      smoothed.head = smoothHeadFrame(prev.head, next.head, {
+        slowGain: frameRateGain(0.1, dtMs),
+        getAngleGain: (deg) => followGain(deg, follow.angle, dtMs),
+      });
+      if (prev.head) {
+        const from = prev.head.unitPct;
+        const change = Math.abs(next.head.unitPct - from) / from;
+        smoothed.head.unitPct =
+          from + (next.head.unitPct - from) * followGain(change, follow.scale, dtMs);
+      }
+    }
     if (next.ear) {
       smoothed.ear = smoothEarFrame(prev.ear, next.ear, {
         slowGain: frameRateGain(0.1, dtMs),

@@ -38,6 +38,7 @@ import { resolveImageUrl } from '../services/api';
 import { drapeNecklaceImage } from '../services/necklaceDrapeService';
 import CategoryFilter from './CategoryFilter';
 import JewelleryVisual from './JewelleryVisual';
+import MaangTikkaOverlay from './MaangTikkaOverlay';
 import RingTryOnCanvas from './RingTryOnCanvas';
 
 // Serialize physical camera open/close across React StrictMode double-mounts and rapid view switches
@@ -1330,6 +1331,9 @@ export default function TryOnStudio({
                 ? 'right'
                 : null,
           maxEarringMm: anchor.maxEarringMm ?? null,
+          head: anchor.head ?? null,
+          userScale: adj.scaleMultiplier,
+          userRotation: adj.rotation,
           chainFlexPct: anchor.chainFlexPct ?? 104,
           chainLengthPx: anchor.chainLengthPx ?? null,
         };
@@ -1804,6 +1808,25 @@ export default function TryOnStudio({
                   />
                 </div>
               );
+
+              if (ov.foldMaangTikka && ov.head) {
+                return (
+                  <MaangTikkaOverlay
+                    key={`${ov.key}-head`}
+                    piece={ov.pieceVisual}
+                    head={ov.head}
+                    x={ov.x}
+                    y={ov.y}
+                    sizeMultiplier={ov.userScale}
+                    rotation={ov.userRotation}
+                    opacity={ov.opacity ?? 1}
+                    zIndex={ov.isFocused ? 20 : 12}
+                    shadowOffsetX={ov.ambientLight?.shadowOffsetX}
+                    onPointerDown={overlayNode.props.onPointerDown}
+                    fallback={overlayNode}
+                  />
+                );
+              }
 
               if (ov.drapeNecklace && Array.isArray(ov.faceJawContour) && ov.faceJawContour.length >= 12) {
                 return (
