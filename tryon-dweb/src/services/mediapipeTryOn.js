@@ -1212,6 +1212,38 @@ function isPoseLandmarkVisible(pt) {
   );
 }
 
+/**
+ * Stricter visibility guard for body-pose wrists: PoseLandmarker often extrapolates
+ * low-confidence or edge-clipped wrist guesses when a seated user's hands are down
+ * out of view, so require clear in-frame wrist and elbow landmarks before placing a band.
+ */
+function isPoseWristVisible(wrist, elbow) {
+  if (!wrist) return false;
+  const wVis = wrist.visibility ?? 1;
+  const wPres = wrist.presence ?? 1;
+  if (
+    wVis < 0.65 ||
+    wPres < 0.65 ||
+    wrist.x < 0.03 ||
+    wrist.x > 0.97 ||
+    wrist.y < 0.03 ||
+    wrist.y > 0.93
+  ) {
+    return false;
+  }
+  if (!elbow) return false;
+  const eVis = elbow.visibility ?? 1;
+  const ePres = elbow.presence ?? 1;
+  return (
+    eVis >= 0.45 &&
+    ePres >= 0.45 &&
+    elbow.x >= -0.02 &&
+    elbow.x <= 1.02 &&
+    elbow.y >= -0.02 &&
+    elbow.y <= 0.98
+  );
+}
+
 // FaceMesh outer perimeter landmarks used to occlude necklaces strictly below the chin & jawline
 const FACE_JAW_MASK_INDICES = [
   234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397, 288,
@@ -1421,7 +1453,7 @@ export function computePoseWristAnchor(
   ];
 
   const visible = pairs
-    .filter((p) => isPoseLandmarkVisible(p.wrist))
+    .filter((p) => isPoseWristVisible(p.wrist, p.elbow))
     .sort((a, b) => (b.wrist.visibility ?? 1) - (a.wrist.visibility ?? 1));
 
   if (visible.length === 0) return null;
@@ -2787,7 +2819,7 @@ export function computePoseBracelet3DPose(
     { elbow: poseLandmarks[14], wrist: poseLandmarks[16] },
   ];
   const visible = pairs
-    .filter((p) => isPoseLandmarkVisible(p.wrist))
+    .filter((p) => (limbs ? isPoseLandmarkVisible(p.wrist) : isPoseWristVisible(p.wrist, p.elbow)))
     .sort((a, b) => (b.wrist.visibility ?? 1) - (a.wrist.visibility ?? 1));
   if (visible.length === 0) return null;
 
@@ -2880,7 +2912,7 @@ export function computePoseBracelet3DPoses(poseLandmarks, options = {}) {
     { side: 'left', elbow: poseLandmarks[13], wrist: poseLandmarks[15] },
     { side: 'right', elbow: poseLandmarks[14], wrist: poseLandmarks[16] },
   ].flatMap((limb) => {
-    const pose = isPoseLandmarkVisible(limb.wrist)
+    const pose = isPoseWristVisible(limb.wrist, limb.elbow)
       ? computePoseBracelet3DPose(poseLandmarks, { ...options, limbs: [limb] })
       : null;
     return pose ? [{ ...pose, side: limb.side }] : [];

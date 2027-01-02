@@ -3,7 +3,6 @@ import {
   computeAnklet3DPoses,
   computeBracelet3DPose,
   computeFaceAnchors,
-  computePoseBracelet3DPose,
   computePoseBracelet3DPoses,
   computeRing3DPose,
   computeWaistAnchor,
@@ -131,23 +130,48 @@ export function computePlacements(
     } else if (zone === 'bracelet') {
       const handList = hands?.length ? hands : hand ? [hand] : [];
       const sideList = handednessList?.length ? handednessList : handedness ? [handedness] : [];
+      const seenSides = new Set();
+      const nearExisting = (cand) =>
+        result.braceletPoses.some((existing) => {
+          const distPx = Math.hypot(
+            ((cand.xPct - existing.xPct) / 100) * (view.boxW || 1280),
+            ((cand.yPct - existing.yPct) / 100) * (view.boxH || 720)
+          );
+          return distPx < Math.max(cand.wristWidthPx || 60, existing.wristWidthPx || 60) * 0.95;
+        });
+
       if (handList.length > 0) {
-        const seenSides = new Set();
         handList.forEach((h, i) => {
           const hSide = sideList[i] || null;
           const pose = computeBracelet3DPose(h, { ...view, handedness: hSide });
-          if (!pose) return;
-          const sideKey = hSide
+          if (!pose || nearExisting(pose)) return;
+          let sideKey = hSide
             ? String(hSide).toLowerCase()
             : seenSides.has('left')
               ? 'right'
               : 'left';
-          if (seenSides.has(sideKey)) return;
+          if (seenSides.has(sideKey)) {
+            const alt = sideKey === 'left' ? 'right' : 'left';
+            if (seenSides.has(alt)) return;
+            sideKey = alt;
+          }
           seenSides.add(sideKey);
           result.braceletPoses.push({ ...pose, side: sideKey });
         });
-      } else if (body && allowBodyWrist) {
-        result.braceletPoses = computePoseBracelet3DPoses(body, view);
+      }
+      if (result.braceletPoses.length < 2 && body && allowBodyWrist) {
+        computePoseBracelet3DPoses(body, view).forEach((bp) => {
+          if (result.braceletPoses.length >= 2) return;
+          if (nearExisting(bp)) return;
+          let sideKey = bp.side || (seenSides.has('left') ? 'right' : 'left');
+          if (seenSides.has(sideKey)) {
+            const alt = sideKey === 'left' ? 'right' : 'left';
+            if (seenSides.has(alt)) return;
+            sideKey = alt;
+          }
+          seenSides.add(sideKey);
+          result.braceletPoses.push({ ...bp, side: sideKey });
+        });
       }
       result.braceletPose = result.braceletPoses[0] || null;
       label = result.braceletPose?.trackedLabel;

@@ -5547,7 +5547,7 @@ export async function prepareBraceletTextureStrip(
       : null;
 
   const isBangle = isBanglePiece(piece);
-  const cacheKey = `bracelet-v26|${imageUrl}|${backAngleUrl || ''}|${
+  const cacheKey = `bracelet-v27|${imageUrl}|${backAngleUrl || ''}|${
     isBangle ? 'bangle' : isGents ? 'gents' : 'std'
   }|${rawImage ? 'raw' : ringView}`;
   if (textureCache.has(cacheKey)) {

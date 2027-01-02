@@ -249,3 +249,89 @@ test('a still hand keeps the bangle completely still; a fast sweep trails less w
   // At rest it is within the anti-shake tolerance (1.4 px) of the wrist
   expect(Math.abs(predictor.update(smoothed, 33).centerTx - end)).toBeLessThan(1.5);
 });
+
+test('patterned angled bangle preserves crisp motif turns without dark border halo bleed', () => {
+  const w = 400;
+  const h = 400;
+  const radius = 140;
+  const height = 50;
+  const tilt = 0.4;
+  const band = height * Math.cos(tilt);
+  const open = radius * Math.sin(tilt);
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = x - w / 2;
+      const dy = y - h / 2;
+      if (Math.abs(dx) > radius) continue;
+      const s = open * Math.sqrt(1 - (dx / radius) ** 2);
+      const dNear = Math.abs(dy - s);
+      const dFar = Math.abs(dy + s);
+      const nearRim = dNear > band / 2 && dNear <= band / 2 + 1.5;
+      if (nearRim) {
+        const o = (y * w + x) * 4;
+        data[o] = 6;
+        data[o + 1] = 6;
+        data[o + 2] = 6;
+        data[o + 3] = 48; // dark semi-transparent fringe from cut-out
+        continue;
+      }
+      const near = dNear <= band / 2;
+      const far = dFar <= band / 2;
+      if (!near && !far) continue;
+      const phi = Math.asin(Math.max(-1, Math.min(1, dx / radius)));
+      const gem = near && Math.cos(phi * 10) > 0.35 && Math.abs(dy - s) < band * 0.28;
+      const o = (y * w + x) * 4;
+      if (gem) {
+        data[o] = 18;
+        data[o + 1] = 128;
+        data[o + 2] = 74;
+      } else {
+        data[o] = near ? 215 : 155;
+        data[o + 1] = near ? 218 : 158;
+        data[o + 2] = near ? 222 : 162;
+      }
+      data[o + 3] = 255;
+    }
+  }
+
+  const strip = unwrapBanglePhoto(data, w, h);
+  expect(strip).not.toBeNull();
+
+  // Check motif contrast across the side turn region (u around 0.25 and 0.75)
+  const regionGreens = (uStart, uEnd) => {
+    const vals = [];
+    const midY = Math.floor(strip.height * 0.5);
+    const x0 = Math.floor(uStart * strip.width);
+    const x1 = Math.floor(uEnd * strip.width);
+    for (let x = x0; x <= x1; x++) {
+      const o = (midY * strip.width + x) * 4;
+      if (strip.data[o + 3] > 200) vals.push(strip.data[o] - strip.data[o + 1]);
+    }
+    return vals;
+  };
+  const leftTurn = regionGreens(0.18, 0.32);
+  const rightTurn = regionGreens(0.68, 0.82);
+  expect(leftTurn.length).toBeGreaterThan(10);
+  expect(rightTurn.length).toBeGreaterThan(10);
+  expect(Math.max(...leftTurn) - Math.min(...leftTurn)).toBeGreaterThan(30);
+  expect(Math.max(...rightTurn) - Math.min(...rightTurn)).toBeGreaterThan(30);
+
+  // Check transparent pixels adjacent to opaque foreground have dilated non-black RGB
+  let checkedBorder = 0;
+  let blackBleedBorder = 0;
+  for (let y = 1; y < strip.height - 1; y++) {
+    for (let x = 0; x < strip.width; x++) {
+      const o = (y * strip.width + x) * 4;
+      if (strip.data[o + 3] !== 0) continue;
+      const aUp = strip.data[((y - 1) * strip.width + x) * 4 + 3];
+      const aDn = strip.data[((y + 1) * strip.width + x) * 4 + 3];
+      if (aUp > 128 || aDn > 128) {
+        checkedBorder++;
+        if (strip.data[o] + strip.data[o + 1] + strip.data[o + 2] === 0) blackBleedBorder++;
+      }
+    }
+  }
+  expect(checkedBorder).toBeGreaterThan(0);
+  expect(blackBleedBorder).toBe(0);
+});

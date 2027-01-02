@@ -419,6 +419,315 @@ function measureSparkle(strip, w, h) {
   return mean * 0.5 + Math.sqrt(Math.max(0, sumSq / n - mean * mean));
 }
 
+function cleanDarkEdgeFringe(strip, outW, outH) {
+  const copy = new Uint8ClampedArray(strip);
+  for (let y = 1; y < outH - 1; y++) {
+    for (let x = 1; x < outW - 1; x++) {
+      const i = (y * outW + x) * 4;
+      const a = copy[i + 3];
+      if (a === 0 || a >= 215) continue;
+      // Only treat exterior cutout pixels adjacent to transparent air (never interior gemstones)
+      const hasAir =
+        copy[(y * outW + x - 1) * 4 + 3] < 24 ||
+        copy[(y * outW + x + 1) * 4 + 3] < 24 ||
+        copy[((y - 1) * outW + x) * 4 + 3] < 24 ||
+        copy[((y + 1) * outW + x) * 4 + 3] < 24;
+      if (!hasAir) continue;
+      const maxC = Math.max(copy[i], copy[i + 1], copy[i + 2]);
+      const minC = Math.min(copy[i], copy[i + 1], copy[i + 2]);
+      if (maxC < 96 && maxC - minC < 32) {
+        // Borrow clean metal colour from bright opaque neighbour or fade faint halo out
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let cnt = 0;
+        for (let dy = -2; dy <= 2; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= outH) continue;
+          for (let dx = -2; dx <= 2; dx++) {
+            const nx = (x + dx + outW) % outW;
+            const ni = (ny * outW + nx) * 4;
+            if (copy[ni + 3] >= 220 && Math.max(copy[ni], copy[ni + 1], copy[ni + 2]) >= 105) {
+              sr += copy[ni];
+              sg += copy[ni + 1];
+              sb += copy[ni + 2];
+              cnt++;
+            }
+          }
+        }
+        if (cnt > 0) {
+          strip[i] = Math.round(sr / cnt);
+          strip[i + 1] = Math.round(sg / cnt);
+          strip[i + 2] = Math.round(sb / cnt);
+        } else if (a < 130) {
+          strip[i + 3] = 0;
+        }
+      }
+    }
+  }
+}
+
+function dilateTransparentBorderRGB(strip, outW, outH, passes = 3) {
+  const tmp = new Uint8ClampedArray(strip.length);
+  for (let pass = 0; pass < passes; pass++) {
+    tmp.set(strip);
+    for (let y = 0; y < outH; y++) {
+      for (let x = 0; x < outW; x++) {
+        const i = (y * outW + x) * 4;
+        if (tmp[i + 3] > 28) continue;
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let cnt = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= outH) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const nx = (x + dx + outW) % outW;
+            const ni = (ny * outW + nx) * 4;
+            const na = tmp[ni + 3];
+            if (na > 28 || (pass > 0 && (tmp[ni] | tmp[ni + 1] | tmp[ni + 2]) > 0)) {
+              sr += tmp[ni];
+              sg += tmp[ni + 1];
+              sb += tmp[ni + 2];
+              cnt++;
+            }
+          }
+        }
+        if (cnt > 0) {
+          strip[i] = Math.round(sr / cnt);
+          strip[i + 1] = Math.round(sg / cnt);
+          strip[i + 2] = Math.round(sb / cnt);
+        }
+      }
+    }
+  }
+}
+
+function findBangleTilePeriod(strip, outW, outH, startCol, endCol) {
+  const span = endCol - startCol;
+  const minP = Math.max(20, Math.floor(span * 0.16));
+  const maxP = Math.min(span - 16, Math.floor(span * 0.56));
+  if (maxP <= minP) return { period: 0, score: Infinity };
+
+  let bestP = 0;
+  let bestScore = Infinity;
+  const pad = Math.min(12, Math.floor(span * 0.04));
+  for (let p = minP; p <= maxP; p += 2) {
+    let err = 0;
+    let cnt = 0;
+    for (let x = startCol + pad; x < endCol - pad - p; x += 3) {
+      for (let y = 4; y < outH - 4; y += 4) {
+        const i0 = (y * outW + x) * 4;
+        const i1 = (y * outW + x + p) * 4;
+        const a0 = strip[i0 + 3];
+        const a1 = strip[i1 + 3];
+        if (a0 < 40 && a1 < 40) continue;
+        const dr = strip[i0] - strip[i1];
+        const dg = strip[i0 + 1] - strip[i1 + 1];
+        const db = strip[i0 + 2] - strip[i1 + 2];
+        const da = (a0 - a1) * 1.3;
+        err += Math.sqrt((dr * dr + dg * dg + db * db + da * da) * 0.25);
+        cnt++;
+      }
+    }
+    if (cnt > 24) {
+      const score = err / cnt;
+      if (score < bestScore) {
+        bestScore = score;
+        bestP = p;
+      }
+    }
+  }
+  return { period: bestP, score: bestScore };
+}
+
+function findBestMirrorAxis(strip, outW, outH, searchStart, searchEnd) {
+  const halfWin = 18;
+  const s0 = Math.max(halfWin + 4, Math.floor(searchStart));
+  const s1 = Math.min(outW - halfWin - 5, Math.ceil(searchEnd));
+  let bestCol = Math.round((s0 + s1) * 0.5);
+  let bestErr = Infinity;
+
+  for (let c = s0; c <= s1; c += 1) {
+    let err = 0;
+    let cnt = 0;
+    for (let k = 1; k <= halfWin; k += 2) {
+      for (let y = 4; y < outH - 4; y += 4) {
+        const iL = (y * outW + (c - k)) * 4;
+        const iR = (y * outW + (c + k)) * 4;
+        const aL = strip[iL + 3];
+        const aR = strip[iR + 3];
+        if (aL < 36 && aR < 36) continue;
+        const dr = strip[iL] - strip[iR];
+        const dg = strip[iL + 1] - strip[iR + 1];
+        const db = strip[iL + 2] - strip[iR + 2];
+        const da = (aL - aR) * 1.4;
+        err += Math.sqrt((dr * dr + dg * dg + db * db + da * da) * 0.25);
+        cnt++;
+      }
+    }
+    if (cnt > 20) {
+      const avgErr = err / cnt;
+      if (avgErr < bestErr) {
+        bestErr = avgErr;
+        bestCol = c;
+      }
+    }
+  }
+  return bestCol;
+}
+
+/**
+ * Replaces the horizontally squashed & mirrored left/right turn regions (around u=0.25 & u=0.75)
+ * and unphotographed back half on patterned bangles using crisp undistorted motif tiling anchored at
+ * natural motif symmetry/repeat boundaries inside the facing front core.
+ */
+function reconstructPatternedBangleTurns(strip, outW, outH) {
+  const coreStart = Math.round(outW * 0.37);
+  const coreEnd = Math.round(outW * 0.63);
+  if (coreEnd - coreStart < 64) return false;
+
+  // Skip flat/solid single-colour textures (keeps synthetic drawBangle exact mirror intact)
+  const colMeans = [];
+  const colFill = (x0, x1) => {
+    let fg = 0;
+    let tot = 0;
+    for (let x = Math.round(x0); x < Math.round(x1); x += 2) {
+      for (let y = Math.round(outH * 0.14); y < Math.round(outH * 0.86); y += 2) {
+        tot++;
+        if (strip[(y * outW + x) * 4 + 3] > 60) fg++;
+      }
+    }
+    return tot > 0 ? fg / tot : 0;
+  };
+  for (let x = coreStart; x < coreEnd; x += 4) {
+    let lSum = 0;
+    let cnt = 0;
+    for (let y = 4; y < outH - 4; y += 3) {
+      const i = (y * outW + x) * 4;
+      if (strip[i + 3] > 60) {
+        lSum += strip[i] * 0.299 + strip[i + 1] * 0.587 + strip[i + 2] * 0.114;
+        cnt++;
+      }
+    }
+    if (cnt > 2) colMeans.push(lSum / cnt);
+  }
+  if (colMeans.length < 12) return false;
+  const meanCol = colMeans.reduce((s, v) => s + v, 0) / colMeans.length;
+  const stdCol = Math.sqrt(colMeans.reduce((s, v) => s + (v - meanCol) ** 2, 0) / colMeans.length);
+  if (stdCol < 5) return false;
+
+  const srcCopy = new Uint8ClampedArray(strip);
+  const { period, score } = findBangleTilePeriod(srcCopy, outW, outH, coreStart, coreEnd);
+  const useWholeFrontPeriodic = period >= 20 && score < 38;
+
+  // Detect unique dense centerpiece medallions (e.g. GBA001 3-fan centerpiece vs open dot lattice flanks)
+  const fillCenter = colFill(outW * 0.44, outW * 0.56);
+  const fillFlanks = (colFill(outW * 0.365, outW * 0.425) + colFill(outW * 0.575, outW * 0.635)) * 0.5;
+  const hasCenterMedallion = !useWholeFrontPeriodic && fillCenter - fillFlanks > 0.08;
+
+  let keepStart;
+  let keepEnd;
+  let leftStart;
+  let leftEnd;
+  let rightStart;
+  let rightEnd;
+
+  if (hasCenterMedallion) {
+    // Keep unique centerpiece intact at front and repeat clean flanking lattice across sides & back
+    keepStart = Math.round(outW * 0.37);
+    keepEnd = Math.round(outW * 0.63);
+    leftStart = findBestMirrorAxis(srcCopy, outW, outH, outW * 0.365, outW * 0.395);
+    leftEnd = findBestMirrorAxis(srcCopy, outW, outH, outW * 0.405, outW * 0.435);
+    rightStart = findBestMirrorAxis(srcCopy, outW, outH, outW * 0.565, outW * 0.595);
+    rightEnd = findBestMirrorAxis(srcCopy, outW, outH, outW * 0.605, outW * 0.635);
+    if (leftEnd - leftStart < 18) { leftStart = Math.round(outW * 0.37); leftEnd = Math.round(outW * 0.43); }
+    if (rightEnd - rightStart < 18) { rightStart = Math.round(outW * 0.57); rightEnd = Math.round(outW * 0.63); }
+  } else {
+    // Repeating motif bangle (floral/stone, filigree, marquise, etc.): snap tile joins directly to natural motif centers
+    const symL = findBestMirrorAxis(srcCopy, outW, outH, outW * 0.415, outW * 0.475);
+    const symR = findBestMirrorAxis(srcCopy, outW, outH, outW * 0.525, outW * 0.585);
+    keepStart = useWholeFrontPeriodic ? coreStart : symL;
+    keepEnd = useWholeFrontPeriodic ? coreEnd : symR;
+    leftStart = keepStart;
+    leftEnd = keepEnd;
+    rightStart = keepStart;
+    rightEnd = keepEnd;
+  }
+
+  const pingPong = (dist, s0, s1, fromEnd) => {
+    const span = Math.max(1, s1 - s0 - 1);
+    const cycle = 2 * span;
+    const mod = ((dist % cycle) + cycle) % cycle;
+    const step = mod <= span ? mod : cycle - mod;
+    return fromEnd ? s1 - 1 - step : s0 + step;
+  };
+
+  const samplePeriodicSide = (dist, s0, s1, p, fadeW, isRight) => {
+    const k = ((dist % p) + p) % p;
+    if (isRight) {
+      const xA = s1 - p + k;
+      const xWrap = xA - p;
+      if (fadeW > 0 && k >= p - fadeW && xWrap >= s0) {
+        const w = 0.5 - 0.5 * Math.cos(((k - (p - fadeW)) / fadeW) * Math.PI);
+        return { x0: xA, x1: xWrap, w1: w };
+      }
+      return { x0: xA, x1: xA, w1: 0 };
+    }
+    const xA = s0 + p - 1 - k;
+    const xWrap = xA + p;
+    if (fadeW > 0 && k >= p - fadeW && xWrap < s1) {
+      const w = 0.5 - 0.5 * Math.cos(((k - (p - fadeW)) / fadeW) * Math.PI);
+      return { x0: xA, x1: xWrap, w1: w };
+    }
+    return { x0: xA, x1: xA, w1: 0 };
+  };
+
+  const pR = useWholeFrontPeriodic ? period : 0;
+  const pL = useWholeFrontPeriodic ? period : 0;
+  const fR = pR ? Math.min(12, Math.floor(pR * 0.16)) : 0;
+  const fL = pL ? Math.min(12, Math.floor(pL * 0.16)) : 0;
+  const totalBack = outW - (keepEnd - keepStart);
+
+  for (let x = 0; x < outW; x++) {
+    if (x >= keepStart && x < keepEnd) continue;
+    const distRight = x >= keepEnd ? x - keepEnd : outW - keepEnd + x;
+    const distLeft = x < keepStart ? keepStart - 1 - x : keepStart - 1 + (outW - x);
+
+    const rSamp = pR
+      ? samplePeriodicSide(distRight, rightStart, rightEnd, pR, fR, true)
+      : { x0: pingPong(distRight, rightStart, rightEnd, true), x1: 0, w1: 0 };
+    if (!pR) rSamp.x1 = rSamp.x0;
+    const lSamp = pL
+      ? samplePeriodicSide(distLeft, leftStart, leftEnd, pL, fL, false)
+      : { x0: pingPong(distLeft, leftStart, leftEnd, false), x1: 0, w1: 0 };
+    if (!pL) lSamp.x1 = lSamp.x0;
+
+    // Gentle cosine crossfade only right at u=0/1 back midpoint (12px join when pingPong, 48px when periodic)
+    const seamPos = distRight / Math.max(1, totalBack);
+    const blendSpan = Math.min(0.14, (pR ? 48 : 16) / Math.max(1, totalBack));
+    const t = Math.min(1, Math.max(0, (seamPos - (0.5 - blendSpan)) / Math.max(0.001, blendSpan * 2)));
+    const wRight = 0.5 + 0.5 * Math.cos(t * Math.PI);
+    const wLeft = 1 - wRight;
+
+    for (let y = 0; y < outH; y++) {
+      const dst = (y * outW + x) * 4;
+      const ir0 = (y * outW + rSamp.x0) * 4;
+      const ir1 = (y * outW + rSamp.x1) * 4;
+      const il0 = (y * outW + lSamp.x0) * 4;
+      const il1 = (y * outW + lSamp.x1) * 4;
+      for (let c = 0; c < 4; c++) {
+        const vr = srcCopy[ir0 + c] * (1 - rSamp.w1) + srcCopy[ir1 + c] * rSamp.w1;
+        const vl = srcCopy[il0 + c] * (1 - lSamp.w1) + srcCopy[il1 + c] * lSamp.w1;
+        strip[dst + c] = Math.round(vr * wRight + vl * wLeft);
+      }
+    }
+  }
+  return true;
+}
+
 function unwrapFittedPhoto(data, w, h, fit, outW, outH) {
 
   const half = outW / 2;
@@ -439,7 +748,7 @@ function unwrapFittedPhoto(data, w, h, fit, outW, outH) {
         if (v < 0 || v > 1) continue;
         const ly = isInner ? farY + v * fit.bandPx : nearY - (1 - v) * fit.bandPx;
         // Around a thin wire the opposite side is visible too; each wall keeps to its own half
-        if (fit.thinWire && ly > (nearY + farY) / 2 === isInner) continue;
+        if (fit.thinWire && (ly > (nearY + farY) / 2) === isInner) continue;
         samplePhoto(
           data, w, h,
           fit.cx + lx * fit.cos - ly * fit.sin,
@@ -459,6 +768,9 @@ function unwrapFittedPhoto(data, w, h, fit, outW, outH) {
         });
       }
     }
+    cleanDarkEdgeFringe(out, outW, outH);
+    if (!isInner) reconstructPatternedBangleTurns(out, outW, outH);
+    dilateTransparentBorderRGB(out, outW, outH, 3);
     return { data: out, coverage: opaque / (half * outH) };
   };
 

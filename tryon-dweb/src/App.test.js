@@ -1,4 +1,6 @@
 import { getTryOnZoneForCategory } from './data/jewellery';
+import { computePlacements } from './services/placementEngine';
+import { analysisInRegion, getCloseUpRegion } from './services/portraitAnalysisService';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
 import CatalogAdmin from './components/CatalogAdmin';
@@ -4854,4 +4856,109 @@ test("men's and women's jewellery never mix in the try-on studio", async () => {
   expect(screen.queryByRole('button', { name: /Traditional Gold Necklace onto look/i })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Layer Mens Gold Chain onto look/i })).toBeInTheDocument();
   expect(normalizeBackendProduct({ productId: 9, category: 'Gents Stud', gender: 'Female' }).audience).toBe('mens');
+});
+
+test('bangles wear on both left and right hands via dual hand landmarks, duplicate handedness tags, and hybrid hand + pose wrists', () => {
+  const mkHand = (cx, cy) => {
+    const lm = Array.from({ length: 21 }, () => ({ x: cx, y: cy, z: 0 }));
+    lm[0] = { x: cx, y: cy + 0.08, z: 0 };
+    lm[5] = { x: cx - 0.04, y: cy - 0.02, z: 0 };
+    lm[9] = { x: cx, y: cy - 0.03, z: 0 };
+    lm[17] = { x: cx + 0.04, y: cy - 0.01, z: 0 };
+    return lm;
+  };
+  const mkBody = () => {
+    const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.9 }));
+    pose[11] = { x: 0.36, y: 0.35, z: 0, visibility: 0.95 };
+    pose[12] = { x: 0.64, y: 0.35, z: 0, visibility: 0.95 };
+    pose[13] = { x: 0.28, y: 0.52, z: 0, visibility: 0.95 };
+    pose[14] = { x: 0.72, y: 0.52, z: 0, visibility: 0.95 };
+    pose[15] = { x: 0.26, y: 0.68, z: 0, visibility: 0.95 };
+    pose[16] = { x: 0.74, y: 0.68, z: 0, visibility: 0.95 };
+    return pose;
+  };
+  const view = { mediaEl: null, mediaW: 1280, mediaH: 720, boxW: 1280, boxH: 720, mirrored: false, objectFit: 'contain' };
+  const banglePiece = [{ id: 121, name: 'Gold Bangle', category: 'Bangle', tryOnZone: 'bracelet' }];
+
+  // 1. Both left & right hands detected cleanly (even when MediaPipe mis-tags both as Right)
+  const leftH = mkHand(0.26, 0.60);
+  const rightH = mkHand(0.74, 0.60);
+  const dualPlaced = computePlacements(
+    { hands: [leftH, rightH], handednessList: ['Right', 'Right'], body: null },
+    banglePiece,
+    view
+  );
+  expect(dualPlaced.braceletPoses).toHaveLength(2);
+  expect(new Set(dualPlaced.braceletPoses.map((p) => p.side))).toEqual(new Set(['left', 'right']));
+
+  // 2. Hybrid: 1 hand detected + second wrist visible via body PoseLandmarker -> fills both wrists without colliding
+  const hybridPlaced = computePlacements(
+    { hands: [leftH], handednessList: ['Left'], body: mkBody() },
+    banglePiece,
+    view,
+    { allowBodyWrist: true }
+  );
+  expect(hybridPlaced.braceletPoses).toHaveLength(2);
+  expect(new Set(hybridPlaced.braceletPoses.map((p) => p.side))).toEqual(new Set(['left', 'right']));
+
+  // 3. Close-up crop & region transform keep BOTH hands when wearing bangles
+  const analysis = {
+    faceLm: null,
+    handLm: leftH,
+    hands: [leftH, rightH],
+    handedness: 'Left',
+    handednessList: ['Left', 'Right'],
+    poseLm: null,
+    width: 2000,
+    height: 1500,
+  };
+  const region = getCloseUpRegion(analysis, ['bracelet'], 1.33);
+  if (region) {
+    expect(region.x).toBeLessThanOrEqual(0.26 * 2000);
+    expect(region.x + region.w).toBeGreaterThanOrEqual(0.74 * 2000);
+    const mapped = analysisInRegion(analysis, region);
+    expect(mapped.hands).toHaveLength(2);
+  }
+});
+
+test('bangles wait until a hand is shown and ignore low-confidence or edge-guessed body wrists', () => {
+  const view = {
+    mediaEl: null,
+    mediaW: 1280,
+    mediaH: 720,
+    boxW: 1280,
+    boxH: 720,
+    mirrored: false,
+    objectFit: 'contain',
+  };
+  const banglePiece = [{ id: 124, name: 'Diamond Bangle', category: 'Bangle', tryOnZone: 'bracelet' }];
+
+  // Seated user with weak/edge PoseLandmarker wrist guesses and no detected hands -> nothing shown
+  const seatedBody = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.9, presence: 0.9 }));
+  seatedBody[13] = { x: 0.28, y: 0.85, z: 0, visibility: 0.55, presence: 0.55 };
+  seatedBody[15] = { x: 0.24, y: 0.96, z: 0, visibility: 0.42, presence: 0.42 };
+  seatedBody[14] = { x: 0.72, y: 0.80, z: 0, visibility: 0.50, presence: 0.50 };
+  seatedBody[16] = { x: 0.76, y: 0.88, z: 0, visibility: 0.45, presence: 0.45 };
+
+  const seatedPlaced = computePlacements(
+    { hands: [], body: seatedBody },
+    banglePiece,
+    view,
+    { allowBodyWrist: true }
+  );
+  expect(seatedPlaced.braceletPoses).toHaveLength(0);
+  expect(seatedPlaced.braceletPose).toBeNull();
+
+  // Live camera bangle mode (allowBodyWrist: false) waits for HandLandmarker even if Pose sees strong wrists
+  const strongBody = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.95, presence: 0.95 }));
+  strongBody[13] = { x: 0.28, y: 0.52, z: 0, visibility: 0.95, presence: 0.95 };
+  strongBody[15] = { x: 0.26, y: 0.68, z: 0, visibility: 0.95, presence: 0.95 };
+  const waitPlaced = computePlacements(
+    { hands: [], body: strongBody },
+    banglePiece,
+    view,
+    { allowBodyWrist: false }
+  );
+  expect(waitPlaced.braceletPoses).toHaveLength(0);
+  expect(waitPlaced.braceletPose).toBeNull();
 });
