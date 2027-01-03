@@ -177,7 +177,7 @@ export default function TryOnStudio({
     wristPredictorsRef.current.left.reset();
     wristPredictorsRef.current.right.reset();
   };
-  const wristHandLostFramesRef = useRef(HAND_HOLD_FRAMES);
+  const wristHandLostFramesRef = useRef(0);
   const lastNecklacePoseRef = useRef(null);
   const missedNecklacePoseFramesRef = useRef(0);
   const missedFramesByZoneRef = useRef({});
@@ -859,7 +859,7 @@ export default function TryOnStudio({
           smoothedRingPoseRef.current = null;
           smoothedBraceletsRef.current = {};
           resetWristPredictors();
-          wristHandLostFramesRef.current = HAND_HOLD_FRAMES;
+          wristHandLostFramesRef.current = 0;
           setRingPose(null);
           setBraceletPoses([]);
         };
@@ -927,7 +927,7 @@ export default function TryOnStudio({
             const readBody =
               poseLandmarker &&
               (needs.body ||
-                (needs.bodyFallback && !hands.length) ||
+                (needs.bodyFallback && !wornIsBangleRef.current && !hands.length) ||
                 now - bodiesAt > (found.people.length > 1 ? BODY_CHECK_CROWD_MS : BODY_CHECK_MS));
             if (readBody) {
               bodies = inFrame(poseLandmarker.detectForVideo(source, now)?.landmarks);
@@ -1048,9 +1048,10 @@ export default function TryOnStudio({
               }
             }
 
-            // The body model places the wrist elsewhere; switching for a few missed frames
-            // would make the bracelet jump back and forth, so hold the last hand pose first
-            const allowBodyWrist = wristHandLostFramesRef.current >= HAND_HOLD_FRAMES;
+            // Bangles wait for an actual visible hand in camera; never draw on body pose guesses alone.
+            // For flexible bracelets, hold the last hand pose briefly before considering a body wrist.
+            const allowBodyWrist =
+              !wornIsBangleRef.current && wristHandLostFramesRef.current >= HAND_HOLD_FRAMES;
             if (handLm) {
               wristHandLostFramesRef.current = 0;
               missedHandFramesRef.current = 0;
@@ -1171,7 +1172,9 @@ export default function TryOnStudio({
                 activeZones.length === 1 && activeZones[0] === 'ring'
                   ? 'Show hand in camera to fit 3D ring'
                   : activeZones.length === 1 && activeZones[0] === 'bracelet'
-                    ? 'Show wrist in camera to fit 3D bracelet'
+                    ? wornIsBangleRef.current
+                      ? 'Show hand in camera to fit 3D bangle'
+                      : 'Show wrist in camera to fit 3D bracelet'
                     : needsHand && !needsFace
                       ? 'Show hand in camera to auto-fit'
                       : needs.fullBody && !needsFace
@@ -1316,7 +1319,9 @@ export default function TryOnStudio({
           {
             face: seen.faceLm,
             hand: seen.handLm,
+            hands: seen.hands,
             handedness: seen.handedness,
+            handednessList: seen.handednessList,
             body: seen.poseLm,
           },
           wornPieces,

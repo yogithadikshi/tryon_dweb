@@ -11,6 +11,7 @@ import {
   buildPeople,
   measureSharpness,
   pickSubjectHand,
+  pickSubjectHands,
 } from './subjectTracker';
 
 /**
@@ -193,12 +194,6 @@ async function locate({
   return medianLandmarks(readings);
 }
 
-const largestOf = (W, H) => (list) =>
-  list.reduce((best, lm) => {
-    const size = measureLandmarks(lm, W, H).size;
-    return !best || size > best.size ? { lm, size } : best;
-  }, null)?.lm || null;
-
 const UPPER_BODY = [0, 11, 12];
 const visible = (p) => p && (p.visibility ?? 1) >= 0.28;
 
@@ -298,7 +293,7 @@ export async function analyzePortrait(img, needs, { previous = null, people = []
   const W = img.naturalWidth;
   const H = img.naturalHeight;
   const result = {
-    faceLm: null, handLm: null, handedness: null, poseLm: null, done: {},
+    faceLm: null, handLm: null, hands: [], handedness: null, handednessList: [], poseLm: null, done: {},
     ...previous,
     width: W,
     height: H,
@@ -311,8 +306,6 @@ export async function analyzePortrait(img, needs, { previous = null, people = []
   } catch {
     crop = null;
   }
-  const choose = largestOf(W, H);
-
   await setTrackedSubjects(MAX_PHOTO_PEOPLE, MAX_PHOTO_HANDS);
 
   // Only readings of the chosen person count
@@ -348,10 +341,11 @@ export async function analyzePortrait(img, needs, { previous = null, people = []
   }
 
   const wantsBody = want('body') || want('fullBody');
-  // The body also helps to find a hand that is small in the picture
+  // The body also helps find hands that are small, angled, or held down at the wearer's side
   const handMissing = async () => {
     const model = await getHandLandmarker('IMAGE');
-    return !(model.detect(img)?.landmarks?.length > 0);
+    const foundHands = model.detect(img)?.landmarks?.length || 0;
+    return foundHands < (needs.bodyFallback ? 2 : 1);
   };
   if (wantsBody || (want('hand') && !result.done.body && (people.length > 1 || (await handMissing())))) {
     const model = await getPoseLandmarker('IMAGE').catch(() => null);
@@ -399,7 +393,6 @@ export async function analyzePortrait(img, needs, { previous = null, people = []
   if (want('hand')) {
     const model = await getHandLandmarker('IMAGE');
     if (isCancelled?.()) return null;
-    const votes = { Left: 0, Right: 0 };
     const hints = [];
     [
       [13, 15, 19],
@@ -407,38 +400,115 @@ export async function analyzePortrait(img, needs, { previous = null, people = []
     ].forEach(([elbow, wrist, knuckle]) => {
       const [e, w, k] = [elbow, wrist, knuckle].map((i) => result.poseLm?.[i]);
       if (!visible(w)) return;
-      const arm = Math.hypot((w.x - e.x) * W, (w.y - e.y) * H);
+      const arm = Math.hypot((w.x - (e?.x ?? w.x)) * W, (w.y - (e?.y ?? w.y)) * H);
       [1.1, 1.7].forEach((m) =>
         hints.push(regionAround(((w.x + k.x) / 2) * W, ((w.y + k.y) / 2) * H, Math.max(40, arm * m), W, H))
       );
     });
-    // With the subject's body known, every hand can be told apart from other people's
+    const detectHands = (src) => {
+      const r = model.detect(src);
+      return (r?.landmarks || []).map((lm, i) => {
+        const side = r.handednesses?.[i]?.[0];
+        return side ? Object.assign(lm, { side }) : lm;
+      });
+    };
+
+    // Collect distinct hands from the whole photo, pose wrist hints, and search tiles so both hands are captured
+    const candidates = [...detectHands(img)];
+    const distinctHands = (list) => {
+      const out = [];
+      list.forEach((lm) => {
+        const box = measureLandmarks(lm, W, H);
+        const dupIdx = out.findIndex((prev) => {
+          const pb = measureLandmarks(prev, W, H);
+          return Math.hypot(box.cx - pb.cx, box.cy - pb.cy) < Math.max(box.size, pb.size) * 0.45;
+        });
+        if (dupIdx === -1) {
+          out.push(lm);
+        } else {
+          const pb = measureLandmarks(out[dupIdx], W, H);
+          if (box.size > pb.size) out[dupIdx] = lm;
+        }
+      });
+      return out;
+    };
+
+    let unique = distinctHands(candidates);
+    if (crop && unique.length < 2) {
+      for (const region of hints) {
+        const canvas = crop(region);
+        if (!canvas) continue;
+        detectHands(canvas).forEach((lm) => candidates.push(fromRegion(lm, region, W, H)));
+        await breathe();
+        if (isCancelled?.()) return null;
+      }
+      unique = distinctHands(candidates);
+    }
+    if (crop && unique.length < (people.length > 1 ? 1 : 2) && people.length < 2) {
+      for (const level of getSearchTiles(W, H)) {
+        for (const region of level) {
+          const canvas = crop(region);
+          if (!canvas) continue;
+          detectHands(canvas).forEach((lm) => candidates.push(fromRegion(lm, region, W, H)));
+          await breathe();
+          if (isCancelled?.()) return null;
+        }
+        unique = distinctHands(candidates);
+        if (unique.length >= 2) break;
+      }
+    }
+
+    // With the subject's body known, pick only that wearer's hand(s) (up to left + right)
     const wearer = subject && { ...subject, body: result.poseLm || subject.body };
     const everyone = people.map((p) => (p.id === subject?.id ? wearer : p));
-    const chooseHand =
+    const subjectHands =
       wearer && people.length > 1
-        ? (list) => list[pickSubjectHand(list, everyone, wearer, W, H)] || null
-        : choose;
-    result.handLm = await locate({
-      img, W, H, crop, isCancelled, choose: chooseHand, hints,
-      searchAll: people.length < 2,
-      detect: (src) => {
-        const r = model.detect(src);
-        return (r?.landmarks || []).map((lm, i) => {
-          const side = r.handednesses?.[i]?.[0];
-          return side ? Object.assign(lm, { side }) : lm;
-        });
-      },
-      onReading: ({ side }) => {
-        if (side) votes[side.categoryName] = (votes[side.categoryName] || 0) + (side.score ?? 1);
-      },
-      zooms: [1.8, 2.3, 2.9],
-      trustShare: 0.2,
-    });
-    if (result.handLm) {
-      result.handedness =
-        votes.Left + votes.Right > 0 ? (votes.Left > votes.Right ? 'Left' : 'Right') : null;
+        ? pickSubjectHands(unique, everyone, wearer, W, H).map((idx) => unique[idx]).filter(Boolean)
+        : unique
+            .map((lm) => ({ lm, size: measureLandmarks(lm, W, H).size }))
+            .sort((a, b) => b.size - a.size)
+            .slice(0, 2)
+            .map((entry) => entry.lm);
+
+    const refinedHands = [];
+    const refinedSides = [];
+    for (const seed of subjectHands) {
+      const votes = { Left: 0, Right: 0 };
+      if (seed.side) votes[seed.side.categoryName] = (votes[seed.side.categoryName] || 0) + (seed.side.score ?? 1);
+      const readings = [];
+      if (crop) {
+        const box = measureLandmarks(seed, W, H);
+        for (const zoom of [1.8, 2.3, 2.9]) {
+          const region = regionAround(box.cx, box.cy, box.size * zoom, W, H);
+          const canvas = crop(region);
+          if (!canvas) continue;
+          const hit = detectHands(canvas)
+            .map((lm) => fromRegion(lm, region, W, H))
+            .find((lm) => agrees(lm, seed, W, H));
+          if (hit) {
+            readings.push(hit);
+            if (hit.side) votes[hit.side.categoryName] = (votes[hit.side.categoryName] || 0) + (hit.side.score ?? 1);
+          }
+          await breathe();
+          if (isCancelled?.()) return null;
+        }
+        if (!readings.length || box.size > Math.max(W, H) * 0.2) readings.push(seed);
+      } else {
+        readings.push(seed);
+      }
+      const finalHand = medianLandmarks(readings);
+      if (finalHand) {
+        refinedHands.push(finalHand);
+        refinedSides.push(
+          votes.Left + votes.Right > 0 ? (votes.Left > votes.Right ? 'Left' : 'Right') : null
+        );
+      }
     }
+
+    result.hands = refinedHands;
+    result.handednessList = refinedSides;
+    result.handLm = refinedHands[0] || null;
+    result.handedness = refinedSides[0] || null;
     result.done.hand = true;
   }
   return isCancelled?.() ? null : result;
@@ -449,7 +519,7 @@ export async function analyzePortrait(img, needs, { previous = null, people = []
  * photo already shows it well. Everything the worn pieces need stays in view.
  */
 export function getCloseUpRegion(analysis, zones, aspect, { longNecklace = false } = {}) {
-  const { faceLm, handLm, poseLm, width: W, height: H } = analysis;
+  const { faceLm, handLm, hands = [], poseLm, width: W, height: H } = analysis;
   let box = null;
   const include = (x0, y0, x1, y1) => {
     box = box
@@ -464,10 +534,14 @@ export function getCloseUpRegion(analysis, zones, aspect, { longNecklace = false
     include(f.cx - f.size * 1.25, f.y0 - fh * 0.75, f.cx + f.size * 1.25, f.y1 + fh * below);
   } else if (faceZones.length) return null;
   if (zones.some((z) => z === 'ring' || z === 'bracelet')) {
-    if (!handLm) return null;
-    const h = measureLandmarks(handLm, W, H);
-    const m = h.size * (zones.includes('bracelet') ? 0.75 : 0.45);
-    include(h.x0 - m, h.y0 - m, h.x1 + m, h.y1 + m);
+    const handList = hands?.length ? hands : handLm ? [handLm] : [];
+    const toInclude = zones.includes('bracelet') && !zones.includes('ring') ? handList : handList.slice(0, 1);
+    if (!toInclude.length) return null;
+    toInclude.forEach((hlm) => {
+      const h = measureLandmarks(hlm, W, H);
+      const m = h.size * (zones.includes('bracelet') ? 0.75 : 0.45);
+      include(h.x0 - m, h.y0 - m, h.x1 + m, h.y1 + m);
+    });
   }
   if (zones.includes('waist') || zones.includes('anklet')) {
     if (!poseLm) return null;
@@ -514,10 +588,12 @@ export async function cropPhoto(img, region) {
 export function analysisInRegion(analysis, region) {
   if (!region) return analysis;
   const { width: W, height: H } = analysis;
+  const mappedHands = (analysis.hands || []).map((h) => toRegion(h, region, W, H));
   return {
     ...analysis,
     faceLm: toRegion(analysis.faceLm, region, W, H),
-    handLm: toRegion(analysis.handLm, region, W, H),
+    handLm: mappedHands[0] || toRegion(analysis.handLm, region, W, H),
+    hands: mappedHands,
     poseLm: toRegion(analysis.poseLm, region, W, H),
   };
 }

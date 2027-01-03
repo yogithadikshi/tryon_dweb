@@ -1403,22 +1403,33 @@ function createBangleMaterial(map, { side, gain = 1, gloss = 1, alphaTest }) {
         {
           vec3 N = normalize(vBangleN);
           vec3 V = normalize(-vBangleP);
+          float maxC = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+          float minC = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+          float sat = maxC - minC;
           float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          // True-to-metal grading: crisp bright white-silver for low-saturation silver, rich deep tones for gold/rose gold
+          float isSilver = smoothstep(0.16, 0.05, sat) * smoothstep(0.24, 0.44, lum);
+          vec3 silverTint = mix(diffuseColor.rgb, vec3(lum), 0.58) * 1.14;
+          vec3 warmRich = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.10)) * 0.94;
+          vec3 graded = mix(warmRich, silverTint, isSilver);
           vec3 px = dFdx(vBangleP);
           vec3 py = dFdy(vBangleP);
           vec3 r1 = cross(py, N);
           vec3 r2 = cross(N, px);
           float det = dot(px, r1);
-          vec3 grad = sign(det) * (dFdx(lum) * r1 + dFdy(lum) * r2) * 0.7;
+          vec3 grad = sign(det) * (dFdx(lum) * r1 + dFdy(lum) * r2) * 0.6;
           vec3 B = normalize(abs(det) * N - grad);
           float facing = clamp(dot(N, V), 0.0, 1.0);
           vec3 R = reflect(-V, B);
           float key = pow(max(dot(R, normalize(vec3(0.30, 0.62, 0.72))), 0.0), 22.0);
           float fill = pow(max(dot(R, normalize(vec3(-0.72, 0.18, 0.67))), 0.0), 12.0);
-          float shade = (0.46 + 0.56 * pow(facing, 0.7)) * (0.93 + 0.14 * max(dot(B, normalize(vec3(0.2, 0.7, 0.68))), 0.0));
-          float shine = (key * 0.62 + fill * 0.30) * smoothstep(0.03, 0.45, lum) * ${gloss.toFixed(2)};
-          diffuseColor.rgb = diffuseColor.rgb * shade * ${gain.toFixed(2)}
-            + mix(diffuseColor.rgb, vec3(1.0), 0.10) * shine * 0.42;
+          float shade = (0.68 + 0.34 * pow(facing, 0.62)) * (0.95 + 0.10 * max(dot(B, normalize(vec3(0.2, 0.7, 0.68))), 0.0));
+          float shine = (key * 0.52 + fill * 0.24) * smoothstep(0.05, 0.45, lum) * ${gloss.toFixed(2)};
+          diffuseColor.rgb = clamp(
+            graded * shade * ${gain.toFixed(2)} + mix(graded, vec3(1.0), isSilver * 0.35 + 0.05) * shine * 0.30,
+            0.0,
+            1.0
+          );
         }`
       );
   };
@@ -1463,21 +1474,21 @@ function buildBangleMeshes(targetGroup, { outer, inner, heightRatio }, disposabl
   };
 
   const innerMat = createBangleMaterial(innerTex, {
-    side: THREE.BackSide, gain: 0.72, gloss: 0.35, alphaTest: 0.4,
+    side: THREE.BackSide, gain: 0.82, gloss: 0.35, alphaTest: 0.50,
   });
   const edgeMat = createBangleMaterial(outerTex, {
-    side: THREE.DoubleSide, gain: 0.8, gloss: 0.3, alphaTest: 0.5,
+    side: THREE.DoubleSide, gain: 0.92, gloss: 0.35, alphaTest: 0.58,
   });
   const outerMat = createBangleMaterial(outerTex, {
-    side: THREE.FrontSide, gain: 1, gloss: 1, alphaTest: 0.12,
+    side: THREE.FrontSide, gain: 1, gloss: 1, alphaTest: 0.44,
   });
   disposables.push(innerMat, edgeMat, outerMat);
 
-  addShell(innerRadius, bandH, 0, innerMat, 3);
-  // Stacked copies between the two faces give the metal its thickness, including around
-  // pierced patterns and wavy rims where a plain edge strip would float
+  addShell(innerRadius, bandH * 0.985, 0, innerMat, 3);
+  // Stacked copies between the two faces give the metal its thickness, inset cleanly inside outer rims
+  // so side shells never project dark outlines around scalloped edges or pierced holes
   for (let i = 1; i < shells; i++) {
-    addShell(innerRadius + (thickness - bow) * (i / shells), bandH, 0, edgeMat, 4);
+    addShell(innerRadius + (thickness - bow) * (i / shells), bandH * 0.985, 0, edgeMat, 4);
   }
   addShell(outerRadius, bandH, bow, outerMat, 5);
   return { bandH, materials: [innerMat, edgeMat, outerMat] };
@@ -2427,7 +2438,7 @@ export default function RingTryOnCanvas({
         st.ringGroup.rotation.x = 0;
         st.fingerOccluder.visible = true;
         st.bandShadowMesh.visible = true;
-        if (isBracelet) st.bandShadowMesh.material.opacity = st.isBangle ? 0.72 : 0.44;
+        if (isBracelet) st.bandShadowMesh.material.opacity = st.isBangle ? 0.16 : 0.44;
         if (st.isBangle) {
           // The anchor is stretched to the wrist's depth; a bangle is rigid and keeps its own
           // shape. Undo the stretch on a parent so turning the bangle never distorts it.
