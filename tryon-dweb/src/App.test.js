@@ -4962,3 +4962,123 @@ test('bangles wait until a hand is shown and ignore low-confidence or edge-guess
   expect(waitPlaced.braceletPoses).toHaveLength(0);
   expect(waitPlaced.braceletPose).toBeNull();
 });
+
+test('unwrapEllipticalBraceletData & polarUnwrapBraceletData preserve vertical focal cuffs, bypass sapphire cuffs, and circular figure-8 links', () => {
+  // 1. Steep vertical 3/4 oval cuff with bright tulip focal motif & slim back wire (WBD001 pattern)
+  const w1 = 220;
+  const h1 = 420;
+  const d1 = new Uint8ClampedArray(w1 * h1 * 4);
+  const cx1 = w1 / 2;
+  const cy1 = h1 / 2;
+  const rx1 = 58;
+  const ry1 = 165;
+  for (let y = 0; y < h1; y++) {
+    for (let x = 0; x < w1; x++) {
+      const ex = (x - cx1) / rx1;
+      const ey = (y - cy1) / ry1;
+      const dRing = Math.abs(Math.hypot(ex, ey) - 1) * ((rx1 + ry1) * 0.5);
+      // Tall white/gold tulip centerpiece on right front half (+X side before PCA rotation)
+      const inFocal = x > cx1 + rx1 * 0.32 && x < cx1 + rx1 * 1.48 && Math.abs(y - cy1) < 38;
+      if (dRing <= 5 || inFocal) {
+        const idx = (y * w1 + x) * 4;
+        const isStone = inFocal && ((x + y) % 9 < 4);
+        d1[idx] = isStone ? 245 : 212;
+        d1[idx + 1] = isStone ? 245 : 168;
+        d1[idx + 2] = isStone ? 245 : 54;
+        d1[idx + 3] = 255;
+      }
+    }
+  }
+  const verticalStrip = unwrapEllipticalBraceletData(d1, w1, h1, 512, 128, {
+    allowWideAspect: true,
+    allowFullAnglePCA: true,
+  });
+  expect(verticalStrip).not.toBeNull();
+  // Measure vertical opaque row span in back vs front centerpiece
+  const rowSpanAt = (strip, uStart, uEnd) => {
+    let minY = strip.height;
+    let maxY = -1;
+    const x0 = Math.floor(uStart * strip.width);
+    const x1 = Math.floor(uEnd * strip.width);
+    for (let y = 0; y < strip.height; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if (strip.data[(y * strip.width + x) * 4 + 3] > 180) {
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    return maxY >= minY ? maxY - minY + 1 : 0;
+  };
+  const backSpan1 = rowSpanAt(verticalStrip, 0.02, 0.14);
+  const frontSpan1 = rowSpanAt(verticalStrip, 0.44, 0.56);
+  expect(frontSpan1).toBeGreaterThan(50);
+  expect(backSpan1).toBeGreaterThan(4);
+  expect(backSpan1).toBeLessThan(frontSpan1 * 0.55); // slim wire stays proportional, never inflated to bar height
+
+  // 2. Horizontal bypass cuff with large blue center gemstone across x = cx (WBS001 pattern)
+  const w2 = 420;
+  const h2 = 240;
+  const d2 = new Uint8ClampedArray(w2 * h2 * 4);
+  const cx2 = w2 / 2;
+  const cy2 = h2 / 2;
+  const rx2 = 165;
+  const ry2 = 80;
+  for (let y = 0; y < h2; y++) {
+    for (let x = 0; x < w2; x++) {
+      const ex = (x - cx2) / rx2;
+      const ey = (y - cy2) / ry2;
+      const dRing = Math.abs(Math.hypot(ex, ey) - 1) * ((rx2 + ry2) * 0.5);
+      const inSapphire = ((x - cx2) / 34) ** 2 + ((y - (cy2 + 34)) / 26) ** 2 <= 1;
+      if (dRing <= 6 || inSapphire) {
+        const idx = (y * w2 + x) * 4;
+        d2[idx] = inSapphire ? 22 : 210;
+        d2[idx + 1] = inSapphire ? 72 : 214;
+        d2[idx + 2] = inSapphire ? 195 : 220;
+        d2[idx + 3] = 255;
+      }
+    }
+  }
+  const bypassStrip = unwrapEllipticalBraceletData(d2, w2, h2, 512, 128, {
+    allowWideAspect: true,
+    allowFullAnglePCA: true,
+  });
+  expect(bypassStrip).not.toBeNull();
+  let blueFrontPixels = 0;
+  for (let y = 0; y < bypassStrip.height; y++) {
+    for (let x = Math.floor(bypassStrip.width * 0.40); x <= Math.floor(bypassStrip.width * 0.60); x++) {
+      const idx = (y * bypassStrip.width + x) * 4;
+      if (bypassStrip.data[idx + 3] > 200 && bypassStrip.data[idx + 2] - bypassStrip.data[idx] > 80) {
+        blueFrontPixels++;
+      }
+    }
+  }
+  expect(blueFrontPixels).toBeGreaterThan(200);
+
+  // 3. Circular open-eye figure-8 link bracelet (WBG002 pattern)
+  const w3 = 360;
+  const h3 = 360;
+  const d3 = new Uint8ClampedArray(w3 * h3 * 4);
+  const cx3 = w3 / 2;
+  const cy3 = h3 / 2;
+  const ringR = 128;
+  for (let y = 0; y < h3; y++) {
+    for (let x = 0; x < w3; x++) {
+      const r = Math.hypot(x - cx3, y - cy3);
+      const a = Math.atan2(y - cy3, x - cx3);
+      const wave = 13 * Math.abs(Math.sin(a * 6));
+      if (Math.abs(Math.abs(r - ringR) - wave) <= 4.5) {
+        const idx = (y * w3 + x) * 4;
+        d3[idx] = 212;
+        d3[idx + 1] = 172;
+        d3[idx + 2] = 62;
+        d3[idx + 3] = 255;
+      }
+    }
+  }
+  const figure8Strip = polarUnwrapBraceletData(d3, w3, h3, 512, 96, {
+    putCenterMotifFront: true,
+    rejectTiltedEllipse: true,
+  });
+  expect(figure8Strip).not.toBeNull();
+});

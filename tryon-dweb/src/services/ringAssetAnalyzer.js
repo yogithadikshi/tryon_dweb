@@ -2201,6 +2201,39 @@ function enhanceBraceletCrispnessRGBA(
       }
     }
   }
+  // Propagate metal/gemstone RGB into adjacent transparent pixels (keeping alpha=0) so WebGL
+  // linear filtering never blends transparent black borders onto slim wires or open filigree.
+  for (let pass = 0; pass < 2; pass++) {
+    const cur = new Uint8ClampedArray(buf);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * stride;
+      for (let x = 0; x < w; x++) {
+        const i = row + x * 4;
+        if (cur[i + 3] > 12) continue;
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let sw = 0;
+        const xPrev = ((x - 1 + w) % w) * 4;
+        const xNext = ((x + 1) % w) * 4;
+        const neigh = [row + xPrev, row + xNext, row - stride + x * 4, row + stride + x * 4];
+        for (let k = 0; k < 4; k++) {
+          const ni = neigh[k];
+          if (cur[ni + 3] >= 48) {
+            sr += cur[ni];
+            sg += cur[ni + 1];
+            sb += cur[ni + 2];
+            sw++;
+          }
+        }
+        if (sw > 0) {
+          buf[i] = Math.round(sr / sw);
+          buf[i + 1] = Math.round(sg / sw);
+          buf[i + 2] = Math.round(sb / sw);
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -3224,24 +3257,31 @@ export function polarUnwrapBraceletData(
   }
 
   if (rInList.length < angleBins * 0.35) return null;
-  // Coiled / spiral bracelets have overlapping loops along the same radial ray — hand off to centerline tracer
-  if (multiRunRays / Math.max(1, rInList.length) >= 0.14) return null;
-  // Detect overlapping open clasp ends (e.g. jump ring + outward lobster claw on the same radial sector)
-  if (multiRunRays >= 1) {
-    const validMids = radiiByBin
-      .filter(Boolean)
-      .map(([a, b]) => (a + b) * 0.5)
-      .sort((a, b) => a - b);
-    const medRad = validMids.length ? validMids[Math.floor(validMids.length * 0.5)] : halfMin;
-    for (let b = 0; b < angleBins; b++) {
-      const rb0 = radiiByBin[b];
-      const rb1 = radiiByBin[(b + 2) % angleBins];
-      if (rb0 && rb1) {
-        const m0 = (rb0[0] + rb0[1]) * 0.5;
-        const m1 = (rb1[0] + rb1[1]) * 0.5;
-        if (Math.abs(m1 - m0) >= medRad * 0.16) return null;
-      }
+  // Distinguish multi-turn coiled spirals from open figure-8 / filigree circular link bracelets (e.g. WBG002):
+  // coiled turns shift mid-radius sharply between concentric wraps, whereas figure-8 links sit on one circular ring.
+  const validMids = radiiByBin
+    .filter(Boolean)
+    .map(([a, b]) => (a + b) * 0.5)
+    .sort((a, b) => a - b);
+  const medRad = validMids.length ? validMids[Math.floor(validMids.length * 0.5)] : halfMin;
+  let maxMidJump = 0;
+  for (let b = 0; b < angleBins; b++) {
+    const rb0 = radiiByBin[b];
+    const rb1 = radiiByBin[(b + 2) % angleBins];
+    if (rb0 && rb1) {
+      maxMidJump = Math.max(maxMidJump, Math.abs((rb1[0] + rb1[1]) * 0.5 - (rb0[0] + rb0[1]) * 0.5));
     }
+  }
+  const hasLargeSpiralSpread =
+    validMids.length >= 12 &&
+    validMids[Math.floor(validMids.length * 0.9)] - validMids[Math.floor(validMids.length * 0.1)] >=
+      medRad * 0.30;
+  if (multiRunRays / Math.max(1, rInList.length) >= 0.45 && (hasLargeSpiralSpread || maxMidJump >= medRad * 0.22)) {
+    return null;
+  }
+  // Detect overlapping open clasp ends (e.g. jump ring + outward lobster claw on the same radial sector)
+  if (multiRunRays >= 1 && maxMidJump >= medRad * 0.22) {
+    return null;
   }
 
   // Locate seam angle (open gap center if open bracelet, otherwise thickest clasp angle)
@@ -4887,7 +4927,7 @@ export function unwrapEllipticalBraceletData(
 
   const rawW = maxX - minX + 1;
   const rawH = maxY - minY + 1;
-  if (rawW / Math.max(1, rawH) < 0.72) return null;
+  if (!allowFullAnglePCA && rawW / Math.max(1, rawH) < 0.72) return null;
 
   // PCA-level tilted 3/4 oval bracelets (e.g. -24° angled SGB001_2) before elliptical scanning
   let workData = srcData;
@@ -4932,7 +4972,7 @@ export function unwrapEllipticalBraceletData(
       }
       const tiltRad = Math.atan2(ey, ex);
       const tiltDeg = (tiltRad * 180) / Math.PI;
-      const maxTilt = allowFullAnglePCA ? 89 : 45;
+      const maxTilt = allowFullAnglePCA ? 90.5 : 45;
       if (pcaAspect >= 1.22 && Math.abs(tiltDeg) >= 3 && Math.abs(tiltDeg) <= maxTilt) {
         const cosR = Math.cos(tiltRad);
         const sinR = Math.sin(tiltRad);
@@ -5045,52 +5085,85 @@ export function unwrapEllipticalBraceletData(
   const ry = bh * 0.5;
   let rayCy = cy;
   let openWireLoop = false;
+  let hasBypassCenterpiece = false;
 
-  // Reject center-crown female cuffs (infinity heart, triple leaves, floral cluster filling inside loop),
-  // while detecting offset hollow oval cavities in wide multi-strand 3/4 bracelets (e.g. 5-wire front + clasp back).
+  // Detect hollow oval cavities on 3/4 bracelets & bypass cuffs (e.g. WBD001 tulip cuff,
+  // WBS001 sapphire bypass, 5-wire cuffs) across either center slice or left/right interior wings.
+  const findSliceGap = (x0, x1, y0, y1, fgThresh = 0.10) => {
+    let bStart = -1;
+    let bEnd = -1;
+    let cStart = -1;
+    for (let y = y0; y <= y1; y++) {
+      let rowFg = 0;
+      let rowTot = 0;
+      const rowOff = y * workW * 4;
+      for (let x = x0; x <= x1; x++) {
+        rowTot++;
+        if (workData[rowOff + x * 4 + 3] > 40) rowFg++;
+      }
+      if (rowTot > 0 && rowFg / rowTot <= fgThresh) {
+        if (cStart < 0) cStart = y;
+        if (y - cStart > bEnd - bStart) {
+          bStart = cStart;
+          bEnd = y;
+        }
+      } else {
+        cStart = -1;
+      }
+    }
+    return { bestStart: bStart, bestEnd: bEnd, span: bStart >= 0 ? bEnd - bStart + 1 : 0 };
+  };
+
   let cFg = 0;
   let cTot = 0;
-  for (let y = Math.floor(cy - ry * 0.18); y <= Math.ceil(cy + ry * 0.18); y++) {
+  const cBoxY1 = allowWideAspect ? ry * 0.30 : ry * 0.18;
+  for (let y = Math.floor(cy - ry * 0.20); y <= Math.ceil(cy + cBoxY1); y++) {
     const row = y * workW * 4;
-    for (let x = Math.floor(cx - rx * 0.18); x <= Math.ceil(cx + rx * 0.18); x++) {
+    for (let x = Math.floor(cx - rx * 0.20); x <= Math.ceil(cx + rx * 0.20); x++) {
       if (x < 0 || x >= workW || y < 0 || y >= workH) continue;
       cTot++;
       if (workData[row + x * 4 + 3] > 40) cFg++;
     }
   }
-  if (cFg / Math.max(1, cTot) > 0.16) {
+  if (cFg / Math.max(1, cTot) > (allowWideAspect ? 0.05 : 0.16)) {
     if (!allowWideAspect) return null;
-    const scanY0 = Math.max(minY + 4, Math.floor(cy - ry * 0.55));
-    const scanY1 = Math.min(maxY - 4, Math.ceil(cy + ry * 0.55));
-    const sliceX0 = Math.max(minX, Math.floor(cx - rx * 0.20));
-    const sliceX1 = Math.min(maxX, Math.ceil(cx + rx * 0.20));
-    let bestStart = -1;
-    let bestEnd = -1;
-    let curStart = -1;
-    for (let y = scanY0; y <= scanY1; y++) {
-      let rowFg = 0;
-      let rowTot = 0;
-      const rowOff = y * workW * 4;
-      for (let x = sliceX0; x <= sliceX1; x++) {
-        rowTot++;
-        if (workData[rowOff + x * 4 + 3] > 40) rowFg++;
-      }
-      if (rowTot > 0 && rowFg / rowTot <= 0.10) {
-        if (curStart < 0) curStart = y;
-        if (y - curStart > bestEnd - bestStart) {
-          bestStart = curStart;
-          bestEnd = y;
-        }
-      } else {
-        curStart = -1;
-      }
-    }
+    const scanY0 = Math.max(minY + 4, Math.floor(cy - ry * 0.65));
+    const scanY1 = Math.min(maxY - 4, Math.ceil(cy + ry * 0.65));
     const minHoleSpan = Math.max(10, Math.round(ry * 0.16));
-    if (bestStart < 0 || bestEnd - bestStart + 1 < minHoleSpan) return null;
+    const centerGap = findSliceGap(
+      Math.max(minX, Math.floor(cx - rx * 0.20)),
+      Math.min(maxX, Math.ceil(cx + rx * 0.20)),
+      scanY0,
+      scanY1,
+      0.10
+    );
+    let bestStart = centerGap.bestStart;
+    let bestEnd = centerGap.bestEnd;
+    if (centerGap.span < minHoleSpan) {
+      // Bypass/focal cuffs place a gemstone or tulip motif across x=cx while flanking wings remain hollow
+      const leftGap = findSliceGap(
+        Math.max(minX, Math.floor(cx - rx * 0.56)),
+        Math.min(maxX, Math.ceil(cx - rx * 0.20)),
+        scanY0,
+        scanY1,
+        0.14
+      );
+      const rightGap = findSliceGap(
+        Math.max(minX, Math.floor(cx + rx * 0.20)),
+        Math.min(maxX, Math.ceil(cx + rx * 0.56)),
+        scanY0,
+        scanY1,
+        0.14
+      );
+      if (leftGap.span < minHoleSpan || rightGap.span < minHoleSpan) return null;
+      bestStart = Math.round((leftGap.bestStart + rightGap.bestStart) * 0.5);
+      bestEnd = Math.round((leftGap.bestEnd + rightGap.bestEnd) * 0.5);
+      hasBypassCenterpiece = true;
+    }
     rayCy = (bestStart + bestEnd) * 0.5;
     openWireLoop = true;
 
-    // Orient wider multi-strand decorative side onto bottom (+Y -> u=0.5 wrist front)
+    // Orient wider multi-strand / motif decorative side onto bottom (+Y -> u=0.5 wrist front)
     const topBandSpan = bestStart - minY;
     const botBandSpan = maxY - bestEnd;
     if (allowFullAnglePCA && topBandSpan > botBandSpan * 1.32) {
@@ -5147,6 +5220,10 @@ export function unwrapEllipticalBraceletData(
     if (b < angleBins) {
       const fLocal = Math.min(1, Math.max(0, (sinT + 0.32) / 0.64));
       const ryLocal = openWireLoop ? rayRyUp * (1 - fLocal) + rayRyDn * fLocal : ry;
+      let segStart = -1;
+      let segEnd = -1;
+      let bestGroupStart = -1;
+      let bestGroupEnd = -1;
       for (let s = 0.18; s <= 1.18; s += 0.008) {
         const sx = Math.round(cx + cosT * rx * s);
         const sy = Math.round(rayCy + sinT * ryLocal * s);
@@ -5158,6 +5235,12 @@ export function unwrapEllipticalBraceletData(
           workData[(sy * workW + sx) * 4 + 3] > 36;
         if (fg && !inFg) {
           if (runs === 0 || emptyRun >= 3) runs++;
+          // Only keep stacked bypass arms together dead-center across the front apex (sinT >= 0.94);
+          // on side wings (|cosT| > 0.34), always isolate only the outermost band wire away from inner motif voids.
+          if (segStart < 0 || ((!hasBypassCenterpiece || sinT < 0.94) && s - segEnd > 0.18)) {
+            segStart = s;
+          }
+          segEnd = s;
           inFg = true;
           emptyRun = 0;
         } else if (!fg && inFg) {
@@ -5167,9 +5250,14 @@ export function unwrapEllipticalBraceletData(
           emptyRun++;
         }
         if (fg) {
-          if (sIn < 0) sIn = s;
-          sOut = s;
+          segEnd = s;
+          bestGroupStart = segStart;
+          bestGroupEnd = segEnd;
         }
+      }
+      if (bestGroupStart >= 0) {
+        sIn = bestGroupStart;
+        sOut = bestGroupEnd;
       }
       if (runs >= 2) interiorGapRays++;
       if (sIn >= 0 && sOut > sIn) {
@@ -5213,6 +5301,7 @@ export function unwrapEllipticalBraceletData(
     if (maxStepJump >= 0.16) return null;
   }
 
+  if (rawW / Math.max(1, rawH) < 0.72 && maxGapRun >= 4) return null;
   if (validCount < angleBins * 0.62 || normalThicks.length < 24) return null;
 
   // Measure unsheared cross-section along cylinder generator:
@@ -5280,8 +5369,19 @@ export function unwrapEllipticalBraceletData(
     };
 
     const holeThresh = openWireLoop ? 0.14 : 0.62;
-    const upReach = scanDir(-1, sinT > holeThresh ? Math.min(maxScanPx, cavityLimit) : maxScanPx);
-    const dnReach = scanDir(1, sinT < -holeThresh ? Math.min(maxScanPx, cavityLimit) : maxScanPx);
+    const inFrontMotifZone = sinT >= 0.68 && Math.abs(mx - cx) < rx * 0.42;
+    const poleClampScan =
+      (openWireLoop || hasBypassCenterpiece) && sinT < 0.42
+        ? Math.max(10, Math.round(ry * 0.22))
+        : maxScanPx;
+    const upLimit =
+      sinT > holeThresh
+        ? (hasBypassCenterpiece || inFrontMotifZone)
+          ? Math.max(ry * 1.15, maxScanPx * 0.65)
+          : Math.min(poleClampScan, cavityLimit)
+        : poleClampScan;
+    const upReach = scanDir(-1, upLimit);
+    const dnReach = scanDir(1, sinT < -holeThresh ? Math.min(poleClampScan, cavityLimit) : poleClampScan);
     tInBins[b] = -Math.max(2, upReach);
     tOutBins[b] = Math.max(2, dnReach);
     goldRichBins[b] = binGoldScore;
@@ -5401,7 +5501,23 @@ export function unwrapEllipticalBraceletData(
     }
   }
 
-  // Heavy smooth centerline (k=-6..+6) so tall center medallions never bend parallel cable arms
+  let frontBinsTotal = 0;
+  let frontTallBins = 0;
+  for (let b = 0; b < angleBins; b++) {
+    if (!validBins[b]) continue;
+    if (Math.sin((b / angleBins) * Math.PI * 2) >= 0.35) {
+      frontBinsTotal++;
+      if (tOutBins[b] - tInBins[b] >= frontPeakSpan * 0.52) frontTallBins++;
+    }
+  }
+  const focalWidthFraction = frontBinsTotal > 0 ? frontTallBins / frontBinsTotal : 1;
+  const isFocalSlimBand =
+    allowFullAnglePCA &&
+    (hasBypassCenterpiece ||
+      (frontPeakSpan > Math.max(6, backPeakSpan) * 1.95 && focalWidthFraction <= 0.54));
+
+  // Heavy smooth centerline (k=-6..+6) so tall center medallions never bend parallel cable arms;
+  // skip averaging across sharp vertical steps (> 24px, e.g. bypass tips jumping to upper arm) so sample stays on metal.
   const smIn = new Float32Array(angleBins);
   const smOut = new Float32Array(angleBins);
   const smPx = new Float32Array(angleBins);
@@ -5416,9 +5532,12 @@ export function unwrapEllipticalBraceletData(
     let wtPos = 0;
     const cornerSin = Math.abs(Math.sin((b / angleBins) * Math.PI * 2));
     const maxK = cornerSin < 0.40 ? 1 : 6;
+    const baseY = pyMidBins[b];
+    const jumpCap = isFocalSlimBand ? Math.max(18, backPeakSpan * 1.8) : 1e6;
     for (let k = -maxK; k <= maxK; k++) {
       const nb = (b + k + angleBins) % angleBins;
       if (!validBins[nb]) continue;
+      if (Math.abs(pyMidBins[nb] - baseY) > jumpCap) continue;
       const wPos = 1 / (1 + Math.abs(k) * 0.4);
       sumX += pxMidBins[nb] * wPos;
       sumY += pyMidBins[nb] * wPos;
@@ -5434,6 +5553,217 @@ export function unwrapEllipticalBraceletData(
     smOut[b] = sumOut / wtSpan;
     smPx[b] = sumX / wtPos;
     smPy[b] = sumY / wtPos;
+  }
+
+  // For slim-wire focal cuffs (WBD001 Tulip, WBS001 Sapphire Bypass), identify the contiguous focal
+  // motif arc [mLeft..mRight], level the linear entry-to-exit wire slope across it so both left
+  // and right wires join at v=0.5 with zero V-dip, and sample all surrounding slim wires perpendicularly
+  // to the ellipse curve using strict edge-preserving centerline points so wires never drift into air.
+  const smoothAbsX = new Float32Array(angleBins);
+  const smoothAbsY = new Float32Array(angleBins);
+  const focalWeightBins = new Float32Array(angleBins);
+  const wirePerpDx = new Float32Array(angleBins);
+  const wirePerpDy = new Float32Array(angleBins);
+  const wireCenterX = new Float32Array(angleBins);
+  const wireCenterY = new Float32Array(angleBins);
+  const backInnerBoundY = rayCy - Math.max(4, ry * 0.08);
+  const wireHalfCap = Math.max(4, backPeakSpan * 0.68);
+  let frontFocalExtraSpan = frontPeakSpan;
+  if (isFocalSlimBand) {
+    for (let b = 0; b < angleBins; b++) {
+      if (!validBins[b]) continue;
+      let sw = 0;
+      let sx = 0;
+      let sy = 0;
+      const baseX = pxMidBins[b];
+      const baseY = pyMidBins[b] + (tInBins[b] + tOutBins[b]) * 0.5;
+      for (let k = -2; k <= 2; k++) {
+        const nb = (b + k + angleBins) % angleBins;
+        if (!validBins[nb]) continue;
+        const nyRaw = pyMidBins[nb] + (tInBins[nb] + tOutBins[nb]) * 0.5;
+        if (Math.abs(nyRaw - baseY) > 14) continue;
+        const wK = k === 0 ? 2 : 1;
+        sx += pxMidBins[nb] * wK;
+        sy += nyRaw * wK;
+        sw += wK;
+      }
+      wireCenterX[b] = sw > 0 ? sx / sw : baseX;
+      wireCenterY[b] = sw > 0 ? sy / sw : baseY;
+    }
+
+    // Refine wire centerline to sub-pixel precision perpendicular to ellipse curve and apply circular smoothing
+    // on continuous outer wire arcs so slim strings around both wrist edges are 100% wave-free.
+    const refinedX = new Float32Array(wireCenterX);
+    const refinedY = new Float32Array(wireCenterY);
+    const wireScanR = Math.max(6, Math.min(20, backPeakSpan * 0.95));
+    for (let b = 0; b < angleBins; b++) {
+      if (!validBins[b]) continue;
+      const th = (b / angleBins) * Math.PI * 2;
+      let nx = ry * Math.cos(th);
+      let ny = rx * Math.sin(th);
+      const nLen = Math.hypot(nx, ny) || 1;
+      nx /= nLen;
+      ny /= nLen;
+      const cx0 = wireCenterX[b];
+      const cy0 = wireCenterY[b];
+      let sumW = 0;
+      let sumWt = 0;
+      for (let t = -wireScanR; t <= wireScanR; t += 0.5) {
+        const [, , , a] = samplePremulBilinear(
+          workData,
+          workW,
+          workH,
+          cx0 + nx * t,
+          cy0 + ny * t
+        );
+        if (a > 24) {
+          sumW += a;
+          sumWt += a * t;
+        }
+      }
+      if (sumW > 0) {
+        const shiftT = sumWt / sumW;
+        if (Math.abs(shiftT) <= wireScanR * 0.65) {
+          refinedX[b] = cx0 + nx * shiftT;
+          refinedY[b] = cy0 + ny * shiftT;
+        }
+      }
+    }
+    for (let b = 0; b < angleBins; b++) {
+      if (!validBins[b]) continue;
+      let sw = 0;
+      let sx = 0;
+      let sy = 0;
+      const baseY = refinedY[b];
+      for (let k = -3; k <= 3; k++) {
+        const nb = (b + k + angleBins) % angleBins;
+        if (!validBins[nb]) continue;
+        if (Math.abs(refinedY[nb] - baseY) > 12) continue;
+        const wK = 1 / (1 + Math.abs(k) * 0.5);
+        sx += refinedX[nb] * wK;
+        sy += refinedY[nb] * wK;
+        sw += wK;
+      }
+      if (sw > 0) {
+        wireCenterX[b] = sx / sw;
+        wireCenterY[b] = sy / sw;
+      }
+    }
+
+    // Find contiguous tall motif span in front (sinT >= 0.45) around focal peak
+    let peakB = Math.round(angleBins * 0.25);
+    let peakS = -1;
+    for (let b = 0; b < angleBins; b++) {
+      if (!validBins[b]) continue;
+      if (Math.sin((b / angleBins) * Math.PI * 2) >= 0.50) {
+        const sp = tOutBins[b] - tInBins[b];
+        if (sp > peakS) {
+          peakS = sp;
+          peakB = b;
+        }
+      }
+    }
+    const wireThresh = Math.max(backPeakSpan * 1.55, frontPeakSpan * 0.34);
+    let mLeft = peakB;
+    while (
+      mLeft > 0 &&
+      validBins[mLeft - 1] &&
+      Math.sin(((mLeft - 1) / angleBins) * Math.PI * 2) >= 0.45 &&
+      (tOutBins[mLeft - 1] - tInBins[mLeft - 1] > wireThresh || peakB - mLeft < 6)
+    ) {
+      mLeft--;
+    }
+    let mRight = peakB;
+    while (
+      mRight < angleBins - 1 &&
+      validBins[mRight + 1] &&
+      Math.sin(((mRight + 1) / angleBins) * Math.PI * 2) >= 0.45 &&
+      (tOutBins[mRight + 1] - tInBins[mRight + 1] > wireThresh || mRight - peakB < 6)
+    ) {
+      mRight++;
+    }
+    const transW = hasBypassCenterpiece ? 9 : 8;
+    const spanB0 = Math.max(1, mLeft - transW);
+    const spanB1 = Math.min(angleBins - 2, mRight + transW);
+    const xStartSpan = wireCenterX[spanB0];
+    const xEndSpan = wireCenterX[spanB1];
+
+    const motifMidYs = [];
+    for (let b = mLeft; b <= mRight; b++) {
+      if (validBins[b]) motifMidYs.push(pyMidBins[b] + (tInBins[b] + tOutBins[b]) * 0.5);
+    }
+    motifMidYs.sort((a, b) => a - b);
+    const focalMidY = motifMidYs.length
+      ? motifMidYs[Math.floor(motifMidYs.length * 0.5)]
+      : wireCenterY[peakB];
+
+    // On single-stem focal cuffs (e.g. WBD001 Tulip), follow the linear chord connecting the actual
+    // entry wire (mLeft - 1) to exit wire (mRight + 1) so left & right strings meet at v=0.5 with zero Z-step,
+    // expanding focal span headroom dynamically so upper/lower diamond heads remain 100% unclipped.
+    const yLeftExit = wireCenterY[Math.max(0, mLeft - 1)] || wireCenterY[mLeft];
+    const yRightExit = wireCenterY[Math.min(angleBins - 1, mRight + 1)] || wireCenterY[mRight];
+    let chordHeadroom = 0;
+    if (!hasBypassCenterpiece) {
+      for (let b = mLeft; b <= mRight; b++) {
+        if (!validBins[b]) continue;
+        const uMotif = mRight > mLeft ? (b - mLeft) / (mRight - mLeft) : 0.5;
+        const chordY = yLeftExit * (1 - uMotif) + yRightExit * uMotif;
+        const topReach = Math.abs(chordY - (pyMidBins[b] + tInBins[b]));
+        const botReach = Math.abs((pyMidBins[b] + tOutBins[b]) - chordY);
+        chordHeadroom = Math.max(chordHeadroom, topReach * 2.18, botReach * 2.18);
+      }
+    }
+
+    for (let b = 0; b < angleBins; b++) {
+      const th = (b / angleBins) * Math.PI * 2;
+      let nx = ry * Math.cos(th);
+      let ny = rx * Math.sin(th);
+      const nLen = Math.hypot(nx, ny) || 1;
+      nx /= nLen;
+      ny /= nLen;
+      wirePerpDx[b] = nx;
+      wirePerpDy[b] = ny;
+
+      if (b >= spanB0 && b <= spanB1) {
+        const tSpan = spanB1 > spanB0 ? (b - spanB0) / (spanB1 - spanB0) : 0.5;
+        smoothAbsX[b] = xStartSpan * (1 - tSpan) + xEndSpan * tSpan;
+        if (!hasBypassCenterpiece) {
+          const uChord =
+            spanB1 > spanB0 ? Math.min(1, Math.max(0, (b - (mLeft - 1)) / Math.max(1, mRight + 1 - (mLeft - 1)))) : 0.5;
+          const chordY = yLeftExit * (1 - uChord) + yRightExit * uChord;
+          if (b >= mLeft - 1 && b <= mRight + 1) {
+            smoothAbsY[b] = chordY;
+            focalWeightBins[b] = 1.0;
+          } else if (b < mLeft - 1) {
+            const tw = 0.5 + 0.5 * Math.cos(((mLeft - 1 - b) / Math.max(1, mLeft - 1 - spanB0)) * Math.PI);
+            smoothAbsY[b] = wireCenterY[b] * (1 - tw) + chordY * tw;
+            focalWeightBins[b] = tw;
+          } else {
+            const tw = 0.5 + 0.5 * Math.cos(((b - (mRight + 1)) / Math.max(1, spanB1 - (mRight + 1))) * Math.PI);
+            smoothAbsY[b] = wireCenterY[b] * (1 - tw) + chordY * tw;
+            focalWeightBins[b] = tw;
+          }
+        } else if (b >= mLeft && b <= mRight) {
+          smoothAbsY[b] = focalMidY;
+          focalWeightBins[b] = 1.0;
+        } else if (b < mLeft) {
+          const tw = 0.5 + 0.5 * Math.cos(((mLeft - b) / Math.max(1, mLeft - spanB0)) * Math.PI);
+          smoothAbsY[b] = wireCenterY[b] * (1 - tw) + focalMidY * tw;
+          focalWeightBins[b] = tw;
+        } else {
+          const tw = 0.5 + 0.5 * Math.cos(((b - mRight) / Math.max(1, spanB1 - mRight)) * Math.PI);
+          smoothAbsY[b] = wireCenterY[b] * (1 - tw) + focalMidY * tw;
+          focalWeightBins[b] = tw;
+        }
+      } else {
+        smoothAbsX[b] = wireCenterX[b];
+        smoothAbsY[b] = wireCenterY[b];
+        focalWeightBins[b] = 0.0;
+      }
+    }
+    if (chordHeadroom > frontPeakSpan) {
+      frontFocalExtraSpan = chordHeadroom;
+    }
   }
 
   const out = new Uint8ClampedArray(outW * outH * 4);
@@ -5453,13 +5783,13 @@ export function unwrapEllipticalBraceletData(
     const both = validBins[b0] && validBins[b1];
     const tStartLocal = both ? smIn[b0] * (1 - bf) + smIn[b1] * bf : validBins[b0] ? smIn[b0] : smIn[b1];
     const tEndLocal = both ? smOut[b0] * (1 - bf) + smOut[b1] * bf : validBins[b0] ? smOut[b0] : smOut[b1];
-    const mx = both ? smPx[b0] * (1 - bf) + smPx[b1] * bf : validBins[b0] ? smPx[b0] : smPx[b1];
-    const my = both ? smPy[b0] * (1 - bf) + smPy[b1] * bf : validBins[b0] ? smPy[b0] : smPy[b1];
+    let mx = both ? smPx[b0] * (1 - bf) + smPx[b1] * bf : validBins[b0] ? smPx[b0] : smPx[b1];
+    let my = both ? smPy[b0] * (1 - bf) + smPy[b1] * bf : validBins[b0] ? smPy[b0] : smPy[b1];
     const dXRaw = both ? dirXBins[b0] * (1 - bf) + dirXBins[b1] * bf : validBins[b0] ? dirXBins[b0] : dirXBins[b1];
     const dYRaw = both ? dirYBins[b0] * (1 - bf) + dirYBins[b1] * bf : validBins[b0] ? dirYBins[b0] : dirYBins[b1];
     const dNorm = Math.hypot(dXRaw, dYRaw) || 1;
-    const dX = dXRaw / dNorm;
-    const dY = dYRaw / dNorm;
+    let dX = dXRaw / dNorm;
+    let dY = dYRaw / dNorm;
 
     // Smooth radial + corner alignment: dampen corner vertical shift toward ellipse centerline
     // so curved side turns never jump in S-shaped horns while medallions keep full headroom.
@@ -5467,15 +5797,51 @@ export function unwrapEllipticalBraceletData(
     const cornerMidBlend = openWireLoop
       ? Math.min(1, Math.max(0, (absSin - 0.12) / 0.18))
       : Math.min(1, Math.max(0, (absSin - 0.22) / 0.32));
-    const tMidLocal = (tStartLocal + tEndLocal) * 0.5 * cornerMidBlend;
+    let tMidLocal = (tStartLocal + tEndLocal) * 0.5 * cornerMidBlend;
     const frontFactor = Math.min(1, Math.max(0, (sinT + 0.35) / 0.70));
-    const smoothTargetSpan = (backPeakSpan * (1 - frontFactor) + frontPeakSpan * frontFactor) * 1.10;
+    const smoothTargetSpan = isFocalSlimBand
+      ? frontFocalExtraSpan * 1.15
+      : (backPeakSpan * (1 - frontFactor) + frontPeakSpan * frontFactor) * 1.10;
     const localSafe = Math.min(
-      (openWireLoop ? frontPeakSpan * 1.15 : smoothTargetSpan * 1.24),
+      (openWireLoop ? frontPeakSpan * 1.24 : smoothTargetSpan * 1.24),
       Math.max(4, tEndLocal - tStartLocal) * 1.04
     );
     let effSpan;
-    if (openWireLoop) {
+    let focalBlend = 0;
+    if (isFocalSlimBand) {
+      focalBlend = both
+        ? focalWeightBins[b0] * (1 - bf) + focalWeightBins[b1] * bf
+        : validBins[b0]
+          ? focalWeightBins[b0]
+          : focalWeightBins[b1];
+      const wy = both
+        ? wireCenterY[b0] * (1 - bf) + wireCenterY[b1] * bf
+        : validBins[b0]
+          ? wireCenterY[b0]
+          : wireCenterY[b1];
+      const targetY = both
+        ? smoothAbsY[b0] * (1 - bf) + smoothAbsY[b1] * bf
+        : validBins[b0]
+          ? smoothAbsY[b0]
+          : smoothAbsY[b1];
+      const nx = wirePerpDx[b0] * (1 - bf) + wirePerpDx[b1] * bf;
+      const ny = wirePerpDy[b0] * (1 - bf) + wirePerpDy[b1] * bf;
+      const nl = Math.hypot(nx, ny) || 1;
+      const targetX = both
+        ? smoothAbsX[b0] * (1 - bf) + smoothAbsX[b1] * bf
+        : validBins[b0]
+          ? smoothAbsX[b0]
+          : smoothAbsX[b1];
+      mx = targetX;
+      my = wy * (1 - focalBlend) + targetY * focalBlend;
+      const rawDx = (nx / nl) * (1 - focalBlend);
+      const rawDy = (ny / nl) * (1 - focalBlend) + 1.0 * focalBlend;
+      const dL = Math.hypot(rawDx, rawDy) || 1;
+      dX = rawDx / dL;
+      dY = rawDy / dL;
+      tMidLocal = 0;
+      effSpan = Math.max(smoothTargetSpan, sinT > 0.25 ? localSafe : 0);
+    } else if (openWireLoop) {
       // Multi-wire cuffs keep slim solid back strap width on -Y and smoothly fan across +Y beads & parallel strands
       const frontExpand = Math.min(1, Math.max(0, (sinT + 0.08) / 0.45));
       const wireTarget = Math.max(smoothTargetSpan, localSafe);
@@ -5487,11 +5853,19 @@ export function unwrapEllipticalBraceletData(
     const rayMinT = tMidLocal - effSpan * 0.5;
     const raySpanT = effSpan;
 
+    // On slim focal wire columns outside the centerpiece, clamp sample thickness smoothly down to wireHalfCap.
+    const wireHalfClip = isFocalSlimBand
+      ? wireHalfCap * (1 - focalBlend) + effSpan * 0.55 * focalBlend
+      : 1e6;
+
     for (let oy = 0; oy < outH; oy++) {
       const v = oy / Math.max(1, outH - 1);
       const t = rayMinT + v * raySpanT;
+      if (Math.abs(t - tMidLocal) > wireHalfClip) continue;
       const sx = mx + dX * t;
       const sy = my + dY * t;
+      if (isFocalSlimBand && sinT <= -0.25 && sy > backInnerBoundY) continue;
+      if (isFocalSlimBand && sinT >= 0.35 && sy < rayCy) continue;
       const [pr, pg, pb, pa] = samplePremulBilinear(workData, workW, workH, sx, sy);
       const dIdx = (oy * outW + ox) * 4;
       out[dIdx] = pr;
@@ -5501,7 +5875,7 @@ export function unwrapEllipticalBraceletData(
     }
   }
 
-  if (maxGapRun < 3) {
+  if (maxGapRun < 3 && !isFocalSlimBand) {
     reconstructForeshortenedBraceletBack(out, outW, outH, {
       backMidSpan: backApexMid,
       frontMidSpan: frontApexMid,
@@ -5547,7 +5921,7 @@ export async function prepareBraceletTextureStrip(
       : null;
 
   const isBangle = isBanglePiece(piece);
-  const cacheKey = `bracelet-v27|${imageUrl}|${backAngleUrl || ''}|${
+  const cacheKey = `bracelet-v32|${imageUrl}|${backAngleUrl || ''}|${
     isBangle ? 'bangle' : isGents ? 'gents' : 'std'
   }|${rawImage ? 'raw' : ringView}`;
   if (textureCache.has(cacheKey)) {
