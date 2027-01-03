@@ -61,6 +61,7 @@ import { resolveImageUrl } from '../services/api';
 import { drapeNecklaceImage } from '../services/necklaceDrapeService';
 import JewelleryVisual from './JewelleryVisual';
 import MaangTikkaOverlay from './MaangTikkaOverlay';
+import CameraDenoiseCanvas from './CameraDenoiseCanvas';
 import RingTryOnCanvas from './RingTryOnCanvas';
 import StudioCollectionPanel from './StudioCollectionPanel';
 import StudioToolbar, { StudioIcon, ToolButton } from './StudioToolbar';
@@ -159,6 +160,7 @@ export default function TryOnStudio({
   const stageRef = useRef(null);
   const ringCanvasRef = useRef(null);
   const braceletCanvasRef = useRef(null);
+  const denoiseCanvasRef = useRef(null);
   const lastVideoTimeRef = useRef(-1);
   const smoothedAnchorsByZoneRef = useRef({});
   const smoothedRingPoseRef = useRef(null);
@@ -523,8 +525,9 @@ export default function TryOnStudio({
         {
           video: {
             facingMode: 'user',
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            frameRate: { ideal: 30, max: 60 },
           },
         },
         { video: { facingMode: 'user' } },
@@ -559,13 +562,50 @@ export default function TryOnStudio({
         if (cancelled) return null;
         return openCameraStream();
       })
-      .then((stream) => {
+      .then(async (stream) => {
         if (!stream) return;
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
+
+        // Optimize supported hardware camera controls (resolution, auto-exposure, white balance, focus)
+        const videoTrack = stream.getVideoTracks?.()[0];
+        if (videoTrack && typeof videoTrack.applyConstraints === 'function') {
+          try {
+            const caps = typeof videoTrack.getCapabilities === 'function' ? videoTrack.getCapabilities() : {};
+            const settings = typeof videoTrack.getSettings === 'function' ? videoTrack.getSettings() : {};
+            const nextConstraints = {};
+            if (caps.width?.max && caps.height?.max && (settings.width || 0) < Math.min(1920, caps.width.max)) {
+              nextConstraints.width = { ideal: Math.min(1920, caps.width.max) };
+              nextConstraints.height = { ideal: Math.min(1080, caps.height.max) };
+            }
+            const adv = {};
+            if (Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
+              adv.exposureMode = 'continuous';
+            }
+            if (Array.isArray(caps.whiteBalanceMode) && caps.whiteBalanceMode.includes('continuous')) {
+              adv.whiteBalanceMode = 'continuous';
+            }
+            if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+              adv.focusMode = 'continuous';
+            }
+            if (Object.keys(adv).length > 0) {
+              nextConstraints.advanced = [adv];
+            }
+            if (Object.keys(nextConstraints).length > 0) {
+              await videoTrack.applyConstraints(nextConstraints);
+            }
+          } catch {
+            // Keep working with the stream defaults if the camera driver rejects optional constraints
+          }
+        }
+
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         const video = videoRef.current;
         if (video) {
           const markReady = () => {
@@ -575,6 +615,7 @@ export default function TryOnStudio({
           };
           video.muted = true;
           video.playsInline = true;
+          video.disablePictureInPicture = true;
           video.onloadedmetadata = () => {
             video.play?.().catch(() => { });
             markReady();
@@ -1371,13 +1412,17 @@ export default function TryOnStudio({
   const handleCaptureFrame = () => {
     const video = videoRef.current;
     if (!video || !cameraReady) return;
+    const denoised = denoiseCanvasRef.current;
+    const source = denoised && denoised.width > 0 ? denoised : video;
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 960;
-    canvas.height = video.videoHeight || 720;
+    canvas.width = video.videoWidth || source.width || 960;
+    canvas.height = video.videoHeight || source.height || 720;
     const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.translate(canvas.width, 0);
     ctx.scale(-1, 1);
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
     // The snapshot is mirrored
     const wearerAt = wearerInFrameRef.current;
     snapshotWearerRef.current = wearerAt && { ...wearerAt, x: 1 - wearerAt.x };
@@ -1387,7 +1432,9 @@ export default function TryOnStudio({
 
   const handleSaveComposite = async () => {
     const stage = stageRef.current;
-    const sourceEl = imageRef.current || videoRef.current;
+    const denoised = denoiseCanvasRef.current;
+    const sourceEl =
+      imageRef.current || (denoised && denoised.width > 0 ? denoised : videoRef.current);
     if (!stage || !sourceEl) return;
     try {
       const url = await renderTryOnPhoto(
@@ -1749,13 +1796,22 @@ export default function TryOnStudio({
             className="relative w-full h-full object-contain text-transparent"
           />
         ) : (activeMode === 'camera' || activeMode === 'capture') && !cameraError ? (
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            className="w-full h-full object-cover -scale-x-100"
-          />
+          <>
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              disablePictureInPicture
+              className="w-full h-full object-cover -scale-x-100"
+            />
+            <CameraDenoiseCanvas
+              videoRef={videoRef}
+              canvasRefExternal={denoiseCanvasRef}
+              active={cameraReady && !displayImage}
+              className="pointer-events-none absolute inset-0 w-full h-full object-cover -scale-x-100"
+            />
+          </>
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center text-center px-6">
             <div className="w-40 h-40 rounded-full border border-dashed border-white/15 flex items-center justify-center mb-5">

@@ -506,7 +506,7 @@ export async function cropPhoto(img, region) {
   if (!ctx) return null;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, region.x, region.y, region.w, region.h, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.96));
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.98));
   return blob ? URL.createObjectURL(blob) : null;
 }
 
